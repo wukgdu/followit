@@ -40,6 +40,11 @@ make test-integration
 The script uses `unshare -rn` when available or root, and skips cleanly with a
 message when it lacks the required privileges.
 
+Release archives and checksums are generated with `./scripts/release.sh [version]`
+or `make release VERSION=v0.1.0`; artifacts are written to the git-ignored
+`release/` directory and include linux/darwin/windows targets with
+`checksums.txt`.
+
 ## CI expectations
 
 - CI reads the Go version solely from `go.mod`.

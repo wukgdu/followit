@@ -43,5 +43,6 @@ Initial public release.
   `FuzzExtractQuoted`, and build-tagged loopback + Linux 2-hop netns
   integration tests including 20x repeated concurrent TCP regression checks.
 - CI workflow using `go-version-file: go.mod` for Linux/macOS/Windows,
-  cross-compilation job, and integration script; MIT license, README,
+  cross-compilation job, integration script, and `scripts/release.sh` for
+  cross-platform archives plus SHA-256 checksums; MIT license, README,
   CHANGELOG, NOTICE, CONTRIBUTING and example.

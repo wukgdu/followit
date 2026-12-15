@@ -1,6 +1,6 @@
 GO ?= go
 
-.PHONY: build test race vet cover test-integration fmt
+.PHONY: build test race vet cover test-integration release fmt
 
 build:
 	$(GO) build ./...
@@ -20,6 +20,10 @@ cover:
 
 test-integration:
 	./scripts/integration.sh
+
+VERSION ?=
+release:
+	./scripts/release.sh $(VERSION)
 
 fmt:
 	gofmt -w .

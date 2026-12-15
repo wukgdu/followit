@@ -300,7 +300,14 @@ go vet ./...
 make cover                    # coverage summary
 go test -fuzz=FuzzExtractQuoted ./internal/engine -fuzztime=10s
 make test-integration         # Linux loopback + 2-hop netns tests (unshare -rn or root)
+make release                  # cross-build release archives + checksums into release/
+./scripts/release.sh v0.1.0   # or pass an explicit version
 ```
+
+`scripts/release.sh` builds statically linked `linux/darwin/windows` binaries for
+`amd64`/`arm64` (`windows/amd64` only for Windows), injects the version into
+`internal/cli.Version`, packages each target with `LICENSE`, `README.md` and
+`NOTICE`, and writes `release/checksums.txt` with SHA-256 checksums.
 
 `make test-integration` runs `scripts/integration.sh`, which re-executes in
 `unshare -rn` when available (or uses root), runs loopback tests, then builds a
