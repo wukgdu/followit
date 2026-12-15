@@ -1,0 +1,323 @@
+# followit
+
+**Follow the path — traceroute & MTR in pure Go.**
+
+`followit` is a pure-Go traceroute and MTR tool, provided both as an embeddable
+Go library and as a CLI with a terminal UI (Bubble Tea v2). It sends and
+receives ICMP, UDP and TCP probes directly through raw sockets — it never
+executes system `ping`, `traceroute`, `tracert` or `mtr` commands, and never
+makes third-party HTTP requests.
+
+- Library: multi-target, multi-TTL concurrent probing with shared raw ICMP
+  receivers and accurate per-probe reply demultiplexing.
+- Protocols: ICMP/ICMPv6 Echo, UDP, TCP; IPv4 and IPv6.
+- Modes: traceroute text, MTR report, MTR streaming snapshots, and an
+  interactive single-target MTR TUI.
+- Privacy-first: no ASN/GeoIP/WHOIS enrichment, no telemetry, no update checks.
+  Reverse DNS is the only optional lookup and is **off by default**.
+- Platforms: Linux is the primary, fully tested platform; macOS is supported;
+  Windows builds and passes unit logic tests but real probing is experimental.
+
+## Installation
+
+Install with Go (Go 1.26 or newer; the exact minimum is in `go.mod`):
+
+```bash
+go install github.com/wukgdu/followit/cmd/followit@latest
+```
+
+Or build from a checkout:
+
+```bash
+git clone https://github.com/wukgdu/followit.git
+cd followit
+go build -o followit ./cmd/followit
+```
+
+## Permissions
+
+`followit` v1 uses raw ICMP sockets only (no unprivileged ping sockets or
+`IP_RECVERR` backend). You need one of:
+
+- **Linux**: run as root (`sudo followit ...`), or grant the capability once:
+  ```bash
+  sudo setcap cap_net_raw+ep "$(which followit)"
+  ```
+- **macOS**: run with `sudo`.
+- **Windows**: run from an elevated (Administrator) terminal.
+
+Without permission the library returns an error wrapping
+`followit.ErrPermission` and the CLI prints a readable message with the
+`sudo`/`setcap` hint and exits with code `1`.
+
+## CLI usage
+
+Flags must be written **before** targets. Use `--` if a target itself starts
+with `-`; a flag placed after a target is reported as a usage error (exit code
+`2`) instead of being silently treated as a target.
+
+```bash
+# Traceroute (default ICMP; "trace" subcommand optional)
+sudo followit 1.1.1.1
+sudo followit trace example.com 8.8.8.8
+sudo followit trace -p udp 8.8.8.8 1.1.1.1
+sudo followit trace -p tcp --port 443 example.com
+sudo followit trace -6 2606:4700:4700::1111
+sudo followit trace --sequential -m 20 example.com
+
+# MTR: on a TTY with a single target, the Bubble Tea v2 TUI starts by default
+sudo followit mtr 1.1.1.1
+
+# MTR report mode (cycle count defaults to 10 when -c is not given)
+sudo followit mtr --report -c 10 1.1.1.1 8.8.8.8
+
+# MTR text stream (one report per cycle; single target; cycles default 0 = continuous)
+sudo followit mtr --stream -c 5 1.1.1.1
+
+# Enable reverse DNS (default off; no DNS reverse lookup is made without this)
+sudo followit --rdns example.com
+
+# Force TUI (single target, requires TTY), version/help
+sudo followit mtr --tui 1.1.1.1
+followit version
+followit help mtr
+```
+
+### Commands
+
+```text
+followit [flags] <target> [target...]        trace (same as "followit trace")
+followit trace [flags] <target> [target...]  traceroute text output
+followit mtr [flags] <target> [target...]    MTR: TUI on TTY/single target, otherwise report
+followit version
+followit help [command]
+```
+
+### Common flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `-p, --protocol string` | `icmp` | `icmp` \| `udp` \| `tcp` (case-insensitive; unambiguous prefixes like `i`/`u`/`t` accepted) |
+| `-4, --ipv4` | off | force IPv4 |
+| `-6, --ipv6` | off | force IPv6 (mutually exclusive with `-4`) |
+| `-m, --max-hops int` | `30` | maximum TTL / hop limit (1–255) |
+| `-f, --first-hop int` | `1` | first TTL |
+| `-q, --queries int` | trace `3`, mtr `1` | probes per hop |
+| `-w, --timeout duration` | trace `3s`, mtr `1s` | per-probe timeout |
+| `-P, --port int` | UDP `33434`, TCP `80` | destination port for UDP/TCP (ignored for ICMP) |
+| `--parallel int` | `32` | global maximum in-flight probes across all targets |
+| `--sequential` | off | disable multi-TTL concurrency (traditional hop-by-hop) |
+| `--rdns` | off | enable reverse DNS PTR lookups (default off: zero DNS queries) |
+| `--source string` | empty | optional local source IP literal; its family must match the target |
+| `--payload-size int` | `56` | payload bytes for ICMP/UDP (minimum 8: 4-byte key + magic) |
+| `-h, --help` | | show help |
+
+Only `-flag` / `--flag` / `-flag=value` forms are supported for booleans (no
+`-flag true`), per Go's standard `flag` package.
+
+### MTR flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `-c, --cycles int` | TUI/stream `0` (continuous); report `10` when not set | number of cycles |
+| `-i, --interval duration` | `1s` | wait between cycles, measured from the end of a cycle |
+| `--report` | off | print the final MTR table after the configured cycles |
+| `--stream` | off | print one report per cycle (single target only) |
+| `--tui` | TTY auto | force the interactive TUI (single target, requires a TTY) |
+
+Mode selection: a single target on a TTY without `--report`/`--stream` opens
+the TUI; `--report` prints a final table (default 10 cycles unless `-c` is
+given); `--stream` prints each completed cycle; multiple targets always use
+report mode; `--tui` and `--stream` reject multiple targets with exit code `2`.
+Non-TTY single-target `mtr` without flags also uses report mode with 10 cycles.
+
+### Exit codes
+
+- `0`: no engine-level or target-level error.
+- `1`: engine initialization error (for example permission denied) or any
+  target-level error.
+- `2`: usage/argument error (including flags after targets, `-4` with `-6`,
+  invalid protocol, missing target).
+
+`SIGINT`/`SIGTERM` cancel the context. Partial trace/MTR results are printed
+where available, and the TUI restores the terminal (alternate screen, cursor,
+raw mode). The TUI also handles `Ctrl+C`/`q` itself.
+
+### TUI keys
+
+| Key | Action |
+|---|---|
+| `q`, `Ctrl+C` | quit and restore terminal |
+| `p`, space | pause/resume sampling. Pausing stops new cycles from starting (an in-flight cycle may finish); resuming continues accumulating the same statistics |
+| `r` | reset statistics and restart from cycle 1 (if paused, remains paused until resumed) |
+| `n` | toggle hostname/IP display when `--rdns` is enabled; without rDNS only IPs are shown |
+
+The TUI supports one target at a time and only consumes the public root-package
+API (`MTRMonitor`, `MTRReport`, `FormatMTRString`).
+
+## Library usage
+
+The root package `github.com/wukgdu/followit` is the public API. Internal
+implementation lives under `internal/`.
+
+### Traceroute
+
+```go
+results, err := followit.Trace(ctx, []string{"1.1.1.1", "example.com"}, followit.Options{
+    Protocol:  followit.ProtocolICMP, // default
+    IPVersion: followit.IPAny,        // prefers IPv4 when both exist
+    MaxHops:   30,
+    Queries:   3,
+    Timeout:   3 * time.Second,
+    Parallel:  32,
+    // ResolveRDNS defaults to false (no reverse DNS queries).
+})
+```
+
+`Trace` probes all targets concurrently through one shared engine and returns
+results in input order. A failed target is reported in `TraceResult.Err`
+without canceling other targets; the top-level error is reserved for option
+validation or engine initialization (for example `ErrPermission`).
+
+`TraceStream` emits `EventProbe`, `EventHop`, `EventTargetDone` and `EventDone`
+events and closes the channel after `EventDone`. Progress events
+(`EventProbe`, `EventHop`) are sent non-blockingly and may be dropped when the
+channel buffer is full; critical events (`EventTargetDone`, `EventDone`) are
+always sent, so consumers must drain the channel until it closes.
+
+### MTR
+
+```go
+reports, err := followit.MTR(ctx, []string{"1.1.1.1"}, followit.MTROptions{
+    Cycles:   10,
+    Interval: time.Second,
+    Options:  followit.Options{Protocol: followit.ProtocolICMP},
+})
+
+ch, err := followit.MTRStream(ctx, "1.1.1.1", followit.MTROptions{
+    Interval: time.Second, // Cycles 0 = until ctx is canceled
+})
+for snap := range ch {
+    if snap.Report != nil {
+        followit.FormatMTR(os.Stdout, snap.Report)
+    }
+    if snap.Done {
+        // final snapshot; snap.Err is ctx.Err() on cancellation
+    }
+}
+```
+
+`MTR` returns reports in target order. `MTRStream` supports a single target,
+emits one deep-copied snapshot per completed cycle, then a final
+`Done: true` snapshot and closes the channel. Snapshot reporting respects
+cancellation, and `MTRReport.Err` / the final snapshot's `Err` equal
+`ctx.Err()` on cancellation. The first cycle probes the full
+`FirstHop..MaxHops` range so the whole path is discovered immediately; later
+cycles probe only up to the discovered destination TTL when known, keeping
+`Sent` equal across hops.
+
+`NewMTRMonitor` / `*MTRMonitor` provide the controllable session used by the
+TUI (`Snapshots`, `Pause`, `Resume`, `Reset`, `Close`) through the public API.
+
+### Formatting
+
+`FormatTrace(w, result)`, `FormatMTR(w, report)` and
+`FormatMTRString(report)` render classic traceroute text and the MTR table
+columns `TTL | Host | Loss% | Snt | Last | Avg | Best | Wrst | StDev`. Trace
+timeouts appear as `*`, probe errors as `!E`; MTR hosts show hostname when
+reverse DNS succeeded, otherwise IP, and multiple responders are comma
+separated.
+
+## How reply matching works
+
+Each `Trace`/`MTR` call creates one engine with one shared raw ICMP socket per
+address family. Every probe gets an in-flight-unique identifier and results
+are matched through protocol-specific indexes rather than linear scans:
+
+- **ICMP**: random 16-bit engine Echo ID; monotonic 32-bit probe key with
+  `seq = uint16(key)` unique among in-flight probes; payload begins with a
+  4-byte key and the `flw1` magic. Echo Replies must come from the target and
+  carry matching ID/seq/key/magic; Time Exceeded/Unreachable messages match the
+  quoted `(ID, seq, target IP)`.
+- **UDP**: an engine-wide destination port allocator; matching uses
+  `dstPort → probe` plus the quoted destination IP. Port Unreachable is only
+  treated as arrival when the responder is the target. Released ports are
+  quarantined before reuse.
+- **TCP**: each probe binds a unique local source port (range 40000–60000);
+  matching uses `(quoted src port, dst port, target IP)`. Connect success or
+  RST means destination; other connect errors keep the pending entry alive so
+  the shared ICMP receiver can deliver Time Exceeded/Unreachable. Released
+  source ports are quarantined before reuse.
+
+Quoted packet parsing handles IPv4 variable IHL and IPv6 base headers with
+Hop-by-Hop, Routing, Fragment (first fragment), AH and Destination Options
+extension headers. Malformed/truncated packets are ignored and fuzzed.
+
+## Privacy
+
+- Core packages and CLI import no HTTP client, make no third-party API calls,
+  have no telemetry, no update checks and no configuration files.
+- No system network commands are executed.
+- Reverse DNS is off by default: with `ResolveRDNS`/`--rdns` off, no PTR query
+  is issued. When enabled, lookups use only the system resolver for responder
+  IPs, run asynchronously off the probe path, are bounded by a short timeout,
+  and use an in-process cache with singleflight de-duplication.
+
+## Limitations and notes
+
+- **Raw socket privileges**: no unprivileged ICMP (`udp4`/`udp6`) or Linux
+  `IP_RECVERR` backend in v1.
+- **Concurrent probing vs ICMP rate limiting**: concurrent multi-TTL probes
+  can trigger router ICMP rate limiting, which shows up as timeouts on far
+  hops. Use `--sequential` or lower `--parallel` to mitigate. MTR intermediate
+  hop loss can also be caused by router ICMP rate limiting; followit does not
+  draw conclusions from it.
+- **TCP is best-effort**: it relies on the host kernel's `connect` behavior,
+  cannot bypass local firewalls, and filtered ports simply wait for the probe
+  timeout. Windows TCP behavior may be more limited.
+- **Platform support matrix**:
+
+  | | Linux | macOS | Windows |
+  |---|---|---|---|
+  | Library + CLI build | ✅ | ✅ | ✅ |
+  | Unit tests | ✅ (CI) | ✅ (CI) | ✅ pure-logic tests (CI) |
+  | Real probing | ✅ full, tested incl. 2-hop netns | ✅ expected (needs sudo; not run in CI integration) | ⚠️ experimental / not tested in this project; admin raw sockets required |
+  | TUI | ✅ | ✅ expected | ✅ builds; behavior best-effort |
+
+- IPv6 quoted packets that are non-first fragments cannot expose transport
+  headers and are ignored.
+- Not in v1: ASN/GeoIP/WHOIS enrichment, MPLS/ICMP extension parsing, PMTU /
+  tracepath, JSON/CSV export, multi-target TUI, active Paris-style ECMP
+  probing, daemon/config files, MCP server, Web UI, auto-update, remote probe
+  networks, ping-only mode.
+
+## Development
+
+```bash
+go test ./...                 # unit tests, no privileges required
+go test -race ./...
+go vet ./...
+make cover                    # coverage summary
+go test -fuzz=FuzzExtractQuoted ./internal/engine -fuzztime=10s
+make test-integration         # Linux loopback + 2-hop netns tests (unshare -rn or root)
+```
+
+`make test-integration` runs `scripts/integration.sh`, which re-executes in
+`unshare -rn` when available (or uses root), runs loopback tests, then builds a
+client → router → target 2-hop veth topology with child network namespaces. It
+disables `icmp_ratelimit`/`icmp_ratemask` in the experiment namespaces to avoid
+rate-limit artifacts, and exercises ICMP/UDP/TCP over IPv4 and IPv6, including
+20 repeated concurrent TCP traces to guard against lost first hops and MTR
+`Sent` equality checks. If neither `unshare -rn` nor root is available, the
+script/tests skip with a clear message.
+
+CI uses the Go version from `go.mod` (`go-version-file`) across Linux (vet,
+race, coverage, build), macOS (vet, race, build), Windows (test, build), a
+cross-compilation job, and an optional Linux integration job.
+
+## License and acknowledgements
+
+MIT — see [LICENSE](LICENSE) and [NOTICE](NOTICE). This is a clean-room
+implementation; its design was informed by ideas and lessons from
+`hervehildenbrand/gtrace` and `ttlbb/gotrace`, but no source code, comments,
+strings or file structures were copied from them.

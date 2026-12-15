@@ -1,0 +1,58 @@
+# Contributing to followit
+
+Thanks for helping improve followit. Please keep changes focused, clean-room
+and consistent with the v1 scope in `design/followit-requirements.md` or the
+README.
+
+## Ground rules
+
+- Do not copy source code, comments, strings or file structures from other
+  traceroute/MTR projects. Implement from public protocol documentation and
+  your own design.
+- Keep the root package and core internals (`internal/engine`,
+  `internal/probe`, `internal/mtr`, `internal/rdns`) free of HTTP clients,
+  telemetry, update checks and system command execution.
+- Reverse DNS must remain opt-in and off by default; never block the probe hot
+  path on DNS.
+- TUI code lives only in `internal/tui` and consumes only the public root
+  package API. The CLI must keep using the standard library `flag` package.
+- Every option/flag must be implemented and covered by tests; avoid dead
+  fields and helpers.
+- Add Go doc comments for exported identifiers.
+
+## Development checks
+
+```bash
+gofmt -w .
+go vet ./...
+go test ./...
+go test -race ./...
+go test -cover ./...
+go test -fuzz=FuzzExtractQuoted ./internal/engine -fuzztime=10s
+```
+
+Linux integration tests (loopback + 2-hop netns topology):
+
+```bash
+make test-integration
+```
+
+The script uses `unshare -rn` when available or root, and skips cleanly with a
+message when it lacks the required privileges.
+
+## CI expectations
+
+- CI reads the Go version solely from `go.mod`.
+- Linux: vet, race tests with coverage, build.
+- macOS: vet, race tests, build.
+- Windows: unit tests, build.
+- Cross-compilation for Linux, macOS and Windows targets.
+- Coverage targets: core logic >= 80%, repository overall >= 70%.
+
+## Pull requests
+
+Describe what changed and why, mention user-visible behavior or flag changes,
+and include tests for new behavior and bug fixes. For protocol/parsing changes,
+add malformed inputs and fuzz seeds. For engine/matching changes, add unit
+tests for mismatches and late/duplicate packets, and run the integration
+script when possible.

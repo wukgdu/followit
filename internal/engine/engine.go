@@ -1,0 +1,622 @@
+package engine
+
+import (
+	"crypto/rand"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"net"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/net/icmp"
+	"golang.org/x/net/ipv4"
+	"golang.org/x/net/ipv6"
+)
+
+// Family identifies an IP address family.
+type Family int
+
+const (
+	FamilyV4 Family = 4
+	FamilyV6 Family = 6
+)
+
+// String implements fmt.Stringer.
+func (f Family) String() string {
+	switch f {
+	case FamilyV4:
+		return "ipv4"
+	case FamilyV6:
+		return "ipv6"
+	default:
+		return "unknown"
+	}
+}
+
+// Outcome is the result of matching a reply to a pending probe.
+type Outcome int
+
+const (
+	OutcomeHop Outcome = iota
+	OutcomeDestination
+	OutcomeUnreachable
+	OutcomeError
+)
+
+// Notification is delivered to a pending probe when it completes.
+type Notification struct {
+	Outcome Outcome
+	Peer    net.IP
+	RTT     time.Duration
+	Err     error
+}
+
+// Config controls engine initialization.
+type Config struct {
+	WantV4     bool
+	WantV6     bool
+	Source     net.IP
+	UDPPort    int
+	Quarantine time.Duration
+	Now        func() time.Time // test hook; nil means time.Now
+}
+
+type pendingKind int
+
+const (
+	kindICMP pendingKind = iota
+	kindUDP
+	kindTCP
+)
+
+// Pending represents a single in-flight probe registered with an Engine.
+type Pending struct {
+	C chan Notification
+
+	kind      pendingKind
+	family    Family
+	target    net.IP
+	targetKey string
+	key       uint32
+	seq       uint16
+	Port      uint16 // UDP destination port or TCP local source port
+	dstPort   uint16 // TCP destination port
+
+	sentAt    atomic.Int64
+	sentValid atomic.Bool
+
+	// Guarded by Engine.mu.
+	active bool
+}
+
+// MarkSent records the instant just before a probe is put on the wire.
+func (p *Pending) MarkSent(t time.Time) {
+	p.sentAt.Store(t.UnixNano())
+	p.sentValid.Store(true)
+}
+
+// Target returns the normalized target address of the probe.
+func (p *Pending) Target() net.IP {
+	return cloneIP(p.target)
+}
+
+// LocalPort returns the local TCP source port assigned to the probe.
+func (p *Pending) LocalPort() int {
+	return int(p.Port)
+}
+
+// DestinationPort returns the UDP destination port allocated for the probe.
+func (p *Pending) DestinationPort() int {
+	return int(p.Port)
+}
+
+func cloneIP(ip net.IP) net.IP {
+	if ip == nil {
+		return nil
+	}
+	out := make(net.IP, len(ip))
+	copy(out, ip)
+	return out
+}
+
+type icmpSeqKey struct {
+	seq    uint16
+	target string
+}
+
+type tcpTupleKey struct {
+	srcPort uint16
+	dstPort uint16
+	target  string
+}
+
+const (
+	echoMagic      = "flw1"
+	echoHeaderSize = 8 // 4-byte key + 4-byte magic
+)
+
+var (
+	errEngineClosed = errors.New("followit: engine closed")
+	errNoICMPSeq    = errors.New("followit: no free ICMP sequence number")
+	errNoSocket     = errors.New("followit: raw ICMP socket is not available")
+	errBadPayload   = errors.New("followit: payload size must be at least 8 bytes")
+)
+
+type rawSocket struct {
+	family Family
+	conn   packetConn
+}
+
+// Engine owns shared raw ICMP sockets, protocol-specific pending tables and
+// identifier allocators for one Trace or MTR run.
+type Engine struct {
+	id         uint16
+	now        func() time.Time
+	quarantine time.Duration
+	udpAlloc   *portAllocator
+	tcpAlloc   *portAllocator
+	sockets    map[Family]*rawSocket
+	familyErr  map[Family]error
+	closed     bool
+	closeOnce  sync.Once
+	sendMu     sync.Mutex
+
+	mu         sync.Mutex
+	nextKey    uint32
+	seqInUse   map[uint16]int
+	icmpByKey  map[uint32]*Pending
+	icmpBySeq  map[icmpSeqKey]*Pending
+	udpByPort  map[uint16]*Pending
+	tcpByTuple map[tcpTupleKey]*Pending
+	active     map[*Pending]struct{}
+	wg         sync.WaitGroup
+}
+
+// New creates an Engine and starts read loops for every requested address
+// family that could be opened. If no requested raw socket can be opened, New
+// returns the underlying OS error(s). If one family fails but another opens,
+// New succeeds and the failed family's error is reported by FamilyError.
+func New(cfg Config) (*Engine, error) {
+	e, err := newBase(cfg)
+	if err != nil {
+		return nil, err
+	}
+	wantV4, wantV6 := cfg.WantV4, cfg.WantV6
+	if !wantV4 && !wantV6 {
+		wantV4, wantV6 = true, true
+	}
+	type req struct {
+		fam Family
+	}
+	var reqs []req
+	if wantV4 {
+		reqs = append(reqs, req{FamilyV4})
+	}
+	if wantV6 {
+		reqs = append(reqs, req{FamilyV6})
+	}
+	var errs []error
+	for _, r := range reqs {
+		src := net.IP(nil)
+		if cfg.Source != nil {
+			if norm := NormalizeIP(cfg.Source); norm != nil && familyOf(norm) == r.fam {
+				src = norm
+			}
+		}
+		pc, err := openRawSocketFunc(r.fam, src)
+		if err != nil {
+			e.familyErr[r.fam] = err
+			errs = append(errs, err)
+			continue
+		}
+		e.sockets[r.fam] = &rawSocket{family: r.fam, conn: pc}
+	}
+	if len(e.sockets) == 0 {
+		if len(errs) == 0 {
+			return nil, errors.New("followit: no address family requested")
+		}
+		return nil, errors.Join(errs...)
+	}
+	for _, s := range e.sockets {
+		e.wg.Add(1)
+		go func(s *rawSocket) {
+			defer e.wg.Done()
+			e.readLoop(s)
+		}(s)
+	}
+	return e, nil
+}
+
+func newBase(cfg Config) (*Engine, error) {
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
+	var idBytes [2]byte
+	if _, err := rand.Read(idBytes[:]); err != nil {
+		return nil, fmt.Errorf("followit: generate ICMP id: %w", err)
+	}
+	quarantine := cfg.Quarantine
+	if quarantine <= 0 {
+		quarantine = 2 * time.Second
+	}
+	udpStart := cfg.UDPPort
+	if udpStart <= 0 {
+		udpStart = 33434
+	}
+	if udpStart > 65535 {
+		return nil, errBadPortRange
+	}
+	udpLow := 1024
+	if udpStart < udpLow {
+		// Explicit ports below 1024 use the [Port, 65535] circular pool so the
+		// first allocated destination port is the requested Port.
+		udpLow = udpStart
+	}
+	udpAlloc, err := newPortAllocator(udpStart, udpLow, 65535, quarantine, now)
+	if err != nil {
+		return nil, err
+	}
+	tcpAlloc, err := newPortAllocator(40000, 40000, 60000, quarantine, now)
+	if err != nil {
+		return nil, err
+	}
+	e := &Engine{
+		id:         binary.BigEndian.Uint16(idBytes[:]),
+		now:        now,
+		quarantine: quarantine,
+		udpAlloc:   udpAlloc,
+		tcpAlloc:   tcpAlloc,
+		nextKey:    1,
+		sockets:    make(map[Family]*rawSocket),
+		familyErr:  make(map[Family]error),
+		seqInUse:   make(map[uint16]int),
+		icmpByKey:  make(map[uint32]*Pending),
+		icmpBySeq:  make(map[icmpSeqKey]*Pending),
+		udpByPort:  make(map[uint16]*Pending),
+		tcpByTuple: make(map[tcpTupleKey]*Pending),
+		active:     make(map[*Pending]struct{}),
+	}
+	return e, nil
+}
+
+// FamilyError reports why the raw ICMP socket for fam failed to open, or nil
+// if it is available.
+func (e *Engine) FamilyError(fam Family) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, ok := e.sockets[fam]; ok {
+		return nil
+	}
+	if err := e.familyErr[fam]; err != nil {
+		return err
+	}
+	return errNoSocket
+}
+
+// Now returns the engine's notion of current time.
+func (e *Engine) Now() time.Time { return e.now() }
+
+func (e *Engine) isClosed() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.closed
+}
+
+// Close closes all raw sockets, stops read loops and wakes any still pending
+// probes with OutcomeError. It is safe to call Close multiple times.
+func (e *Engine) Close() {
+	e.closeOnce.Do(func() {
+		e.mu.Lock()
+		e.closed = true
+		sockets := make([]*rawSocket, 0, len(e.sockets))
+		for _, s := range e.sockets {
+			sockets = append(sockets, s)
+		}
+		e.mu.Unlock()
+		for _, s := range sockets {
+			if s.conn != nil {
+				_ = s.conn.Close()
+			}
+		}
+		e.wg.Wait()
+		e.mu.Lock()
+		for p := range e.active {
+			_, _ = e.completeLocked(p, OutcomeError, nil, errEngineClosed)
+		}
+		e.mu.Unlock()
+	})
+}
+
+func (e *Engine) readLoop(s *rawSocket) {
+	buf := make([]byte, 65535)
+	for {
+		n, addr, err := s.conn.ReadFrom(buf)
+		if err != nil {
+			if e.isClosed() || errors.Is(err, net.ErrClosed) {
+				return
+			}
+			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				continue
+			}
+			return
+		}
+		if n <= 0 {
+			continue
+		}
+		peer := addrToIP(addr)
+		if peer == nil {
+			continue
+		}
+		packet := make([]byte, n)
+		copy(packet, buf[:n])
+		e.HandleICMP(s.family, packet, peer)
+	}
+}
+
+func addrToIP(addr net.Addr) net.IP {
+	switch a := addr.(type) {
+	case *net.IPAddr:
+		return NormalizeIP(a.IP)
+	case *net.UDPAddr:
+		return NormalizeIP(a.IP)
+	case *net.TCPAddr:
+		return NormalizeIP(a.IP)
+	default:
+		return nil
+	}
+}
+
+func (e *Engine) registerPendingLocked(p *Pending) error {
+	if e.closed {
+		return errEngineClosed
+	}
+	if _, ok := e.sockets[p.family]; !ok {
+		if err := e.familyErr[p.family]; err != nil {
+			return err
+		}
+		return errNoSocket
+	}
+	p.active = true
+	e.active[p] = struct{}{}
+	return nil
+}
+
+// RegisterICMP allocates an ICMP sequence/key pair and registers a pending
+// probe. The caller must send it with SendICMP.
+func (e *Engine) RegisterICMP(target net.IP, fam Family) (*Pending, error) {
+	target = NormalizeIP(target)
+	if target == nil {
+		return nil, errors.New("followit: invalid target IP")
+	}
+	p := &Pending{
+		C:         make(chan Notification, 1),
+		kind:      kindICMP,
+		family:    fam,
+		target:    target,
+		targetKey: addrKey(target),
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.registerPendingLocked(p); err != nil {
+		return nil, err
+	}
+	for tries := 0; tries < 65536; tries++ {
+		key := e.nextKey
+		e.nextKey++
+		seq := uint16(key)
+		if e.seqInUse[seq] > 0 {
+			continue
+		}
+		if _, exists := e.icmpByKey[key]; exists {
+			continue
+		}
+		p.key = key
+		p.seq = seq
+		e.icmpByKey[key] = p
+		e.icmpBySeq[icmpSeqKey{seq: seq, target: p.targetKey}] = p
+		e.seqInUse[seq]++
+		return p, nil
+	}
+	delete(e.active, p)
+	p.active = false
+	return nil, errNoICMPSeq
+}
+
+// RegisterUDP allocates a unique destination port and registers a pending UDP
+// probe.
+func (e *Engine) RegisterUDP(target net.IP, fam Family) (*Pending, error) {
+	target = NormalizeIP(target)
+	if target == nil {
+		return nil, errors.New("followit: invalid target IP")
+	}
+	p := &Pending{
+		C:         make(chan Notification, 1),
+		kind:      kindUDP,
+		family:    fam,
+		target:    target,
+		targetKey: addrKey(target),
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.registerPendingLocked(p); err != nil {
+		return nil, err
+	}
+	port, err := e.udpAlloc.allocate()
+	if err != nil {
+		delete(e.active, p)
+		p.active = false
+		return nil, err
+	}
+	p.Port = port
+	e.udpByPort[port] = p
+	return p, nil
+}
+
+// RegisterTCP allocates a unique local source port and registers a pending
+// TCP probe for the given destination port.
+func (e *Engine) RegisterTCP(target net.IP, fam Family, dstPort int) (*Pending, error) {
+	target = NormalizeIP(target)
+	if target == nil {
+		return nil, errors.New("followit: invalid target IP")
+	}
+	if dstPort < 1 || dstPort > 65535 {
+		return nil, errors.New("followit: invalid TCP destination port")
+	}
+	p := &Pending{
+		C:         make(chan Notification, 1),
+		kind:      kindTCP,
+		family:    fam,
+		target:    target,
+		targetKey: addrKey(target),
+		dstPort:   uint16(dstPort),
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.registerPendingLocked(p); err != nil {
+		return nil, err
+	}
+	port, err := e.tcpAlloc.allocate()
+	if err != nil {
+		delete(e.active, p)
+		p.active = false
+		return nil, err
+	}
+	p.Port = port
+	e.tcpByTuple[tcpTupleKey{srcPort: port, dstPort: uint16(dstPort), target: p.targetKey}] = p
+	return p, nil
+}
+
+func (e *Engine) removePendingLocked(p *Pending) {
+	if !p.active {
+		return
+	}
+	delete(e.active, p)
+	switch p.kind {
+	case kindICMP:
+		delete(e.icmpByKey, p.key)
+		delete(e.icmpBySeq, icmpSeqKey{seq: p.seq, target: p.targetKey})
+		e.seqInUse[p.seq]--
+		if e.seqInUse[p.seq] <= 0 {
+			delete(e.seqInUse, p.seq)
+		}
+	case kindUDP:
+		if e.udpByPort[p.Port] == p {
+			delete(e.udpByPort, p.Port)
+		}
+		e.udpAlloc.release(p.Port)
+	case kindTCP:
+		key := tcpTupleKey{srcPort: p.Port, dstPort: p.dstPort, target: p.targetKey}
+		if e.tcpByTuple[key] == p {
+			delete(e.tcpByTuple, key)
+		}
+		e.tcpAlloc.release(p.Port)
+	}
+	p.active = false
+}
+
+func (e *Engine) completeLocked(p *Pending, outcome Outcome, peer net.IP, err error) (Notification, bool) {
+	if !p.active {
+		return Notification{}, false
+	}
+	e.removePendingLocked(p)
+	n := Notification{Outcome: outcome, Peer: cloneIP(NormalizeIP(peer)), Err: err}
+	if outcome != OutcomeError && p.sentValid.Load() {
+		diff := e.now().UnixNano() - p.sentAt.Load()
+		if diff > 0 {
+			n.RTT = time.Duration(diff)
+		}
+	}
+	select {
+	case p.C <- n:
+	default:
+	}
+	return n, true
+}
+
+// Complete finishes a pending probe from outside the ICMP read loop (for
+// example when a TCP connect succeeds or returns RST).
+func (e *Engine) Complete(p *Pending, outcome Outcome, peer net.IP) (Notification, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.completeLocked(p, outcome, peer, nil)
+}
+
+// Unregister removes a pending probe and releases its identifiers. Late
+// replies are ignored afterwards.
+func (e *Engine) Unregister(p *Pending) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.removePendingLocked(p)
+}
+
+// SendICMP serializes TTL/HopLimit selection and the raw write on the shared
+// socket so every probe leaves with the intended TTL.
+func (e *Engine) SendICMP(p *Pending, ttl, payloadSize int) error {
+	if payloadSize <= 0 {
+		payloadSize = 56
+	}
+	if payloadSize < echoHeaderSize {
+		return errBadPayload
+	}
+	e.sendMu.Lock()
+	defer e.sendMu.Unlock()
+	e.mu.Lock()
+	s := e.sockets[p.family]
+	closed := e.closed
+	famErr := e.familyErr[p.family]
+	e.mu.Unlock()
+	if closed {
+		return errEngineClosed
+	}
+	if s == nil {
+		if famErr != nil {
+			return famErr
+		}
+		return errNoSocket
+	}
+	if err := setRawTTL(s, ttl); err != nil {
+		return err
+	}
+	data := make([]byte, payloadSize)
+	binary.BigEndian.PutUint32(data[:4], p.key)
+	copy(data[4:8], echoMagic)
+	var typ icmp.Type
+	if p.family == FamilyV4 {
+		typ = ipv4.ICMPTypeEcho
+	} else {
+		typ = ipv6.ICMPTypeEchoRequest
+	}
+	msg := &icmp.Message{
+		Type: typ,
+		Code: 0,
+		Body: &icmp.Echo{ID: int(e.id), Seq: int(p.seq), Data: data},
+	}
+	b, err := msg.Marshal(nil)
+	if err != nil {
+		return err
+	}
+	p.MarkSent(e.now())
+	_, err = s.conn.WriteTo(b, &net.IPAddr{IP: p.target})
+	return err
+}
+
+func setRawTTL(s *rawSocket, ttl int) error {
+	if ttl < 1 {
+		ttl = 1
+	}
+	if ttl > 255 {
+		ttl = 255
+	}
+	if s.conn == nil {
+		return errNoSocket
+	}
+	switch s.family {
+	case FamilyV4, FamilyV6:
+		return s.conn.SetTTL(ttl)
+	default:
+		return fmt.Errorf("followit: unsupported address family %d", s.family)
+	}
+}

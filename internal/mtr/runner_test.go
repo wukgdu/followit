@@ -1,0 +1,480 @@
+package mtr
+
+import (
+	"context"
+	"net"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/wukgdu/followit/internal/probe"
+)
+
+type fakeMTRProbe struct {
+	mu          sync.Mutex
+	calls       map[int]map[int]int
+	observed    atomic.Int32 // completed cycles observed via OnCycle
+	destTTL     int
+	router      net.IP
+	target      net.IP
+	rttPerTTL   bool
+	block       chan struct{}
+	startedOnce sync.Once
+	started     chan struct{}
+	cancelOn    func(ttl int)
+}
+
+func newFakeMTRProbe(destTTL int) *fakeMTRProbe {
+	return &fakeMTRProbe{
+		calls:   make(map[int]map[int]int),
+		destTTL: destTTL,
+		router:  net.ParseIP("192.0.2.1"),
+		target:  net.ParseIP("203.0.113.9"),
+		started: make(chan struct{}),
+	}
+}
+
+func (f *fakeMTRProbe) Probe(ctx context.Context, ttl int) probe.Result {
+	if f.started != nil {
+		f.startedOnce.Do(func() { close(f.started) })
+	}
+	if f.block != nil {
+		select {
+		case <-f.block:
+		case <-ctx.Done():
+			return probe.Result{Outcome: probe.OutcomeError, Err: ctx.Err()}
+		}
+	}
+	if f.cancelOn != nil {
+		f.cancelOn(ttl)
+	}
+	cycle := int(f.observed.Load()) + 1
+	f.mu.Lock()
+	if f.calls[cycle] == nil {
+		f.calls[cycle] = make(map[int]int)
+	}
+	f.calls[cycle][ttl]++
+	f.mu.Unlock()
+	if f.destTTL > 0 && ttl == f.destTTL {
+		return probe.Result{Outcome: probe.OutcomeDestination, Addr: f.target, RTT: 2 * time.Millisecond, Sent: true}
+	}
+	if f.destTTL > 0 && ttl < f.destTTL {
+		return probe.Result{Outcome: probe.OutcomeHop, Addr: f.router, RTT: 3 * time.Millisecond, Sent: true}
+	}
+	if f.destTTL == 0 {
+		return probe.Result{Outcome: probe.OutcomeTimeout, Sent: true}
+	}
+	return probe.Result{Outcome: probe.OutcomeTimeout, Sent: true}
+}
+
+func (f *fakeMTRProbe) cycleCalls(cycle int) map[int]int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make(map[int]int)
+	for ttl, n := range f.calls[cycle] {
+		out[ttl] = n
+	}
+	return out
+}
+
+func (f *fakeMTRProbe) totalCalls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, m := range f.calls {
+		for _, c := range m {
+			n += c
+		}
+	}
+	return n
+}
+
+func TestRunnerFirstCycleFullPathAndDirectSampling(t *testing.T) {
+	fake := newFakeMTRProbe(3)
+	var snapshots []Report
+	intervalSeen := []time.Duration{}
+	runner := NewRunner(Config{
+		FirstHop: 1,
+		MaxHops:  5,
+		Queries:  2,
+		Cycles:   4,
+		Interval: 750 * time.Millisecond,
+		Probe:    fake.Probe,
+		Sleep: func(ctx context.Context, d time.Duration) error {
+			intervalSeen = append(intervalSeen, d)
+			return nil
+		},
+		OnCycle: func(cycle int, rep Report) {
+			snapshots = append(snapshots, rep)
+			if cycle == 1 {
+				// Mutating a snapshot must not affect later snapshots/state.
+				rep.Hops[0].Hosts[0] = "mutated"
+				rep.Hops[0].Hostnames["x"] = "y"
+			}
+			fake.observed.Store(int32(cycle))
+		},
+	})
+	final := runner.Run(context.Background())
+	if final.Err != nil || final.Cycles != 4 || len(final.Hops) != 3 {
+		t.Fatalf("final = %+v", final)
+	}
+	if len(snapshots) != 4 {
+		t.Fatalf("snapshots = %d", len(snapshots))
+	}
+	// Cycle 1 probes the full TTL range [1..5].
+	c1 := fake.cycleCalls(1)
+	for ttl := 1; ttl <= 5; ttl++ {
+		if c1[ttl] != 2 {
+			t.Fatalf("cycle1 ttl %d calls = %d, want 2 (all=%v)", ttl, c1[ttl], c1)
+		}
+	}
+	// Later cycles probe only the discovered path [1..3].
+	for cycle := 2; cycle <= 4; cycle++ {
+		c := fake.cycleCalls(cycle)
+		for ttl := 1; ttl <= 3; ttl++ {
+			if c[ttl] != 2 {
+				t.Fatalf("cycle%d ttl %d calls = %d, want 2 (all=%v)", cycle, ttl, c[ttl], c)
+			}
+		}
+		if c[4] != 0 || c[5] != 0 {
+			t.Fatalf("cycle%d probed beyond path: %v", cycle, c)
+		}
+	}
+	// Each hop has identical Sent across the path: Cycles * Queries.
+	for _, snap := range snapshots {
+		if len(snap.Hops) != 3 {
+			t.Fatalf("snapshot hops = %d", len(snap.Hops))
+		}
+		wantSent := snap.Cycles * 2
+		for i, h := range snap.Hops {
+			if h.TTL != i+1 || h.Sent != wantSent || h.Recv != wantSent {
+				t.Fatalf("cycle %d hop %d stats = %+v, want Sent/Recv=%d", snap.Cycles, i+1, h, wantSent)
+			}
+			if i == 0 && snap.Cycles > 1 && h.Hosts[0] != "192.0.2.1" {
+				t.Fatalf("snapshot mutation leaked into later snapshot: %v", h.Hosts)
+			}
+			if i == 0 && snap.Cycles > 1 && len(h.Hostnames) != 0 {
+				t.Fatalf("hostname mutation leaked into later snapshot: %v", h.Hostnames)
+			}
+			if i == 2 && h.Hosts[0] != "203.0.113.9" {
+				t.Fatalf("destination host = %v", h.Hosts)
+			}
+		}
+	}
+	if len(intervalSeen) != 3 {
+		t.Fatalf("sleep calls = %d, want 3", len(intervalSeen))
+	}
+	for _, d := range intervalSeen {
+		if d != 750*time.Millisecond {
+			t.Fatalf("sleep duration = %v", d)
+		}
+	}
+	if final.Hops[0].Hosts[0] != "192.0.2.1" || len(final.Hops[0].Hostnames) != 0 {
+		t.Fatalf("final snapshot mutated: %+v", final.Hops[0])
+	}
+}
+
+func TestRunnerNoDestinationAndFirstHop(t *testing.T) {
+	fake := newFakeMTRProbe(0)
+	var snapshots []Report
+	runner := NewRunner(Config{
+		FirstHop: 2,
+		MaxHops:  4,
+		Queries:  2,
+		Cycles:   2,
+		Probe:    fake.Probe,
+		Sleep:    func(ctx context.Context, d time.Duration) error { return nil },
+		OnCycle: func(cycle int, rep Report) {
+			snapshots = append(snapshots, rep)
+			fake.observed.Store(int32(cycle))
+		},
+	})
+	final := runner.Run(context.Background())
+	if final.Err != nil || final.Cycles != 2 || len(final.Hops) != 3 {
+		t.Fatalf("final = %+v", final)
+	}
+	if final.Hops[0].TTL != 2 || final.Hops[2].TTL != 4 {
+		t.Fatalf("TTLs = %d..%d", final.Hops[0].TTL, final.Hops[2].TTL)
+	}
+	for _, h := range final.Hops {
+		if h.Sent != 4 || h.Recv != 0 || h.LossPct != 100 || len(h.Hosts) != 0 {
+			t.Fatalf("hop stats = %+v", h)
+		}
+	}
+	c1 := fake.cycleCalls(1)
+	c2 := fake.cycleCalls(2)
+	for ttl := 2; ttl <= 4; ttl++ {
+		if c1[ttl] != 2 || c2[ttl] != 2 {
+			t.Fatalf("ttl %d calls c1=%d c2=%d", ttl, c1[ttl], c2[ttl])
+		}
+	}
+	if c1[1] != 0 || c1[5] != 0 {
+		t.Fatalf("unexpected TTL probe: %v", c1)
+	}
+}
+
+func TestRunnerCancellationBetweenCycles(t *testing.T) {
+	fake := newFakeMTRProbe(2)
+	ctx, cancel := context.WithCancel(context.Background())
+	var snapshots []Report
+	runner := NewRunner(Config{
+		FirstHop: 1, MaxHops: 3, Queries: 1, Cycles: 0, Interval: time.Millisecond,
+		Probe: fake.Probe,
+		OnCycle: func(cycle int, rep Report) {
+			snapshots = append(snapshots, rep)
+			fake.observed.Store(int32(cycle))
+			if cycle == 2 {
+				cancel()
+			}
+		},
+	})
+	final := runner.Run(ctx)
+	if final.Err != context.Canceled {
+		t.Fatalf("err = %v, want context.Canceled", final.Err)
+	}
+	if final.Cycles != 2 || len(snapshots) != 2 || final.Started.IsZero() || final.Finished.IsZero() {
+		t.Fatalf("partial report = %+v, snapshots=%d", final, len(snapshots))
+	}
+}
+
+func TestRunnerCancellationDuringCycle(t *testing.T) {
+	fake := newFakeMTRProbe(2)
+	ctx, cancel := context.WithCancel(context.Background())
+	fake.block = make(chan struct{})
+	protectedOnce := sync.Once{}
+	go func() {
+		<-fake.started
+		protectedOnce.Do(func() {})
+		cancel()
+	}()
+	cycles := 0
+	runner := NewRunner(Config{
+		FirstHop: 1, MaxHops: 2, Queries: 1, Cycles: 0, Interval: time.Millisecond,
+		Probe: fake.Probe,
+		OnCycle: func(cycle int, rep Report) {
+			cycles++
+		},
+	})
+	final := runner.Run(ctx)
+	if final.Err != context.Canceled {
+		t.Fatalf("err = %v", final.Err)
+	}
+	if cycles != 0 || final.Cycles != 0 {
+		t.Fatalf("canceled cycle should not be counted: cycles=%d final=%+v", cycles, final)
+	}
+}
+
+func TestRunnerPreCanceledContext(t *testing.T) {
+	fake := newFakeMTRProbe(0)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	runner := NewRunner(Config{FirstHop: 1, MaxHops: 2, Queries: 1, Cycles: 1, Probe: fake.Probe})
+	final := runner.Run(ctx)
+	if final.Err != context.Canceled || final.Cycles != 0 {
+		t.Fatalf("final = %+v", final)
+	}
+	if fake.totalCalls() != 0 {
+		t.Fatal("probe called on canceled context")
+	}
+}
+
+func TestRunnerPauseResumeControl(t *testing.T) {
+	fake := newFakeMTRProbe(2)
+	control := make(chan Control, 8)
+	control <- ControlPause
+	ctx, cancel := context.WithCancel(context.Background())
+	sleepGate := make(chan struct{}, 8)
+	lean := func(ctx context.Context, d time.Duration) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-sleepGate:
+			return nil
+		}
+	}
+	cycleCh := make(chan int, 8)
+	runner := NewRunner(Config{
+		FirstHop: 1, MaxHops: 2, Queries: 1, Cycles: 0, Interval: time.Millisecond,
+		Probe: fake.Probe, Control: control, Sleep: lean,
+		OnCycle: func(cycle int, rep Report) {
+			fake.observed.Store(int32(cycle))
+			cycleCh <- cycle
+		},
+	})
+	done := make(chan Report, 1)
+	go func() { done <- runner.Run(ctx) }()
+	// Paused from the start: no probes run.
+	time.Sleep(20 * time.Millisecond)
+	if fake.totalCalls() != 0 {
+		t.Fatalf("probes ran while paused: %d", fake.totalCalls())
+	}
+	control <- ControlResume
+	select {
+	case c := <-cycleCh:
+		if c != 1 {
+			t.Fatalf("first cycle = %d", c)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("did not resume")
+	}
+	// Runner is now inside Sleep; queue Pause then let it proceed. It should
+	// pause before starting cycle 2.
+	control <- ControlPause
+	sleepGate <- struct{}{}
+	time.Sleep(20 * time.Millisecond)
+	select {
+	case c := <-cycleCh:
+		t.Fatalf("cycle %d ran while paused", c)
+	default:
+	}
+	control <- ControlResume
+	select {
+	case c := <-cycleCh:
+		if c != 2 {
+			t.Fatalf("second cycle = %d", c)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("did not resume second time")
+	}
+	cancel()
+	select {
+	case rep := <-done:
+		if rep.Err != context.Canceled || rep.Cycles != 2 {
+			t.Fatalf("final = %+v", rep)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("runner did not stop")
+	}
+}
+
+func TestRunnerResetControl(t *testing.T) {
+	fake := newFakeMTRProbe(2)
+	control := make(chan Control, 8)
+	ctx, cancel := context.WithCancel(context.Background())
+	sleepGate := make(chan struct{}, 8)
+	snapshots := make(chan Report, 8)
+	runner := NewRunner(Config{
+		FirstHop: 1, MaxHops: 2, Queries: 2, Cycles: 0, Interval: time.Millisecond,
+		Probe: fake.Probe, Control: control,
+		Sleep: func(ctx context.Context, d time.Duration) error {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-sleepGate:
+				return nil
+			}
+		},
+		OnCycle: func(cycle int, rep Report) {
+			fake.observed.Store(int32(cycle))
+			snapshots <- rep
+		},
+	})
+	done := make(chan Report, 1)
+	go func() { done <- runner.Run(ctx) }()
+	var first Report
+	select {
+	case first = <-snapshots:
+	case <-time.After(time.Second):
+		t.Fatal("no first snapshot")
+	}
+	if first.Cycles != 1 || first.Hops[0].Sent != 2 {
+		t.Fatalf("first = %+v", first)
+	}
+	// Runner is in Sleep. Queue Reset and release sleep: stats restart at
+	// cycle 1 with only one cycle's worth of probes.
+	control <- ControlReset
+	sleepGate <- struct{}{}
+	select {
+	case second := <-snapshots:
+		if second.Cycles != 1 || second.Hops[0].Sent != 2 {
+			t.Fatalf("reset snapshot = %+v", second)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no snapshot after reset")
+	}
+	cancel()
+	select {
+	case rep := <-done:
+		if rep.Err != context.Canceled {
+			t.Fatalf("final err = %v", rep.Err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("runner did not stop")
+	}
+}
+
+func TestRunnerResetDuringCycleDiscardsCycle(t *testing.T) {
+	fake := newFakeMTRProbe(1)
+	gate := make(chan struct{})
+	fake.block = gate
+	control := make(chan Control, 4)
+	ctx, cancel := context.WithCancel(context.Background())
+	var mu sync.Mutex
+	var snaps []Report
+	runner := NewRunner(Config{
+		FirstHop: 1, MaxHops: 1, Queries: 1, Cycles: 0, Interval: time.Millisecond,
+		Probe: fake.Probe, Control: control,
+		OnCycle: func(cycle int, rep Report) {
+			mu.Lock()
+			snaps = append(snaps, rep)
+			mu.Unlock()
+			fake.observed.Store(int32(cycle))
+			if cycle == 1 {
+				cancel()
+			}
+		},
+	})
+	done := make(chan Report, 1)
+	go func() { done <- runner.Run(ctx) }()
+	select {
+	case <-fake.started:
+	case <-time.After(time.Second):
+		t.Fatal("probe did not start")
+	}
+	control <- ControlReset
+	close(gate)
+	select {
+	case final := <-done:
+		if final.Err != context.Canceled {
+			t.Fatalf("final err = %v", final.Err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("runner did not finish")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(snaps) != 1 || snaps[0].Cycles != 1 || snaps[0].Hops[0].Sent != 1 {
+		t.Fatalf("expected single fresh cycle 1 snapshot, got %+v", snaps)
+	}
+}
+
+func TestRunnerConfigDefaultsAndWaitInterval(t *testing.T) {
+	now := time.Unix(12345, 0)
+	runner := NewRunner(Config{
+		MaxHops: 2, FirstHop: 9, Cycles: 1,
+		Probe: newFakeMTRProbe(0).Probe,
+		Now:   func() time.Time { return now },
+	})
+	if runner.cfg.FirstHop != 2 || runner.cfg.MaxHops != 2 || runner.cfg.Queries != 1 || runner.cfg.Interval != time.Second {
+		t.Fatalf("config defaults = %+v", runner.cfg)
+	}
+	rep := runner.Run(context.Background())
+	if rep.Started != now || rep.Finished != now || rep.Cycles != 1 {
+		t.Fatalf("report times = %+v", rep)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	timer := time.AfterFunc(10*time.Millisecond, cancel)
+	defer timer.Stop()
+	if err := waitInterval(ctx, 5*time.Second); err != context.Canceled {
+		t.Fatalf("waitInterval canceled = %v", err)
+	}
+	if err := waitInterval(context.Background(), 0); err != nil {
+		t.Fatalf("waitInterval zero = %v", err)
+	}
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	cancel2()
+	if err := waitInterval(ctx2, 0); err != context.Canceled {
+		t.Fatalf("waitInterval canceled before = %v", err)
+	}
+}

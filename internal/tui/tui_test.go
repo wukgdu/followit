@@ -1,0 +1,263 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/wukgdu/followit"
+)
+
+func keyMsg(code rune, mod tea.KeyMod, text string) tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: code, Mod: mod, Text: text}
+}
+
+func isQuitCmd(cmd tea.Cmd) bool {
+	if cmd == nil {
+		return false
+	}
+	msg := cmd()
+	_, ok := msg.(tea.QuitMsg)
+	return ok
+}
+
+func sampleReport() *followit.MTRReport {
+	addr := append([]byte(nil), 1, 1, 1, 1)
+	return &followit.MTRReport{
+		Target:   "one.one.one.one",
+		Addr:     addr,
+		Protocol: followit.ProtocolICMP,
+		Cycles:   2,
+		Hops: []followit.HopStats{
+			{
+				TTL: 1, Hosts: []string{"192.0.2.1"},
+				Hostnames: map[string]string{"192.0.2.1": "router.example"},
+				Sent:      2, Recv: 2, LossPct: 0, Avg: 1000000, Best: 1000000, Worst: 1000000, Last: 1000000,
+			},
+		},
+	}
+}
+
+func newTestModel(rdns bool) (*model, chan *followit.MTRSnapshot, *int32, *int32, *int32) {
+	snaps := make(chan *followit.MTRSnapshot, 4)
+	m := newModel("one.one.one.one", rdns, snaps)
+	var pauses, resumes, resets int32
+	m.onPause = func() { atomic.AddInt32(&pauses, 1) }
+	m.onResume = func() { atomic.AddInt32(&resumes, 1) }
+	m.onReset = func() { atomic.AddInt32(&resets, 1) }
+	return m, snaps, &pauses, &resumes, &resets
+}
+
+func TestModelSnapshotsKeysAndHostnameToggle(t *testing.T) {
+	m, snaps, pauses, resumes, resets := newTestModel(true)
+	if !strings.Contains(m.titleLine(), "one.one.one.one") || !strings.Contains(m.titleLine(), "running") {
+		t.Fatalf("initial title = %q", m.titleLine())
+	}
+	if !strings.Contains(m.viewString(), "Waiting for first cycle") {
+		t.Fatalf("initial view = %q", m.viewString())
+	}
+	cmd := waitForSnapshot(snaps, m.stop)
+	snaps <- &followit.MTRSnapshot{Target: "one.one.one.one", Cycle: 1, Report: sampleReport()}
+	msg := cmd()
+	snapMsg, ok := msg.(snapshotMsg)
+	if !ok || snapMsg.snap == nil {
+		t.Fatalf("waitForSnapshot msg = %#v", msg)
+	}
+	nextModel, nextCmd := m.Update(snapMsg)
+	if nextModel != m || nextCmd == nil {
+		t.Fatal("snapshot update should schedule next wait")
+	}
+	if m.cycle != 1 || m.report == nil || !strings.Contains(m.titleLine(), "cycle: 1") {
+		t.Fatalf("state after snapshot: cycle=%d title=%q", m.cycle, m.titleLine())
+	}
+	view := m.viewString()
+	if !strings.Contains(view, "router.example") || !strings.Contains(view, "Loss%") || !strings.Contains(view, "1.1.1.1") {
+		t.Fatalf("view missing table content:\n%s", view)
+	}
+	// n toggles between hostname and IP when rDNS is enabled.
+	m.Update(keyMsg('n', 0, "n"))
+	if m.showHostname {
+		t.Fatal("n did not disable hostnames")
+	}
+	if strings.Contains(m.viewString(), "router.example") {
+		t.Fatalf("hostname still shown after toggle:\n%s", m.viewString())
+	}
+	if !strings.Contains(m.viewString(), "192.0.2.1") {
+		t.Fatalf("IP hidden after toggle:\n%s", m.viewString())
+	}
+	m.Update(keyMsg('n', 0, "n"))
+	if !m.showHostname || !strings.Contains(m.viewString(), "router.example") {
+		t.Fatal("second n did not restore hostnames")
+	}
+	// p pauses, space resumes.
+	m.Update(keyMsg('p', 0, "p"))
+	if !m.paused || atomic.LoadInt32(pauses) != 1 || !strings.Contains(m.titleLine(), "paused") {
+		t.Fatalf("pause failed: paused=%v pauses=%d", m.paused, atomic.LoadInt32(pauses))
+	}
+	m.Update(keyMsg(tea.KeySpace, 0, " "))
+	if m.paused || atomic.LoadInt32(resumes) != 1 {
+		t.Fatalf("space resume failed: paused=%v resumes=%d", m.paused, atomic.LoadInt32(resumes))
+	}
+	// r clears stats and fires reset; paused state is preserved.
+	m.Update(keyMsg('p', 0, "p"))
+	m.Update(keyMsg('r', 0, "r"))
+	if m.report != nil || m.cycle != 0 || atomic.LoadInt32(resets) != 1 || !m.paused {
+		t.Fatalf("reset failed: report=%v cycle=%d resets=%d paused=%v", m.report, m.cycle, atomic.LoadInt32(resets), m.paused)
+	}
+	if !strings.Contains(m.viewString(), "Paused before first cycle") {
+		t.Fatalf("paused reset view = %q", m.viewString())
+	}
+	// q shuts down and returns tea.Quit.
+	_, quitCmd := m.Update(keyMsg('q', 0, "q"))
+	if !isQuitCmd(quitCmd) {
+		t.Fatal("q did not return tea.Quit")
+	}
+	select {
+	case <-m.stop:
+	default:
+		t.Fatal("q did not close stop channel")
+	}
+}
+
+func TestModelCtrlCAndDisabledRDNS(t *testing.T) {
+	m, _, _, _, _ := newTestModel(false)
+	if m.showHostname || !strings.Contains(m.viewString(), "rDNS off") {
+		t.Fatalf("rdns-off initial state wrong: show=%v view=%q", m.showHostname, m.viewString())
+	}
+	m.Update(snapshotMsg{snap: &followit.MTRSnapshot{Cycle: 1, Report: sampleReport()}})
+	if strings.Contains(m.viewString(), "router.example") {
+		t.Fatal("hostname shown while rDNS disabled")
+	}
+	m.Update(keyMsg('n', 0, "n"))
+	if m.showHostname {
+		t.Fatal("n toggled hostname while rDNS disabled")
+	}
+	// ctrl+c path.
+	_, cmd := m.Update(keyMsg('c', tea.ModCtrl, ""))
+	if !isQuitCmd(cmd) {
+		t.Fatal("ctrl+c did not quit")
+	}
+
+	m2, _, _, _, _ := newTestModel(true)
+	_, cmd2 := m2.Update(keyMsg('c', tea.ModCtrl, ""))
+	if !isQuitCmd(cmd2) {
+		t.Fatal("ctrl+c did not quit for rdns model")
+	}
+}
+
+func TestModelDoneErrorsAndStreamClosed(t *testing.T) {
+	m, _, _, _, _ := newTestModel(false)
+	// Normal completion stays open so the user can inspect the final table.
+	_, cmd := m.Update(snapshotMsg{snap: &followit.MTRSnapshot{Cycle: 2, Report: sampleReport(), Done: true}})
+	if cmd != nil || !m.done || m.finalErr != nil || !strings.Contains(m.viewString(), "Completed cycles") {
+		t.Fatalf("normal done: cmd=%v done=%v finalErr=%v view=%q", cmd, m.done, m.finalErr, m.viewString())
+	}
+	// Context cancellation counts as normal termination.
+	m2, _, _, _, _ := newTestModel(false)
+	_, cmd = m2.Update(snapshotMsg{snap: &followit.MTRSnapshot{Done: true, Err: context.Canceled}})
+	if cmd != nil || m2.finalErr != nil || !strings.Contains(m2.viewString(), "Session ended") {
+		t.Fatal("context canceled done handling wrong")
+	}
+	// DeadlineExceeded is also treated as cancellation.
+	m2b, _, _, _, _ := newTestModel(false)
+	_, cmd = m2b.Update(snapshotMsg{snap: &followit.MTRSnapshot{Done: true, Err: context.DeadlineExceeded}})
+	if cmd != nil || m2b.finalErr != nil {
+		t.Fatal("deadline done handling wrong")
+	}
+	// Real errors quit the program and are exposed via finalErr.
+	m3, _, _, _, _ := newTestModel(false)
+	boom := errors.New("stream broke")
+	_, cmd = m3.Update(snapshotMsg{snap: &followit.MTRSnapshot{Done: true, Err: boom}})
+	if !isQuitCmd(cmd) || !errors.Is(m3.finalErr, boom) {
+		t.Fatalf("error done: quit=%v finalErr=%v", isQuitCmd(cmd), m3.finalErr)
+	}
+	// Nil snapshot and stream closed are no-ops.
+	m4, _, _, _, _ := newTestModel(false)
+	if nm, c := m4.Update(snapshotMsg{snap: nil}); nm != m4 || c != nil {
+		t.Fatal("nil snapshot should be ignored")
+	}
+	if nm, c := m4.Update(streamClosedMsg{}); nm != m4 || c != nil {
+		t.Fatal("streamClosedMsg should be ignored")
+	}
+	// Closed snapshot channel reports streamClosedMsg.
+	closed := make(chan *followit.MTRSnapshot)
+	close(closed)
+	if _, ok := waitForSnapshot(closed, make(chan struct{}))().(streamClosedMsg); !ok {
+		t.Fatal("closed channel did not produce streamClosedMsg")
+	}
+	// Stop channel unblocks waitForSnapshot.
+	blocked := make(chan *followit.MTRSnapshot)
+	stop := make(chan struct{})
+	close(stop)
+	if _, ok := waitForSnapshot(blocked, stop)().(streamClosedMsg); !ok {
+		t.Fatal("stop did not unblock waitForSnapshot")
+	}
+	if m.Init() == nil {
+		t.Fatal("Init should return a command")
+	}
+}
+
+func TestModelViewSizingAndTruncation(t *testing.T) {
+	m, _, _, _, _ := newTestModel(false)
+	m.Update(snapshotMsg{snap: &followit.MTRSnapshot{Cycle: 3, Report: sampleReport()}})
+	// Normal window size.
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	view := m.View()
+	if !view.AltScreen || view.Content == "" {
+		t.Fatalf("View = %+v", view)
+	}
+	// Tiny sizes must never panic and should respect bounds.
+	for _, sz := range [][2]int{{0, 0}, {1, 1}, {5, 2}, {10, 3}, {20, 5}, {-3, -4}} {
+		m.Update(tea.WindowSizeMsg{Width: sz[0], Height: sz[1]})
+		s := m.viewString()
+		lines := strings.Split(s, "\n")
+		if sz[0] > 0 {
+			for _, line := range lines {
+				if len([]rune(line)) > sz[0] {
+					t.Fatalf("line exceeds width %d: %q", sz[0], line)
+				}
+			}
+		}
+		if sz[1] > 0 && len(lines) > sz[1] {
+			t.Fatalf("view has %d lines, exceeds height %d", len(lines), sz[1])
+		}
+		_ = m.View()
+	}
+	// Height 2 keeps title and footer.
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 2})
+	lines := strings.Split(m.viewString(), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], "followit mtr") || !strings.Contains(lines[1], "quit") {
+		t.Fatalf("height=2 lines = %q", lines)
+	}
+	if got := truncateLine("hello", 0); got != "hello" {
+		t.Fatalf("width 0 truncate = %q", got)
+	}
+	if got := truncateLine("hello", 1); got != "…" {
+		t.Fatalf("width 1 truncate = %q", got)
+	}
+	if got := truncateLine("hello", 3); got != "he…" {
+		t.Fatalf("width 3 truncate = %q", got)
+	}
+	if got := truncateLine("héllo", 5); got != "héllo" {
+		t.Fatalf("runes not counted: %q", got)
+	}
+	if copyReportForDisplay(nil, true) != nil {
+		t.Fatal("copy nil report should be nil")
+	}
+	if reportTable(nil, false) != "" || followit.FormatMTRString(nil) != "" {
+		t.Fatal("reportTable nil should be empty")
+	}
+	if got := reportTable(sampleReport(), false); strings.Contains(got, "Target:") {
+		t.Fatalf("reportTable should drop title line: %q", got)
+	}
+}
+
+func TestModelReportWithoutTitleLine(t *testing.T) {
+	r := &followit.MTRReport{Target: "t", Protocol: followit.ProtocolICMP}
+	if got := reportTable(r, true); got != "" && strings.Contains(got, "\n\n") {
+		t.Fatalf("unexpected table for empty report: %q", got)
+	}
+}

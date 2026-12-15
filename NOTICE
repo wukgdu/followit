@@ -1,0 +1,28 @@
+followit
+Copyright (c) 2026 followit contributors
+
+This product is licensed under the MIT License (see LICENSE).
+
+Clean-room statement
+--------------------
+followit is an independent clean-room implementation. Its requirements,
+architecture and design decisions were informed by publicly documented ideas
+and lessons from similar tools (notably hervehildenbrand/gtrace and
+ttlbb/gotrace), but no source code, comments, strings or file structure from
+those projects were copied into this repository.
+
+Third-party dependencies
+------------------------
+followit does not vendor third-party code. It depends on Go modules whose
+licenses are distributed with those modules:
+
+- charm.land/bubbletea/v2 — MIT License (used only by internal/tui)
+- golang.org/x/net — BSD-3-Clause License
+- golang.org/x/sys — BSD-3-Clause License
+- golang.org/x/term — BSD-3-Clause License
+- transitive dependencies of the above (for example charmbracelet/
+  ultraviolet, charmbracelet/x/ansi, colorprofile, termios, runewidth,
+  uniseg, bitset, xo/terminfo, go-colorful, cancelreader and go-runewidth) are
+  under their respective MIT/BSD/Apache-compatible licenses.
+
+See go.mod and go.sum for the complete dependency set and exact versions.

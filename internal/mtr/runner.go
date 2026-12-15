@@ -1,0 +1,340 @@
+package mtr
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/wukgdu/followit/internal/probe"
+)
+
+// HopStats mirrors the public per-hop statistics shape inside the MTR engine.
+type HopStats struct {
+	TTL       int
+	Hosts     []string
+	Hostnames map[string]string
+	Sent      int
+	Recv      int
+	LossPct   float64
+	Last      time.Duration
+	Avg       time.Duration
+	Best      time.Duration
+	Worst     time.Duration
+	StDev     time.Duration
+}
+
+// Report is the internal cumulative MTR report produced by a Runner.
+type Report struct {
+	Cycles   int
+	Hops     []HopStats
+	Started  time.Time
+	Finished time.Time
+	Err      error
+}
+
+// ProbeFunc executes one probe for the configured target at ttl.
+type ProbeFunc func(ctx context.Context, ttl int) probe.Result
+
+// Control commands accepted by Runner when Config.Control is set.
+type Control int
+
+const (
+	// ControlPause pauses sampling before the next cycle.
+	ControlPause Control = iota
+	// ControlResume resumes paused sampling.
+	ControlResume
+	// ControlReset discards accumulated statistics and restarts from cycle 1.
+	ControlReset
+)
+
+// Config configures a single-target MTR Runner.
+type Config struct {
+	FirstHop int
+	MaxHops  int
+	Queries  int
+	Cycles   int
+	Interval time.Duration
+	Probe    ProbeFunc
+	OnCycle  func(cycle int, rep Report)
+	Sleep    func(ctx context.Context, d time.Duration) error // test hook
+	Now      func() time.Time                                 // test hook
+	Control  <-chan Control                                   // optional pause/resume/reset channel
+}
+
+// Runner drives sequential MTR cycles for one target, keeping per-TTL
+// accumulators and emitting a deep-copied snapshot after every completed
+// cycle. The first cycle probes the full TTL range; later cycles probe only up
+// to the discovered destination TTL when the destination is known.
+type Runner struct {
+	cfg Config
+	now func() time.Time
+
+	mu           sync.Mutex
+	accumulators map[int]*HopAccumulator
+	started      time.Time
+	cyclesDone   int
+	minDestTTL   int
+	paused       bool
+	control      <-chan Control
+}
+
+// NewRunner creates a Runner.
+func NewRunner(cfg Config) *Runner {
+	if cfg.FirstHop <= 0 {
+		cfg.FirstHop = 1
+	}
+	if cfg.MaxHops <= 0 {
+		cfg.MaxHops = 30
+	}
+	if cfg.FirstHop > cfg.MaxHops {
+		cfg.FirstHop = cfg.MaxHops
+	}
+	if cfg.Queries <= 0 {
+		cfg.Queries = 1
+	}
+	if cfg.Interval <= 0 {
+		cfg.Interval = time.Second
+	}
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
+	if cfg.Sleep == nil {
+		cfg.Sleep = waitInterval
+	}
+	return &Runner{
+		cfg:          cfg,
+		now:          now,
+		accumulators: make(map[int]*HopAccumulator),
+		control:      cfg.Control,
+	}
+}
+
+func (r *Runner) applyControl(c Control) {
+	switch c {
+	case ControlPause:
+		r.paused = true
+	case ControlResume:
+		r.paused = false
+	case ControlReset:
+		r.resetStatsLocked()
+	}
+}
+
+func (r *Runner) resetStatsLocked() {
+	r.mu.Lock()
+	r.accumulators = make(map[int]*HopAccumulator)
+	r.cyclesDone = 0
+	r.minDestTTL = 0
+	r.started = r.now()
+	r.mu.Unlock()
+}
+
+// waitForRun processes control messages until the runner may start a cycle.
+// It returns false when ctx is canceled.
+func (r *Runner) waitForRun(ctx context.Context) bool {
+	for {
+		if r.paused {
+			if r.control == nil {
+				r.paused = false
+				continue
+			}
+			select {
+			case c, ok := <-r.control:
+				if !ok {
+					r.control = nil
+					continue
+				}
+				r.applyControl(c)
+			case <-ctx.Done():
+				return false
+			}
+			continue
+		}
+		if r.control == nil {
+			return ctx.Err() == nil
+		}
+		select {
+		case c, ok := <-r.control:
+			if !ok {
+				r.control = nil
+				continue
+			}
+			r.applyControl(c)
+		case <-ctx.Done():
+			return false
+		default:
+			return true
+		}
+	}
+}
+
+// processDuringCycle handles control messages queued while a cycle ran. A
+// reset discards the just-completed cycle and reports true.
+func (r *Runner) processDuringCycle() (reset bool) {
+	for r.control != nil {
+		select {
+		case c, ok := <-r.control:
+			if !ok {
+				r.control = nil
+				return reset
+			}
+			if c == ControlReset {
+				r.resetStatsLocked()
+				reset = true
+			} else {
+				r.applyControl(c)
+			}
+		default:
+			return reset
+		}
+	}
+	return reset
+}
+
+func waitInterval(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d <= 0 {
+		return nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func (r *Runner) accumulator(ttl int) *HopAccumulator {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	acc := r.accumulators[ttl]
+	if acc == nil {
+		acc = NewHopAccumulator(ttl)
+		r.accumulators[ttl] = acc
+	}
+	return acc
+}
+
+func (r *Runner) noteDestination(ttl int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.minDestTTL == 0 || ttl < r.minDestTTL {
+		r.minDestTTL = ttl
+	}
+}
+
+func (r *Runner) probeTTLs() []int {
+	r.mu.Lock()
+	limit := r.cfg.MaxHops
+	if r.minDestTTL > 0 && r.minDestTTL < limit {
+		limit = r.minDestTTL
+	}
+	r.mu.Unlock()
+	if limit < r.cfg.FirstHop {
+		return nil
+	}
+	ttls := make([]int, 0, limit-r.cfg.FirstHop+1)
+	for ttl := r.cfg.FirstHop; ttl <= limit; ttl++ {
+		ttls = append(ttls, ttl)
+	}
+	return ttls
+}
+
+func (r *Runner) runCycle(ctx context.Context) {
+	ttls := r.probeTTLs()
+	var wg sync.WaitGroup
+	for _, ttl := range ttls {
+		for q := 0; q < r.cfg.Queries; q++ {
+			wg.Add(1)
+			go func(ttl int) {
+				defer wg.Done()
+				res := r.cfg.Probe(ctx, ttl)
+				r.accumulator(ttl).Add(res)
+				if res.Outcome == probe.OutcomeDestination {
+					r.noteDestination(ttl)
+				}
+			}(ttl)
+		}
+	}
+	wg.Wait()
+}
+
+func (r *Runner) snapshot() Report {
+	r.mu.Lock()
+	limit := r.cfg.MaxHops
+	if r.minDestTTL > 0 && r.minDestTTL < limit {
+		limit = r.minDestTTL
+	}
+	cycles := r.cyclesDone
+	started := r.started
+	accs := make(map[int]*HopAccumulator, len(r.accumulators))
+	for ttl, acc := range r.accumulators {
+		accs[ttl] = acc
+	}
+	r.mu.Unlock()
+	rep := Report{
+		Cycles:   cycles,
+		Started:  started,
+		Finished: r.now(),
+	}
+	for ttl := r.cfg.FirstHop; ttl <= limit; ttl++ {
+		if acc := accs[ttl]; acc != nil {
+			rep.Hops = append(rep.Hops, acc.Snapshot())
+		} else {
+			rep.Hops = append(rep.Hops, HopStats{TTL: ttl, Hosts: []string{}, Hostnames: map[string]string{}})
+		}
+	}
+	return rep
+}
+
+// Run executes MTR cycles until Cycles are completed (when Cycles > 0) or ctx
+// is canceled (when Cycles == 0 or before completion). The returned report is
+// an independent deep copy with partial statistics and Err=ctx.Err() on
+// cancellation.
+func (r *Runner) Run(ctx context.Context) Report {
+	r.mu.Lock()
+	r.started = r.now()
+	r.mu.Unlock()
+	for {
+		if err := ctx.Err(); err != nil {
+			return r.report(err)
+		}
+		if !r.waitForRun(ctx) {
+			return r.report(ctx.Err())
+		}
+		r.runCycle(ctx)
+		if err := ctx.Err(); err != nil {
+			return r.report(err)
+		}
+		if r.processDuringCycle() {
+			// Reset discards the cycle that was in progress so statistics
+			// restart cleanly from cycle 1.
+			continue
+		}
+		r.mu.Lock()
+		r.cyclesDone++
+		cycle := r.cyclesDone
+		r.mu.Unlock()
+		snap := r.snapshot()
+		if r.cfg.OnCycle != nil {
+			r.cfg.OnCycle(cycle, snap)
+		}
+		if r.cfg.Cycles > 0 && cycle >= r.cfg.Cycles {
+			return r.report(nil)
+		}
+		if err := r.cfg.Sleep(ctx, r.cfg.Interval); err != nil {
+			return r.report(err)
+		}
+	}
+}
+
+func (r *Runner) report(err error) Report {
+	rep := r.snapshot()
+	rep.Err = err
+	return rep
+}

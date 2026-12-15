@@ -1,0 +1,576 @@
+// Package cli implements followit's command-line interface using only Go's
+// standard flag package for parsing.
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"strings"
+	"time"
+
+	"golang.org/x/term"
+
+	"github.com/wukgdu/followit"
+	"github.com/wukgdu/followit/internal/tui"
+)
+
+// Version is the CLI version reported by "followit version".
+var Version = "0.1.0"
+
+// Run executes the CLI with the given arguments and streams and returns the
+// process exit code (0 success, 1 engine/target/runtime error, 2 usage error).
+func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if stdin == nil {
+		stdin = strings.NewReader("")
+	}
+	if stdout == nil {
+		stdout = io.Discard
+	}
+	if stderr == nil {
+		stderr = io.Discard
+	}
+	if len(args) == 0 {
+		usageGeneral(stderr)
+		return 2
+	}
+	switch args[0] {
+	case "trace":
+		return runTrace(ctx, args[1:], stdout, stderr)
+	case "mtr":
+		return runMTR(ctx, args[1:], stdin, stdout, stderr)
+	case "version":
+		return runVersion(args[1:], stdout, stderr)
+	case "help":
+		return runHelp(args[1:], stdout, stderr)
+	default:
+		return runTrace(ctx, args, stdout, stderr)
+	}
+}
+
+type commonFlags struct {
+	protocol    string
+	ipv4        bool
+	ipv6        bool
+	maxHops     int
+	firstHop    int
+	queries     int
+	timeout     time.Duration
+	port        int
+	parallel    int
+	payloadSize int
+	sequential  bool
+	rdns        bool
+	source      string
+}
+
+func registerBoolAlias(fs *flag.FlagSet, p *bool, def bool, names ...string) {
+	for _, name := range names {
+		fs.BoolVar(p, name, def, "")
+	}
+}
+
+func registerStringAlias(fs *flag.FlagSet, p *string, def string, names ...string) {
+	for _, name := range names {
+		fs.StringVar(p, name, def, "")
+	}
+}
+
+func registerIntAlias(fs *flag.FlagSet, p *int, def int, names ...string) {
+	for _, name := range names {
+		fs.IntVar(p, name, def, "")
+	}
+}
+
+func registerDurationAlias(fs *flag.FlagSet, p *time.Duration, def time.Duration, names ...string) {
+	for _, name := range names {
+		fs.DurationVar(p, name, def, "")
+	}
+}
+
+func registerCommon(fs *flag.FlagSet, defaultQueries int, defaultTimeout time.Duration) *commonFlags {
+	cf := &commonFlags{}
+	registerStringAlias(fs, &cf.protocol, "icmp", "p", "protocol")
+	registerBoolAlias(fs, &cf.ipv4, false, "4", "ipv4")
+	registerBoolAlias(fs, &cf.ipv6, false, "6", "ipv6")
+	registerIntAlias(fs, &cf.maxHops, 30, "m", "max-hops")
+	registerIntAlias(fs, &cf.firstHop, 1, "f", "first-hop")
+	registerIntAlias(fs, &cf.queries, defaultQueries, "q", "queries")
+	registerDurationAlias(fs, &cf.timeout, defaultTimeout, "w", "timeout")
+	registerIntAlias(fs, &cf.port, 0, "P", "port")
+	registerIntAlias(fs, &cf.parallel, 32, "parallel")
+	registerIntAlias(fs, &cf.payloadSize, 56, "payload-size")
+	registerBoolAlias(fs, &cf.sequential, false, "sequential")
+	registerBoolAlias(fs, &cf.rdns, false, "rdns")
+	registerStringAlias(fs, &cf.source, "", "source")
+	return cf
+}
+
+func commonUsage() string {
+	return `Common flags:
+  -p, --protocol string    probe protocol: icmp | udp | tcp (default "icmp")
+  -4, --ipv4               force IPv4
+  -6, --ipv6               force IPv6 (mutually exclusive with -4/--ipv4)
+  -m, --max-hops int       maximum TTL/hop limit (default 30)
+  -f, --first-hop int      first TTL (default 1)
+  -q, --queries int        probes per hop (trace default 3, mtr default 1)
+  -w, --timeout duration   per-probe timeout (trace default 3s, mtr default 1s)
+  -P, --port int           destination port for UDP/TCP (default UDP 33434, TCP 80)
+      --parallel int       global maximum in-flight probes (default 32)
+      --sequential         disable multi-TTL concurrency (traditional hop-by-hop)
+      --rdns               enable reverse DNS lookup (default off; no DNS when off)
+      --source string      optional local source IP literal
+      --payload-size int   payload bytes for ICMP/UDP (default 56, minimum 8)
+  -h, --help               show this help
+`
+}
+
+func usageGeneral(w io.Writer) {
+	fmt.Fprint(w, `followit — traceroute & MTR in pure Go
+
+Usage:
+  followit [flags] <target> [target...]        traceroute (same as "followit trace")
+  followit trace [flags] <target> [target...]  traceroute
+  followit mtr [flags] <target> [target...]    MTR: TUI on a TTY for one target; --report/--stream text
+  followit version                             print version
+  followit help [command]                      show general or command help
+
+Flags must precede targets. Use "--" before a target that starts with "-".
+Raw ICMP sockets require root/administrator privileges or CAP_NET_RAW
+(Linux: sudo setcap cap_net_raw+ep $(which followit)).
+
+`+commonUsage()+`
+MTR flags:
+  -c, --cycles int       cycles to run (TUI/stream default 0 = until canceled; report default 10)
+  -i, --interval duration wait between cycles (default 1s)
+      --report           print a final report after the configured cycles
+      --stream           print one report per cycle (single target only)
+      --tui              force the interactive TUI (single target, requires a TTY)
+`)
+}
+
+func usageTrace(w io.Writer) {
+	fmt.Fprint(w, `Usage:
+  followit trace [flags] <target> [target...]
+  followit [flags] <target> [target...]
+
+Trace the network path to each target. Results are printed in target order.
+
+`+commonUsage())
+}
+
+func usageMTR(w io.Writer) {
+	fmt.Fprint(w, `Usage:
+  followit mtr [flags] <target> [target...]
+
+MTR continuously probes a target. With a TTY and one target, the interactive
+Bubble Tea TUI starts by default. --report prints a final table (default 10
+cycles when -c is not given); --stream prints one table per cycle. Multiple
+targets always use report mode.
+
+`+commonUsage()+`MTR flags:
+  -c, --cycles int       cycles to run (TUI/stream default 0 = until canceled; report default 10)
+  -i, --interval duration wait between cycles (default 1s)
+      --report           print a final report after the configured cycles
+      --stream           print one report per cycle (single target only)
+      --tui              force the interactive TUI (single target, requires a TTY)
+`)
+}
+
+func usageVersion(w io.Writer) {
+	fmt.Fprintln(w, "Usage: followit version")
+}
+
+func printError(w io.Writer, target string, err error) {
+	msg := strings.TrimPrefix(err.Error(), "followit: ")
+	if target == "" {
+		fmt.Fprintf(w, "followit: %s\n", msg)
+		return
+	}
+	fmt.Fprintf(w, "followit: %s: %s\n", target, msg)
+}
+
+func usageError(stderr io.Writer, err error, usage func(io.Writer)) int {
+	printError(stderr, "", err)
+	fmt.Fprintln(stderr)
+	usage(stderr)
+	return 2
+}
+
+func visitedAny(fs *flag.FlagSet, names ...string) bool {
+	found := false
+	fs.Visit(func(f *flag.Flag) {
+		for _, name := range names {
+			if f.Name == name {
+				found = true
+			}
+		}
+	})
+	return found
+}
+
+func positionalTargets(fs *flag.FlagSet, originalArgs []string) ([]string, error) {
+	pos := fs.Args()
+	if len(pos) == 0 {
+		return nil, nil
+	}
+	start := len(originalArgs) - len(pos)
+	terminated := start > 0 && start-1 < len(originalArgs) && originalArgs[start-1] == "--"
+	if !terminated {
+		for _, a := range pos {
+			if strings.HasPrefix(a, "-") && a != "-" {
+				return nil, fmt.Errorf("flags must precede targets (got %q after targets); use -- before a target beginning with '-'", a)
+			}
+		}
+	}
+	return pos, nil
+}
+
+func buildCommonOptions(cf *commonFlags) (followit.Options, error) {
+	proto, err := followit.ParseProtocol(cf.protocol)
+	if err != nil {
+		return followit.Options{}, err
+	}
+	if cf.ipv4 && cf.ipv6 {
+		return followit.Options{}, fmt.Errorf("%w: -4/--ipv4 and -6/--ipv6 are mutually exclusive", followit.ErrInvalidArg)
+	}
+	if cf.port > 65535 {
+		return followit.Options{}, fmt.Errorf("%w: port must be between 1 and 65535", followit.ErrInvalidArg)
+	}
+	if cf.payloadSize > 0 && cf.payloadSize < 8 {
+		return followit.Options{}, fmt.Errorf("%w: payload size must be at least 8 bytes", followit.ErrInvalidArg)
+	}
+	if cf.maxHops > 255 {
+		return followit.Options{}, fmt.Errorf("%w: max hops must be between 1 and 255", followit.ErrInvalidArg)
+	}
+	ipv := followit.IPAny
+	if cf.ipv4 {
+		ipv = followit.IPv4
+	} else if cf.ipv6 {
+		ipv = followit.IPv6
+	}
+	if cf.source != "" {
+		src := net.ParseIP(cf.source)
+		if src == nil {
+			return followit.Options{}, fmt.Errorf("%w: invalid source IP %q", followit.ErrInvalidArg, cf.source)
+		}
+		srcV4 := src.To4() != nil
+		if ipv == followit.IPv4 && !srcV4 {
+			return followit.Options{}, fmt.Errorf("%w: IPv6 source address cannot be used with -4/--ipv4", followit.ErrInvalidArg)
+		}
+		if ipv == followit.IPv6 && srcV4 {
+			return followit.Options{}, fmt.Errorf("%w: IPv4 source address cannot be used with -6/--ipv6", followit.ErrInvalidArg)
+		}
+	}
+	return followit.Options{
+		Protocol:    proto,
+		IPVersion:   ipv,
+		FirstHop:    cf.firstHop,
+		MaxHops:     cf.maxHops,
+		Queries:     cf.queries,
+		Timeout:     cf.timeout,
+		Parallel:    cf.parallel,
+		Sequential:  cf.sequential,
+		Port:        cf.port,
+		PayloadSize: cf.payloadSize,
+		ResolveRDNS: cf.rdns,
+		Source:      cf.source,
+	}, nil
+}
+
+type traceConfig struct {
+	targets []string
+	opt     followit.Options
+}
+
+func parseTraceArgs(args []string) (traceConfig, bool, error) {
+	var cfg traceConfig
+	fs := flag.NewFlagSet("followit trace", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	cf := registerCommon(fs, 3, 3*time.Second)
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return cfg, true, nil
+		}
+		return cfg, false, err
+	}
+	targets, err := positionalTargets(fs, args)
+	if err != nil {
+		return cfg, false, err
+	}
+	if len(targets) == 0 {
+		return cfg, false, errors.New("missing target")
+	}
+	opt, err := buildCommonOptions(cf)
+	if err != nil {
+		return cfg, false, err
+	}
+	cfg.targets = targets
+	cfg.opt = opt
+	return cfg, false, nil
+}
+
+func runTrace(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	cfg, help, err := parseTraceArgs(args)
+	if help {
+		usageTrace(stdout)
+		return 0
+	}
+	if err != nil {
+		return usageError(stderr, err, usageTrace)
+	}
+	results, err := followit.Trace(ctx, cfg.targets, cfg.opt)
+	if err != nil {
+		printError(stderr, "", err)
+		if errors.Is(err, followit.ErrInvalidArg) {
+			return 2
+		}
+		return 1
+	}
+	failed := false
+	printed := false
+	for i, r := range results {
+		if r.Err != nil && len(r.Hops) == 0 {
+			failed = true
+			printError(stderr, cfg.targets[i], r.Err)
+			continue
+		}
+		if printed {
+			fmt.Fprintln(stdout)
+		}
+		followit.FormatTrace(stdout, r)
+		printed = true
+		if r.Err != nil {
+			failed = true
+			printError(stderr, cfg.targets[i], r.Err)
+		}
+	}
+	if failed {
+		return 1
+	}
+	return 0
+}
+
+type mtrConfig struct {
+	mode    string
+	targets []string
+	opt     followit.MTROptions
+}
+
+func parseMTRArgs(args []string, stdin io.Reader, stdout io.Writer) (mtrConfig, bool, error) {
+	var cfg mtrConfig
+	fs := flag.NewFlagSet("followit mtr", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	cf := registerCommon(fs, 1, time.Second)
+	cycles := 0
+	interval := time.Second
+	var reportMode, streamMode, tuiMode bool
+	registerIntAlias(fs, &cycles, 0, "c", "cycles")
+	registerDurationAlias(fs, &interval, time.Second, "i", "interval")
+	registerBoolAlias(fs, &reportMode, false, "report")
+	registerBoolAlias(fs, &streamMode, false, "stream")
+	registerBoolAlias(fs, &tuiMode, false, "tui")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return cfg, true, nil
+		}
+		return cfg, false, err
+	}
+	targets, err := positionalTargets(fs, args)
+	if err != nil {
+		return cfg, false, err
+	}
+	if len(targets) == 0 {
+		return cfg, false, errors.New("missing target")
+	}
+	if reportMode && streamMode {
+		return cfg, false, errors.New("--report and --stream are mutually exclusive")
+	}
+	if tuiMode && (reportMode || streamMode) {
+		return cfg, false, errors.New("--tui cannot be combined with --report or --stream")
+	}
+	if (tuiMode || streamMode) && len(targets) > 1 {
+		return cfg, false, errors.New("--tui and --stream support a single target only")
+	}
+	if cycles < 0 {
+		return cfg, false, fmt.Errorf("%w: cycles must not be negative", followit.ErrInvalidArg)
+	}
+	baseOpt, err := buildCommonOptions(cf)
+	if err != nil {
+		return cfg, false, err
+	}
+	isTTY := isTerminal(stdout) && isTerminal(stdin)
+	mode := "report"
+	switch {
+	case reportMode:
+		mode = "report"
+	case streamMode:
+		mode = "stream"
+	case tuiMode:
+		if !isTTY {
+			return cfg, false, errors.New("--tui requires a terminal (TTY)")
+		}
+		mode = "tui"
+	case len(targets) > 1:
+		mode = "report"
+	default:
+		if isTTY {
+			mode = "tui"
+		} else {
+			mode = "report"
+		}
+	}
+	if !visitedAny(fs, "c", "cycles") {
+		if mode == "report" {
+			cycles = 10
+		} else {
+			cycles = 0
+		}
+	}
+	cfg.mode = mode
+	cfg.targets = targets
+	cfg.opt = followit.MTROptions{
+		Options:  baseOpt,
+		Cycles:   cycles,
+		Interval: interval,
+	}
+	return cfg, false, nil
+}
+
+func runMTR(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	cfg, help, err := parseMTRArgs(args, stdin, stdout)
+	if help {
+		usageMTR(stdout)
+		return 0
+	}
+	if err != nil {
+		return usageError(stderr, err, usageMTR)
+	}
+	switch cfg.mode {
+	case "report":
+		reports, err := followit.MTR(ctx, cfg.targets, cfg.opt)
+		if err != nil {
+			printError(stderr, "", err)
+			if errors.Is(err, followit.ErrInvalidArg) {
+				return 2
+			}
+			return 1
+		}
+		failed := false
+		printed := false
+		for i, r := range reports {
+			if r.Err != nil && r.Cycles == 0 {
+				failed = true
+				printError(stderr, cfg.targets[i], r.Err)
+				continue
+			}
+			if printed {
+				fmt.Fprintln(stdout)
+			}
+			followit.FormatMTR(stdout, r)
+			printed = true
+			if r.Err != nil {
+				failed = true
+				printError(stderr, cfg.targets[i], r.Err)
+			}
+		}
+		if failed {
+			return 1
+		}
+		return 0
+
+	case "stream":
+		ch, err := followit.MTRStream(ctx, cfg.targets[0], cfg.opt)
+		if err != nil {
+			printError(stderr, "", err)
+			if errors.Is(err, followit.ErrInvalidArg) {
+				return 2
+			}
+			return 1
+		}
+		lastPrinted := -1
+		printedAny := false
+		failed := false
+		for snap := range ch {
+			if snap == nil {
+				continue
+			}
+			if snap.Report != nil && snap.Cycle > 0 && snap.Cycle != lastPrinted {
+				if printedAny {
+					fmt.Fprintln(stdout)
+				}
+				followit.FormatMTR(stdout, snap.Report)
+				printedAny = true
+				lastPrinted = snap.Cycle
+			}
+			if snap.Done {
+				if snap.Err != nil && !errors.Is(snap.Err, context.Canceled) && !errors.Is(snap.Err, context.DeadlineExceeded) {
+					failed = true
+					printError(stderr, cfg.targets[0], snap.Err)
+				}
+			}
+		}
+		if failed {
+			return 1
+		}
+		return 0
+
+	case "tui":
+		if err := tui.Run(ctx, cfg.targets[0], cfg.opt); err != nil {
+			printError(stderr, "", err)
+			if errors.Is(err, followit.ErrInvalidArg) {
+				return 2
+			}
+			return 1
+		}
+		return 0
+	}
+	return 2
+}
+
+func runVersion(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 {
+		if strings.HasPrefix(args[0], "-") && (args[0] == "-h" || args[0] == "--help" || args[0] == "-help") {
+			usageVersion(stdout)
+			return 0
+		}
+		return usageError(stderr, fmt.Errorf("version takes no arguments"), usageVersion)
+	}
+	fmt.Fprintf(stdout, "followit %s\n", Version)
+	return 0
+}
+
+func runHelp(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		usageGeneral(stdout)
+		return 0
+	}
+	switch args[0] {
+	case "trace":
+		usageTrace(stdout)
+	case "mtr":
+		usageMTR(stdout)
+	case "version":
+		usageVersion(stdout)
+	case "help":
+		usageGeneral(stdout)
+	default:
+		return usageError(stderr, fmt.Errorf("unknown command %q", args[0]), usageGeneral)
+	}
+	return 0
+}
+
+func isTerminal(v any) bool {
+	f, ok := v.(*os.File)
+	if !ok || f == nil {
+		return false
+	}
+	return term.IsTerminal(int(f.Fd()))
+}

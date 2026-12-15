@@ -1,0 +1,169 @@
+package engine
+
+import (
+	"encoding/binary"
+	"net"
+
+	"golang.org/x/net/icmp"
+	"golang.org/x/net/ipv4"
+	"golang.org/x/net/ipv6"
+)
+
+// HandleICMP parses a raw ICMP/ICMPv6 message received on fam's shared
+// socket and delivers it to the matching pending probe, if any. It is safe for
+// concurrent use and ignores unrelated or malformed traffic.
+func (e *Engine) HandleICMP(fam Family, data []byte, peer net.IP) {
+	if len(data) < 8 {
+		return
+	}
+	proto := 1
+	if fam == FamilyV6 {
+		proto = 58
+	}
+	msg, err := icmp.ParseMessage(proto, data)
+	if err != nil {
+		return
+	}
+	peer = NormalizeIP(peer)
+	if peer == nil {
+		return
+	}
+	switch fam {
+	case FamilyV4:
+		switch t := msg.Type.(type) {
+		case ipv4.ICMPType:
+			switch t {
+			case ipv4.ICMPTypeEchoReply:
+				e.handleEchoReply(fam, msg, peer)
+			case ipv4.ICMPTypeTimeExceeded:
+				if msg.Code == 0 || msg.Code == 1 {
+					e.handleError(fam, msg, peer, true, msg.Code)
+				}
+			case ipv4.ICMPTypeDestinationUnreachable:
+				e.handleError(fam, msg, peer, false, msg.Code)
+			}
+		}
+	case FamilyV6:
+		switch t := msg.Type.(type) {
+		case ipv6.ICMPType:
+			switch t {
+			case ipv6.ICMPTypeEchoReply:
+				e.handleEchoReply(fam, msg, peer)
+			case ipv6.ICMPTypeTimeExceeded:
+				if msg.Code == 0 || msg.Code == 1 {
+					e.handleError(fam, msg, peer, true, msg.Code)
+				}
+			case ipv6.ICMPTypeDestinationUnreachable:
+				e.handleError(fam, msg, peer, false, msg.Code)
+			}
+		}
+	}
+}
+
+func (e *Engine) handleEchoReply(fam Family, msg *icmp.Message, peer net.IP) {
+	if msg.Code != 0 {
+		return
+	}
+	echo, ok := msg.Body.(*icmp.Echo)
+	if !ok || echo.ID != int(e.id) {
+		return
+	}
+	if len(echo.Data) < echoHeaderSize {
+		return
+	}
+	if string(echo.Data[4:8]) != echoMagic {
+		return
+	}
+	key := binary.BigEndian.Uint32(echo.Data[:4])
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return
+	}
+	p := e.icmpByKey[key]
+	if p == nil || !p.active || p.kind != kindICMP || p.family != fam {
+		return
+	}
+	if int(p.seq) != echo.Seq || !peer.Equal(p.target) {
+		return
+	}
+	_, _ = e.completeLocked(p, OutcomeDestination, peer, nil)
+}
+
+func (e *Engine) handleError(fam Family, msg *icmp.Message, peer net.IP, timeExceeded bool, code int) {
+	var raw []byte
+	switch body := msg.Body.(type) {
+	case *icmp.TimeExceeded:
+		raw = body.Data
+	case *icmp.DstUnreach:
+		raw = body.Data
+	default:
+		return
+	}
+	quoted, err := ExtractQuoted(raw)
+	if err != nil {
+		return
+	}
+	if quoted.Family != int(fam) {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return
+	}
+	var p *Pending
+	switch quoted.Protocol {
+	case 1, 58:
+		if (fam == FamilyV4 && quoted.Protocol != 1) || (fam == FamilyV6 && quoted.Protocol != 58) {
+			return
+		}
+		if quoted.ICMPID != e.id {
+			return
+		}
+		p = e.icmpBySeq[icmpSeqKey{seq: quoted.ICMPSeq, target: addrKey(quoted.DstIP)}]
+		if p == nil || !p.active || p.kind != kindICMP || p.family != fam {
+			return
+		}
+	case 17:
+		p = e.udpByPort[quoted.DstPort]
+		if p == nil || !p.active || p.kind != kindUDP || p.family != fam {
+			return
+		}
+		if addrKey(quoted.DstIP) != p.targetKey {
+			return
+		}
+	case 6:
+		key := tcpTupleKey{
+			srcPort: quoted.SrcPort,
+			dstPort: quoted.DstPort,
+			target:  addrKey(quoted.DstIP),
+		}
+		p = e.tcpByTuple[key]
+		if p == nil || !p.active || p.kind != kindTCP || p.family != fam {
+			return
+		}
+	default:
+		return
+	}
+
+	var outcome Outcome
+	if timeExceeded {
+		outcome = OutcomeHop
+	} else {
+		portUnreach := isPortUnreachableCode(fam, code)
+		if p.kind != kindTCP && portUnreach && peer.Equal(p.target) {
+			outcome = OutcomeDestination
+		} else {
+			outcome = OutcomeUnreachable
+		}
+	}
+	_, _ = e.completeLocked(p, outcome, peer, nil)
+}
+
+func isPortUnreachableCode(fam Family, code int) bool {
+	if fam == FamilyV4 {
+		return code == 3
+	}
+	return code == 4
+}

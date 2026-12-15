@@ -1,0 +1,47 @@
+# Changelog
+
+All notable changes to followit are documented in this file. The format is
+based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and this
+project adheres to [Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - 2026-12-16
+
+Initial public release.
+
+### Added
+
+- Embeddable root package `github.com/wukgdu/followit` with `Trace`,
+  `TraceStream`, `MTR`, `MTRStream`, `NewMTRMonitor`, `FormatTrace`,
+  `FormatMTR` and `FormatMTRString`.
+- ICMP/ICMPv6, UDP and TCP probing over IPv4 and IPv6 with shared raw ICMP
+  receivers, protocol-specific pending indexes and accurate reply matching:
+  - random 16-bit ICMP Echo ID, monotonic key/sequence, payload key+magic
+    validation;
+  - engine-wide UDP destination port allocation with quoted destination IP
+    verification and target-only Port Unreachable arrival detection;
+  - per-probe unique TCP local source ports with `(source port, destination
+    port, target IP)` tuple matching and source-port quarantine.
+- Concurrent multi-target, multi-TTL probing bounded by a global `Parallel`
+  limit, plus a traditional `Sequential` hop-by-hop mode; paths truncate at
+  the lowest destination TTL.
+- MTR sampling: first cycle probes the full range, later cycles probe the
+  discovered path so every hop's `Sent` matches; cumulative per-hop statistics
+  (Sent/Recv/Loss%/Last/Avg/Best/Worst/StDev, stable sorted hosts) with deep-
+  copied cycle snapshots and cancellation-safe final `Done` snapshot.
+- Optional asynchronous reverse DNS with cache and singleflight, disabled by
+  default (zero queries unless explicitly enabled).
+- CLI (`cmd/followit`) built on Go's standard `flag` package: `trace`, `mtr`,
+  `version`, `help`; short/long flag aliases; `flags must precede targets`
+  validation; exit codes `0`/`1`/`2`; signal-aware cancellation; MTR
+  `--report`/`--stream`/`--tui` mode selection.
+- Bubble Tea v2 single-target MTR TUI (`internal/tui`) with alternate screen,
+  resize-safe table rendering, and keys `q`/`Ctrl+C` (quit), `p`/space
+  (pause/resume), `r` (reset), `n` (hostname/IP toggle).
+- Unit tests across all packages (engine matching/lifecycle, allocators,
+  quoted-packet parsing, probe flows, MTR runner/controls, rDNS cache and
+  singleflight, formatting, CLI parsing, TUI model), fuzz target
+  `FuzzExtractQuoted`, and build-tagged loopback + Linux 2-hop netns
+  integration tests including 20x repeated concurrent TCP regression checks.
+- CI workflow using `go-version-file: go.mod` for Linux/macOS/Windows,
+  cross-compilation job, and integration script; MIT license, README,
+  CHANGELOG, NOTICE, CONTRIBUTING and example.
