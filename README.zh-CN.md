@@ -125,3 +125,15 @@ make goreleaser         # 使用 GoReleaser 发布，产物在 dist/
 `make test-integration` 运行 `scripts/integration.sh`：在实验网络命名空间内
 关闭 `icmp_ratelimit` 避免限速干扰，验证 ICMP/UDP/TCP 的 IPv4/IPv6 两跳
 路径、20 次并发 TCP 不丢首跳、MTR 各跳 `Sent` 一致；无权限时自动 skip。
+
+Windows 真实 socket 集成测试位于 `windows_integration_test.go`（构建标签
+`integration && windows`），由 `.github/workflows/ci.yml` 的 `windows` job
+在 `windows-latest` 上自动运行；也可在 GitHub Actions 页面手动触发
+`Actions -> CI -> Run workflow`。覆盖 IPv4 loopback 的
+ICMP/UDP/TCP Trace（并发和顺序）、MTR、可选 IPv6 loopback，以及同目标并发
+两次 Trace。若 runner 未提权或系统不支持 raw socket，测试会带 OS 错误信息
+`t.Skip`；真实探测缺陷仍会失败。本地可用管理员终端复现：
+
+```powershell
+go test -tags integration -v -count=1 -timeout 180s -run '^TestWindowsIntegration' .
+```

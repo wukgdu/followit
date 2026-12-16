@@ -405,9 +405,29 @@ rate-limit artifacts, and exercises ICMP/UDP/TCP over IPv4 and IPv6, including
 `Sent` equality checks. If neither `unshare -rn` nor root is available, the
 script/tests skip with a clear message.
 
+Windows real-socket integration tests live in
+`windows_integration_test.go` behind `//go:build integration && windows`.
+The `windows` job in `.github/workflows/ci.yml` runs them on `windows-latest`
+on pushes/PRs and on manual `workflow_dispatch`:
+
+```text
+Actions -> CI -> Run workflow
+```
+
+It covers IPv4 loopback ICMP/UDP/TCP Trace (concurrent + sequential), MTR,
+optional IPv6 loopback, and two concurrent same-target traces. On a
+non-elevated Windows runner or an environment without raw-socket support the
+tests call `t.Skip` with the OS error; a real probing defect still fails the
+job. To reproduce locally from an elevated PowerShell/terminal:
+
+```powershell
+go test -tags integration -v -count=1 -timeout 180s -run '^TestWindowsIntegration' .
+```
+
 CI uses the Go version from `go.mod` (`go-version-file`) across Linux (vet,
 race, coverage, build), macOS (vet, race, build), Windows (test, build), a
-cross-compilation job, and an optional Linux integration job.
+cross-compilation job, an optional Linux integration job, and the Windows
+real-socket integration step in the Windows job.
 
 ## License and acknowledgements
 

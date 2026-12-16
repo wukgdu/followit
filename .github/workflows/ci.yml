@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     tags: ['v*']
@@ -28,7 +29,7 @@ jobs:
       - name: Build
         run: go build ./...
       - name: Upload coverage
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-linux
           path: coverage.out
@@ -57,6 +58,9 @@ jobs:
           cache: true
       - run: go test ./...
       - run: go build ./...
+      - name: Windows real-socket integration (loopback; skips if not elevated)
+        shell: pwsh
+        run: go test -tags integration -v -count=1 -timeout 180s -run '^TestWindowsIntegration' .
 
   cross-compile:
     name: Cross-compile targets

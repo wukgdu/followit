@@ -47,7 +47,11 @@ Initial public release.
   singleflight, formatting, CLI parsing, TUI model), fuzz target
   `FuzzExtractQuoted`, and build-tagged loopback + Linux 2-hop netns
   integration tests including 20x repeated concurrent TCP regression checks
-  and concurrent same-target `Trace` calls covering multiple engines.
+  and concurrent same-target `Trace` calls covering multiple engines; a
+  Windows-only `//go:build integration && windows` loopback suite
+  (ICMP/UDP/TCP Trace, MTR, optional IPv6, concurrent traces) and a
+  `workflow_dispatch`-triggered step in the CI Windows job to run it on
+  `windows-latest`.
 - CI workflow using `go-version-file: go.mod` for Linux/macOS/Windows,
   cross-compilation job, integration script, and `scripts/release.sh` for
   cross-platform archives plus SHA-256 checksums; MIT license, README,
