@@ -76,7 +76,7 @@ v1 仅使用 raw ICMP socket：
   sudo followit 1.1.1.1
   ```
 - macOS：`sudo`
-- Windows：管理员终端（实验性，未在本项目环境实测）
+- Windows：管理员终端（实验性：CI loopback ICMP/TCP 已通过，UDP loopback 跳过/未验证，完整路径探测未验证）
 
 无权限时库返回包装了 `ErrPermission` 的错误，CLI 打印 `sudo`/`setcap`
 提示并以退出码 `1` 结束。

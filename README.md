@@ -18,7 +18,8 @@ makes third-party HTTP requests.
 - Privacy-first: no ASN/GeoIP/WHOIS enrichment, no telemetry, no update checks.
   Reverse DNS is the only optional lookup and is **off by default**.
 - Platforms: Linux is the primary, fully tested platform; macOS is supported;
-  Windows builds and passes unit logic tests but real probing is experimental.
+  Windows builds and passes unit tests plus CI loopback ICMP/TCP real-socket
+  tests; UDP loopback and full-path probing remain experimental/unverified.
 
 ## Installation
 
@@ -337,7 +338,7 @@ extension headers. Malformed/truncated packets are ignored and fuzzed.
   |---|---|---|---|
   | Library + CLI build | ✅ | ✅ | ✅ |
   | Unit tests | ✅ (CI) | ✅ (CI) | ✅ pure-logic tests (CI) |
-  | Real probing | ✅ full, tested incl. 2-hop netns | ✅ expected (needs sudo; not run in CI integration) | ⚠️ experimental / not tested in this project; admin raw sockets required |
+  | Real probing | ✅ full, tested incl. 2-hop netns | ✅ expected (needs sudo; not run in CI integration) | ⚠️ experimental: CI loopback ICMP/TCP pass; UDP loopback skipped/unverified; full-path probing unverified |
   | TUI | ✅ | ✅ expected | ✅ builds; behavior best-effort |
 
 - IPv6 quoted packets that are non-first fragments cannot expose transport
