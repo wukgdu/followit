@@ -4,6 +4,14 @@ All notable changes to followit are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- macOS CI job now runs the real-socket loopback integration tests under
+  `sudo` (ICMP/UDP/TCP Trace, MTR, MTRStream, and concurrent same-target
+  traces), skipping with the OS error if raw sockets are unavailable.
+
 ## [0.1.1] - 2026-12-16
 
 ### Fixed

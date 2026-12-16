@@ -338,7 +338,7 @@ extension headers. Malformed/truncated packets are ignored and fuzzed.
   |---|---|---|---|
   | Library + CLI build | ✅ | ✅ | ✅ |
   | Unit tests | ✅ (CI) | ✅ (CI) | ✅ pure-logic tests (CI) |
-  | Real probing | ✅ full, tested incl. 2-hop netns | ✅ expected (needs sudo; not run in CI integration) | ⚠️ experimental: CI loopback ICMP/TCP pass; UDP loopback skipped/unverified; full-path probing unverified |
+  | Real probing | ✅ full, tested incl. 2-hop netns | ✅ expected (needs sudo); CI loopback integration added in the macOS job | ⚠️ experimental: CI loopback ICMP/TCP pass; UDP loopback skipped/unverified; full-path probing unverified |
   | TUI | ✅ | ✅ expected | ✅ builds; behavior best-effort |
 
 - IPv6 quoted packets that are non-first fragments cannot expose transport
@@ -434,6 +434,17 @@ rate-limit artifacts, and exercises ICMP/UDP/TCP over IPv4 and IPv6, including
 `Sent` equality checks. If neither `unshare -rn` nor root is available, the
 script/tests skip with a clear message.
 
+The macOS job also runs the real-socket loopback integration tests (ICMP/UDP/TCP
+Trace, MTR, MTRStream and concurrent same-target traces) with `sudo`:
+
+```bash
+sudo env "PATH=$PATH" go test -tags integration -v -count=1 -timeout 180s \
+  -run '^TestIntegration(Loopback|ConcurrentTraces)' .
+```
+
+Raw sockets on macOS require root; if the runner lacks privileges or support,
+the tests skip with the OS error instead of falsely passing.
+
 Windows real-socket integration tests live in
 `integration_windows_test.go` behind `//go:build integration && windows`.
 The `windows` job in `.github/workflows/ci.yml` runs them on `windows-latest`
@@ -458,9 +469,9 @@ go test -tags integration -v -count=1 -timeout 180s -run '^TestWindowsIntegratio
 ```
 
 CI uses the Go version from `go.mod` (`go-version-file`) across Linux (vet,
-race, coverage, build), macOS (vet, race, build), Windows (test, build), a
-cross-compilation job, an optional Linux integration job, and the Windows
-real-socket integration step in the Windows job.
+race, coverage, build), macOS (vet, race, loopback integration with sudo,
+build), Windows (test, build, real-socket loopback integration), a
+cross-compilation job, and an optional Linux integration job.
 
 ## License and acknowledgements
 
