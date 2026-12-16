@@ -14,10 +14,14 @@ repo_root="$(cd -- "$(dirname -- "$script_path")/.." && pwd -P)"
 cd "$repo_root"
 
 if [[ "${FOLLOWIT_INTEGRATION_NS:-}" != "1" ]]; then
-  if command -v unshare >/dev/null 2>&1 && unshare -rn true 2>/dev/null; then
-    exec unshare -rn env FOLLOWIT_INTEGRATION_NS=1 bash "$script_path" "$@"
-  elif [[ "$(id -u)" -eq 0 ]]; then
+  if [[ "$(id -u)" -eq 0 ]]; then
+    # Already root (for example via sudo in CI): run directly instead of
+    # re-executing inside a user namespace. A root process inside a fresh user
+    # namespace can lose DAC override on CI workspace directories owned by the
+    # runner user, which would make bash fail to read this script.
     export FOLLOWIT_INTEGRATION_NS=1
+  elif command -v unshare >/dev/null 2>&1 && unshare -rn true 2>/dev/null; then
+    exec unshare -rn env FOLLOWIT_INTEGRATION_NS=1 bash "$script_path" "$@"
   else
     echo "SKIP integration tests: need 'unshare -rn' or root privileges" >&2
     exit 0
