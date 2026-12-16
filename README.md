@@ -382,10 +382,25 @@ git-ignored).
 # Local snapshot build without publishing (works with a dirty work tree):
 make goreleaser GORELEASER_FLAGS="--snapshot"
 
-# Full release from a clean tagged checkout; requires GITHUB_TOKEN in the
+# Full local release from a clean tagged checkout; requires GITHUB_TOKEN in the
 # environment for publishing the GitHub release:
 git tag -a v0.1.0 -m "followit v0.1.0"
 make goreleaser
+```
+
+Pushing a version tag (`v*`) also triggers the `release` job in
+`.github/workflows/ci.yml`; it depends on all CI jobs (`linux`, `macos`,
+`windows`, `cross-compile`, `integration`) and only runs if every one succeeds
+(`needs`, guard `startsWith(github.ref, 'refs/tags/v')`). The job runs
+GoReleaser v2 with `release --clean` on `ubuntu-latest`, uses the Go version
+from `go.mod`, fetches full git history for changelog/tag metadata, has
+job-level `contents: write` permission, and publishes the GitHub release with
+the configured archives and `checksums.txt` using the built-in
+`GITHUB_TOKEN`:
+
+```bash
+git tag -a v0.1.0 -m "followit v0.1.0"
+git push origin v0.1.0
 ```
 
 `make goreleaser` runs `goreleaser release --clean` and appends
@@ -406,7 +421,7 @@ rate-limit artifacts, and exercises ICMP/UDP/TCP over IPv4 and IPv6, including
 script/tests skip with a clear message.
 
 Windows real-socket integration tests live in
-`windows_integration_test.go` behind `//go:build integration && windows`.
+`integration_windows_test.go` behind `//go:build integration && windows`.
 The `windows` job in `.github/workflows/ci.yml` runs them on `windows-latest`
 on pushes/PRs and on manual `workflow_dispatch`:
 

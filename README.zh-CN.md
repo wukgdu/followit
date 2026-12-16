@@ -120,13 +120,23 @@ make goreleaser         # 使用 GoReleaser 发布，产物在 dist/
   不发布：`make goreleaser GORELEASER_FLAGS="--snapshot"`。正式发布需要干净的
   git 工作区、已创建的版本 tag，并设置 `GITHUB_TOKEN`；未安装 GoReleaser 时
   可用 `GORELEASER=/path/to/goreleaser` 指定路径。
+- 推送 `v*` tag 会触发 `.github/workflows/ci.yml` 中的 `release` job；它通过
+  `needs: [linux, macos, windows, cross-compile, integration]` 依赖所有 CI
+  job，只有全部成功才执行发布（并限制 `startsWith(github.ref, 'refs/tags/v')`）。
+  该 job 在 `ubuntu-latest` 上用 GoReleaser v2 执行 `release --clean`，使用
+  `go.mod` 中的 Go 版本、`fetch-depth: 0`、job 级 `contents: write` 权限和内置
+  `GITHUB_TOKEN`，发布归档与 `checksums.txt` 到 GitHub Release：
+  ```bash
+  git tag -a v0.1.0 -m "followit v0.1.0"
+  git push origin v0.1.0
+  ```
 
 
 `make test-integration` 运行 `scripts/integration.sh`：在实验网络命名空间内
 关闭 `icmp_ratelimit` 避免限速干扰，验证 ICMP/UDP/TCP 的 IPv4/IPv6 两跳
 路径、20 次并发 TCP 不丢首跳、MTR 各跳 `Sent` 一致；无权限时自动 skip。
 
-Windows 真实 socket 集成测试位于 `windows_integration_test.go`（构建标签
+Windows 真实 socket 集成测试位于 `integration_windows_test.go`（构建标签
 `integration && windows`），由 `.github/workflows/ci.yml` 的 `windows` job
 在 `windows-latest` 上自动运行；也可在 GitHub Actions 页面手动触发
 `Actions -> CI -> Run workflow`。覆盖 IPv4 loopback 的

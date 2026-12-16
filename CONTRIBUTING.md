@@ -47,7 +47,10 @@ or `make release VERSION=v0.1.0`; artifacts are written to the git-ignored
 `make goreleaser` runs `goreleaser release --clean` using `.goreleaser.yml` and
 also writes to `dist/` (use `make goreleaser GORELEASER_FLAGS="--snapshot"` for
 an unpublished local snapshot); a real release expects a clean tagged work tree
-and `GITHUB_TOKEN`.
+and `GITHUB_TOKEN`. Pushing a `v*` tag runs the `release` job in
+`.github/workflows/ci.yml` after all CI jobs (`linux`, `macos`, `windows`,
+`cross-compile`, `integration`) pass, publishing the GitHub release and
+checksums automatically.
 
 ## CI expectations
 

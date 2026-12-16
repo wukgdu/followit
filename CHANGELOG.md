@@ -55,6 +55,7 @@ Initial public release.
   `workflow_dispatch`-triggered step in the CI Windows job to run it on
   `windows-latest`.
 - CI workflow using `go-version-file: go.mod` for Linux/macOS/Windows,
-  cross-compilation job, integration script, and `scripts/release.sh` for
-  cross-platform archives plus SHA-256 checksums; MIT license, README,
+  cross-compilation job, integration script, `scripts/release.sh` for
+  cross-platform archives plus SHA-256 checksums, and a tag-triggered release
+  job in CI gated on all test jobs using GoReleaser v2; MIT license, README,
   CHANGELOG, NOTICE, CONTRIBUTING and example.
