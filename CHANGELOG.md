@@ -16,7 +16,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
   removed and released source ports remain quarantined per engine.
 - ICMP Echo Reply validation now requires a per-engine random 4-byte payload
   token instead of the fixed magic, making accidental cross-engine matching
-  negligible even if 16-bit Echo IDs collide.
+  negligible even if 16-bit Echo IDs collide. The monotonically increasing
+  32-bit ICMP probe key also starts at a random per-engine value.
 
 ### Added
 

@@ -269,9 +269,9 @@ address family. Every probe gets an in-flight-unique identifier and results
 are matched through protocol-specific indexes rather than linear scans:
 
 - **ICMP**: random 16-bit engine Echo ID and a random 4-byte per-engine
-  payload token; monotonic 32-bit probe key with `seq = uint16(key)` unique
-  among in-flight probes; payload begins with the 4-byte key and the 4-byte
-  token. Echo Replies must come from the target and carry matching
+  payload token; monotonic 32-bit probe key starting at a random per-engine
+  value with `seq = uint16(key)` unique among in-flight probes; payload begins
+  with the 4-byte key and the 4-byte token. Echo Replies must come from the target and carry matching
   ID/seq/key/token; Time Exceeded/Unreachable messages match the quoted
   `(ID, seq, target IP)`.
 - **UDP**: an engine-wide destination port allocator; each probe binds an

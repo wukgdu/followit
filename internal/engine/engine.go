@@ -254,6 +254,10 @@ func newBase(cfg Config) (*Engine, error) {
 	if _, err := rand.Read(token[:]); err != nil {
 		return nil, fmt.Errorf("followit: generate ICMP payload token: %w", err)
 	}
+	var keyBytes [4]byte
+	if _, err := rand.Read(keyBytes[:]); err != nil {
+		return nil, fmt.Errorf("followit: generate initial ICMP key: %w", err)
+	}
 	quarantine := cfg.Quarantine
 	if quarantine <= 0 {
 		quarantine = 2 * time.Second
@@ -282,7 +286,7 @@ func newBase(cfg Config) (*Engine, error) {
 		quarantine:    quarantine,
 		udpAlloc:      udpAlloc,
 		tcpQuarantine: make(map[uint16]time.Time),
-		nextKey:       1,
+		nextKey:       binary.BigEndian.Uint32(keyBytes[:]),
 		sockets:       make(map[Family]*rawSocket),
 		familyErr:     make(map[Family]error),
 		seqInUse:      make(map[uint16]int),

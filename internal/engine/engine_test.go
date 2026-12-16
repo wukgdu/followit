@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 	"net"
 	"testing"
 	"time"
@@ -646,3 +647,52 @@ func TestEchoTokenRandomizedPerEngine(t *testing.T) {
 	}
 }
 
+func TestICMPKeyRandomizedStartMonotonicAndWrap(t *testing.T) {
+	clk := &fakeClock{t: time.Unix(9900, 0)}
+	target := mustIP(t, "1.1.1.1")
+	e1 := newTestEngine(t, clk)
+	defer e1.Close()
+	e2 := newTestEngine(t, clk)
+	defer e2.Close()
+
+	p1, err := e1.RegisterICMP(target, FamilyV4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1b, err := e1.RegisterICMP(target, FamilyV4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p1b.key != p1.key+1 || p1b.seq != uint16(p1b.key) {
+		t.Fatalf("within-engine keys not monotonic: %d -> %d (seq=%d)", p1.key, p1b.key, p1b.seq)
+	}
+	p2, err := e2.RegisterICMP(target, FamilyV4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p2.key == p1.key {
+		t.Fatalf("two engines started at the same random key %d", p1.key)
+	}
+
+	// Verify uint32 key wrap remains valid and sequence uniqueness scanning
+	// still skips active sequences after the wrap.
+	e3 := newTestEngine(t, clk)
+	defer e3.Close()
+	e3.mu.Lock()
+	e3.nextKey = math.MaxUint32
+	e3.mu.Unlock()
+	w1, err := e3.RegisterICMP(target, FamilyV4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w2, err := e3.RegisterICMP(target, FamilyV4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w1.key != math.MaxUint32 || w2.key != 0 {
+		t.Fatalf("key wrap: got %d then %d, want %d then 0", w1.key, w2.key, uint32(math.MaxUint32))
+	}
+	if w1.seq != math.MaxUint16 || w2.seq != 0 {
+		t.Fatalf("seq wrap: got %d then %d", w1.seq, w2.seq)
+	}
+}
