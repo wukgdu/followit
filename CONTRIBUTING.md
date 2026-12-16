@@ -42,8 +42,12 @@ message when it lacks the required privileges.
 
 Release archives and checksums are generated with `./scripts/release.sh [version]`
 or `make release VERSION=v0.1.0`; artifacts are written to the git-ignored
-`release/` directory and include linux/darwin/windows targets with
-`checksums.txt`.
+`dist/` directory with the same target/archive/docs layout as `.goreleaser.yml`
+(linux/darwin amd64+arm64, windows/amd64, `checksums.txt`). Alternatively,
+`make goreleaser` runs `goreleaser release --clean` using `.goreleaser.yml` and
+also writes to `dist/` (use `make goreleaser GORELEASER_FLAGS="--snapshot"` for
+an unpublished local snapshot); a real release expects a clean tagged work tree
+and `GITHUB_TOKEN`.
 
 ## CI expectations
 

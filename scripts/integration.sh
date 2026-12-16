@@ -6,11 +6,16 @@
 # loopback integration tests, then builds a client -> router -> target 2-hop
 # veth topology in child network namespaces and runs the netns tests.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+# Resolve the repository root from this script's absolute path so the tests do
+# not depend on the caller's working directory or how $0 was invoked (sudo,
+# env, a relative path, or a re-exec through unshare).
+script_path="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/$(basename -- "${BASH_SOURCE[0]}")"
+repo_root="$(cd -- "$(dirname -- "$script_path")/.." && pwd -P)"
+cd "$repo_root"
 
 if [[ "${FOLLOWIT_INTEGRATION_NS:-}" != "1" ]]; then
   if command -v unshare >/dev/null 2>&1 && unshare -rn true 2>/dev/null; then
-    exec unshare -rn env FOLLOWIT_INTEGRATION_NS=1 bash "$0" "$@"
+    exec unshare -rn env FOLLOWIT_INTEGRATION_NS=1 bash "$script_path" "$@"
   elif [[ "$(id -u)" -eq 0 ]]; then
     export FOLLOWIT_INTEGRATION_NS=1
   else
@@ -25,6 +30,9 @@ if ! command -v go >/dev/null 2>&1; then
 fi
 
 ip link set lo up
+
+echo "==> Repository: $repo_root"
+cd "$repo_root"
 
 echo "==> Loopback integration tests"
 go test -tags integration -race -count=1 -timeout 120s -run 'TestIntegrationLoopback|TestIntegrationEngineLifecycle' -v .

@@ -1,5 +1,7 @@
 # followit（中文说明）
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 > 英文文档 [README.md](README.md) 为主；本文件提供简要中文说明。
 
 **Follow the path — 纯 Go 实现的 traceroute 与 MTR 工具。**
@@ -30,7 +32,35 @@
 
 v1 仅使用 raw ICMP socket：
 
-- Linux：root（`sudo`）或 `sudo setcap cap_net_raw+ep "$(which followit)"`
+- Linux：root（`sudo`）或 `sudo setcap cap_net_raw+ep <followit路径>`。
+  请把下面示例中的 `/path/to/followit` 替换为你实际安装、解压或编译出的
+  二进制路径。`command -v followit` 只有在 `followit` 已经在 `PATH` 中时才会
+  输出路径；否则请直接写路径，或者在二进制所在目录下使用 `./followit`：
+  ```bash
+  # followit 已在 PATH 中时：
+  sudo setcap cap_net_raw+ep "$(command -v followit)"
+  # 或者直接指定路径：
+  sudo setcap cap_net_raw+ep /path/to/followit
+  sudo setcap cap_net_raw+ep ./followit
+  ```
+
+  注意：`sudo` 查找不带路径的命令名时使用的是 `/etc/sudoers`
+  （以及 `/etc/sudoers.d/`）中的 `secure_path`，而不是你当前 shell 的 `PATH`。
+  如果 `followit` 放在不在 `secure_path` 中的目录（例如 `~/bin`、`~/go/bin`、
+  压缩包解压目录或本地编译目录），直接运行 `followit ...` 可以，但
+  `sudo followit ...` 可能报 `command not found`。可以改用绝对路径：
+  ```bash
+  sudo /path/to/followit 1.1.1.1
+  # 或者在二进制所在目录下：
+  sudo ./followit 1.1.1.1
+  ```
+  或者把它软链接到 `sudo` 信任的目录（例如 `/usr/local/bin`；可通过
+  `sudo grep -E '^[[:space:]]*Defaults.*secure_path' /etc/sudoers /etc/sudoers.d/* 2>/dev/null`
+  或 `sudo visudo` 查看）：
+  ```bash
+  sudo ln -s /path/to/followit /usr/local/bin/followit
+  sudo followit 1.1.1.1
+  ```
 - macOS：`sudo`
 - Windows：管理员终端（实验性，未在本项目环境实测）
 
@@ -62,7 +92,21 @@ sudo followit --rdns example.com             # 开启反向 DNS
 go test -race ./...
 go vet ./...
 make test-integration   # Linux loopback + 2-hop netns（unshare -rn 或 root）
+make release            # 本地发布脚本，产物在 dist/
+make goreleaser         # 使用 GoReleaser 发布，产物在 dist/
 ```
+
+- `make release` 保持不变：运行 `scripts/release.sh`，不依赖 GoReleaser，在 `dist/`
+  生成与 `.goreleaser.yml` 相同布局的各平台归档和 `checksums.txt`（归档包含
+  `LICENSE`、`README.md`、`README.zh-CN.md`、`CHANGELOG.md`、`NOTICE`；本地重新
+  打包的归档字节/时间戳不保证与 GoReleaser 完全一致）。
+- `make goreleaser` 运行 `goreleaser release --clean`，使用仓库根目录的
+  `.goreleaser.yml`（`CGO_ENABLED=0`，linux/darwin amd64+arm64、windows/amd64，
+  输出 `.tar.gz`/`.zip` 与 `checksums.txt` 到 `dist/`）。可追加参数，例如本地快照
+  不发布：`make goreleaser GORELEASER_FLAGS="--snapshot"`。正式发布需要干净的
+  git 工作区、已创建的版本 tag，并设置 `GITHUB_TOKEN`；未安装 GoReleaser 时
+  可用 `GORELEASER=/path/to/goreleaser` 指定路径。
+
 
 `make test-integration` 运行 `scripts/integration.sh`：在实验网络命名空间内
 关闭 `icmp_ratelimit` 避免限速干扰，验证 ICMP/UDP/TCP 的 IPv4/IPv6 两跳

@@ -1,6 +1,6 @@
 GO ?= go
 
-.PHONY: build test race vet cover test-integration release fmt
+.PHONY: build test race vet cover test-integration release goreleaser fmt
 
 build:
 	$(GO) build ./...
@@ -24,6 +24,15 @@ test-integration:
 VERSION ?=
 release:
 	./scripts/release.sh $(VERSION)
+
+GORELEASER ?= goreleaser
+GORELEASER_FLAGS ?=
+goreleaser:
+	@command -v "$(GORELEASER)" >/dev/null 2>&1 || { \
+		echo "goreleaser not found; install it from https://goreleaser.com/install/ (or set GORELEASER=path)" >&2; \
+		exit 1; \
+	}
+	"$(GORELEASER)" release --clean $(GORELEASER_FLAGS)
 
 fmt:
 	gofmt -w .

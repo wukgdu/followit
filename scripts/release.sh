@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build cross-platform followit release archives and checksums into release/.
+# Build cross-platform followit release archives and checksums into dist/.
 #
 # Usage:
 #   ./scripts/release.sh [version]
@@ -11,7 +11,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 repo_root="$PWD"
-outdir="$repo_root/release"
+outdir="$repo_root/dist"
 version="${1:-${VERSION:-}}"
 
 if [[ -z "$version" ]]; then
@@ -58,6 +58,13 @@ targets=(
   "darwin arm64"
   "windows amd64"
 )
+docs=(
+  LICENSE
+  README.md
+  README.zh-CN.md
+  CHANGELOG.md
+  NOTICE
+)
 
 wrapper_dir=$(mktemp -d)
 cleanup() { rm -rf "$wrapper_dir"; }
@@ -84,13 +91,13 @@ for target in "${targets[@]}"; do
     -ldflags "-s -w -X github.com/wukgdu/followit/internal/cli.Version=${version}" \
     -o "$stage/$bin" ./cmd/followit
 
-  cp LICENSE README.md NOTICE "$stage/"
+  cp "${docs[@]}" "$stage/"
 
   if [[ "$goos" == "windows" ]]; then
-    (cd "$wrapper_dir" && zip -qr "$outdir/${name}.zip" "$name")
+    (cd "$stage" && zip -qr "$outdir/${name}.zip" "${docs[@]}" "$bin")
     archives+=("${name}.zip")
   else
-    tar -C "$wrapper_dir" -czf "$outdir/${name}.tar.gz" "$name"
+    (cd "$stage" && tar -czf "$outdir/${name}.tar.gz" "${docs[@]}" "$bin")
     archives+=("${name}.tar.gz")
   fi
 done
@@ -98,7 +105,9 @@ done
 echo "==> writing checksums"
 (
   cd "$outdir"
-  "${sha256_tool[@]}" "${archives[@]}" > checksums.txt
+  printf '%s\n' "${archives[@]}" | LC_ALL=C sort | while IFS= read -r archive; do
+    "${sha256_tool[@]}" "$archive"
+  done > checksums.txt
 )
 
 echo "==> release artifacts in $outdir"

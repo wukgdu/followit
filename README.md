@@ -1,5 +1,7 @@
 # followit
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 **Follow the path — traceroute & MTR in pure Go.**
 
 `followit` is a pure-Go traceroute and MTR tool, provided both as an embeddable
@@ -39,9 +41,37 @@ go build -o followit ./cmd/followit
 `followit` v1 uses raw ICMP sockets only (no unprivileged ping sockets or
 `IP_RECVERR` backend). You need one of:
 
-- **Linux**: run as root (`sudo followit ...`), or grant the capability once:
+- **Linux**: run as root (`sudo followit ...`), or grant the capability once.
+  Use the actual path to the binary (replace `/path/to/followit` below with
+  wherever you installed, extracted or built it): `command -v followit` only
+  prints a path when `followit` is already in `PATH`; otherwise specify its
+  path directly, or use `./followit` when running from the directory that
+  contains it:
   ```bash
-  sudo setcap cap_net_raw+ep "$(which followit)"
+  # If followit is already in PATH:
+  sudo setcap cap_net_raw+ep "$(command -v followit)"
+  # Or point to the binary path explicitly:
+  sudo setcap cap_net_raw+ep /path/to/followit
+  sudo setcap cap_net_raw+ep ./followit
+  ```
+
+  Note that `sudo` resolves a bare command name using the `secure_path`
+  configured in `/etc/sudoers` (and `/etc/sudoers.d/`), not your shell's
+  `PATH`. If `followit` lives in a directory that is not in `secure_path`
+  (for example `~/bin`, `~/go/bin`, a tarball extraction directory, or your
+  local build directory), `followit ...` may work directly but
+  `sudo followit ...` fails with `command not found`. Either invoke it with an
+  absolute path:
+  ```bash
+  sudo /path/to/followit 1.1.1.1
+  # or from the directory containing the binary:
+  sudo ./followit 1.1.1.1
+  ```
+  or create a symlink in a directory that `sudo` trusts (for example
+  `/usr/local/bin`; check `sudo grep -E '^[[:space:]]*Defaults.*secure_path' /etc/sudoers /etc/sudoers.d/* 2>/dev/null` or `sudo visudo`):
+  ```bash
+  sudo ln -s /path/to/followit /usr/local/bin/followit
+  sudo followit 1.1.1.1
   ```
 - **macOS**: run with `sudo`.
 - **Windows**: run from an elevated (Administrator) terminal.
@@ -300,14 +330,45 @@ go vet ./...
 make cover                    # coverage summary
 go test -fuzz=FuzzExtractQuoted ./internal/engine -fuzztime=10s
 make test-integration         # Linux loopback + 2-hop netns tests (unshare -rn or root)
-make release                  # cross-build release archives + checksums into release/
+make release                  # cross-build release archives + checksums into dist/
 ./scripts/release.sh v0.1.0   # or pass an explicit version
+make goreleaser               # run GoReleaser (release --clean) using .goreleaser.yml
 ```
 
 `scripts/release.sh` builds statically linked `linux/darwin/windows` binaries for
 `amd64`/`arm64` (`windows/amd64` only for Windows), injects the version into
-`internal/cli.Version`, packages each target with `LICENSE`, `README.md` and
-`NOTICE`, and writes `release/checksums.txt` with SHA-256 checksums.
+`internal/cli.Version`, packages each target with `LICENSE`, `README.md`,
+`README.zh-CN.md`, `CHANGELOG.md` and `NOTICE`, and writes
+`dist/checksums.txt` with SHA-256 checksums. It runs locally without GoReleaser
+and writes the same artifact layout as `.goreleaser.yml` to the git-ignored
+`dist/` directory (archives are rebuilt locally, so archive bytes/timestamps
+are not necessarily bit-identical to a GoReleaser run).
+
+#### GoReleaser
+
+`.goreleaser.yml` is configured for pure-Go (`CGO_ENABLED=0`) cross-builds:
+`linux`/`darwin` `amd64` + `arm64` and `windows/amd64`, with version injection
+into `internal/cli.Version`, `.tar.gz` archives (`.zip` for Windows) and
+`checksums.txt`. GoReleaser writes its build output to `dist/` (also
+git-ignored).
+
+```bash
+# Local snapshot build without publishing (works with a dirty work tree):
+make goreleaser GORELEASER_FLAGS="--snapshot"
+
+# Full release from a clean tagged checkout; requires GITHUB_TOKEN in the
+# environment for publishing the GitHub release:
+git tag -a v0.1.0 -m "followit v0.1.0"
+make goreleaser
+```
+
+`make goreleaser` runs `goreleaser release --clean` and appends
+`GORELEASER_FLAGS` when provided. It requires GoReleaser to be installed
+(`GORELEASER=/path/to/goreleaser` can override the binary). Set `GITHUB_TOKEN`
+when `--skip=publish` is not used; GoReleaser refuses a non-clean git state for
+a real release, so commit changes and create/push the version tag first. The
+manual `make release` path remains available when GoReleaser is not installed
+or a local `dist/` bundle is preferred.
 
 `make test-integration` runs `scripts/integration.sh`, which re-executes in
 `unshare -rn` when available (or uses root), runs loopback tests, then builds a
