@@ -582,3 +582,56 @@ func TestMTRMonitorPauseResumeResetEndToEnd(t *testing.T) {
 resetSeen:
 	mon.Close()
 }
+
+func TestEmptyTargetsDoNotOpenRuntime(t *testing.T) {
+	// Any attempt to open the runtime would fail and be counted.
+	tr := withFakeRuntime(t, &fakeProber{}, errors.New("runtime must not open"), nil)
+
+	res, err := Trace(context.Background(), nil, Options{})
+	if err != nil || res == nil || len(res) != 0 {
+		t.Fatalf("Trace(empty) = %#v, %v", res, err)
+	}
+	if tr.opens.Load() != 0 {
+		t.Fatalf("Trace(empty) opened runtime %d times", tr.opens.Load())
+	}
+	// Empty list still validates options.
+	if _, err := Trace(context.Background(), []string{}, Options{Protocol: Protocol(99)}); !errors.Is(err, ErrInvalidArg) {
+		t.Fatalf("Trace(empty, invalid opt) err = %v", err)
+	}
+
+	// Canceled context with no targets is still an empty no-op.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if res, err := Trace(ctx, []string{}, Options{}); err != nil || res == nil || len(res) != 0 {
+		t.Fatalf("Trace(canceled, empty) = %#v, %v", res, err)
+	}
+
+	ch, err := TraceStream(context.Background(), nil, Options{})
+	if err != nil {
+		t.Fatalf("TraceStream(empty) error: %v", err)
+	}
+	var events []Event
+	for ev := range ch {
+		events = append(events, ev)
+	}
+	if len(events) != 1 || events[0].Type != EventDone {
+		t.Fatalf("TraceStream(empty) events = %+v, want single EventDone", events)
+	}
+	if tr.opens.Load() != 0 {
+		t.Fatalf("TraceStream(empty) opened runtime %d times", tr.opens.Load())
+	}
+	if _, err := TraceStream(context.Background(), []string{}, Options{PayloadSize: 1}); !errors.Is(err, ErrInvalidArg) {
+		t.Fatalf("TraceStream(empty, invalid opt) err = %v", err)
+	}
+
+	reports, err := MTR(context.Background(), nil, MTROptions{})
+	if err != nil || reports == nil || len(reports) != 0 {
+		t.Fatalf("MTR(empty) = %#v, %v", reports, err)
+	}
+	if tr.opens.Load() != 0 {
+		t.Fatalf("MTR(empty) opened runtime %d times", tr.opens.Load())
+	}
+	if _, err := MTR(context.Background(), []string{}, MTROptions{Cycles: -1}); !errors.Is(err, ErrInvalidArg) {
+		t.Fatalf("MTR(empty, invalid opt) err = %v", err)
+	}
+}

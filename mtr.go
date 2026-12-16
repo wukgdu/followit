@@ -138,11 +138,15 @@ func mtrErrorReport(target string, started time.Time, err error, protocol Protoc
 // MTR probes every target and returns cumulative reports in the same order as
 // targets. Individual target failures are stored in MTRReport.Err and do not
 // cancel other targets. The top-level error is reserved for option validation
-// or engine initialization failures.
+// or engine initialization failures. An empty targets slice returns an empty
+// result without opening raw sockets.
 func MTR(ctx context.Context, targets []string, opt MTROptions) ([]*MTRReport, error) {
 	norm, err := normalizeMTROptions(opt)
 	if err != nil {
 		return nil, err
+	}
+	if len(targets) == 0 {
+		return []*MTRReport{}, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()

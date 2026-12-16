@@ -196,11 +196,15 @@ func traceErrorResult(target string, opt Options, started time.Time, err error) 
 // Individual target failures are stored in TraceResult.Err and do not cancel
 // other targets. The top-level error is reserved for engine initialization or
 // option validation failures. Probes for all targets share one raw ICMP
-// receiver and a global Parallel in-flight limit.
+// receiver and a global Parallel in-flight limit. An empty targets slice
+// returns an empty result without opening raw sockets.
 func Trace(ctx context.Context, targets []string, opt Options) ([]*TraceResult, error) {
 	norm, err := normalizeTraceOptions(opt)
 	if err != nil {
 		return nil, err
+	}
+	if len(targets) == 0 {
+		return []*TraceResult{}, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -239,11 +243,18 @@ func Trace(ctx context.Context, targets []string, opt Options) ([]*TraceResult, 
 // events (EventTargetDone, EventDone) are always sent, so callers must drain
 // the channel until it closes. Initialization and option errors are returned
 // synchronously before the channel is created; target-level errors are
-// delivered in EventTargetDone.Result.Err.
+// delivered in EventTargetDone.Result.Err. With an empty targets slice no
+// sockets are opened and the returned channel yields only EventDone.
 func TraceStream(ctx context.Context, targets []string, opt Options) (<-chan Event, error) {
 	norm, err := normalizeTraceOptions(opt)
 	if err != nil {
 		return nil, err
+	}
+	if len(targets) == 0 {
+		ch := make(chan Event, 1)
+		ch <- Event{Type: EventDone}
+		close(ch)
+		return ch, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
