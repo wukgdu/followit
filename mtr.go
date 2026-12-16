@@ -205,6 +205,11 @@ type MTRMonitor struct {
 	cancel    context.CancelFunc
 	done      chan struct{}
 	closeOnce sync.Once
+
+	controlMu       sync.Mutex
+	pendingControls []mtr.Control
+	controlReady    chan struct{}
+	controlWG       sync.WaitGroup
 }
 
 func newMTRMonitor(ctx context.Context, target string, opt MTROptions, withControl bool) (*MTRMonitor, error) {
@@ -234,6 +239,12 @@ func newMTRMonitor(ctx context.Context, target string, opt MTROptions, withContr
 	}
 	if withControl {
 		m.control = make(chan mtr.Control, 8)
+		m.controlReady = make(chan struct{}, 1)
+		m.controlWG.Add(1)
+		go func() {
+			defer m.controlWG.Done()
+			m.pumpControls()
+		}()
 	}
 	go m.loop(monCtx, rt, nr, addr, fam, norm, target)
 	return m, nil
@@ -308,12 +319,46 @@ func NewMTRMonitor(ctx context.Context, target string, opt MTROptions) (*MTRMoni
 // Snapshots returns the snapshot channel for the session.
 func (m *MTRMonitor) Snapshots() <-chan *MTRSnapshot { return m.snapshots }
 
+func (m *MTRMonitor) pumpControls() {
+	defer close(m.control)
+	for {
+		m.controlMu.Lock()
+		if len(m.pendingControls) == 0 {
+			m.controlMu.Unlock()
+			select {
+			case <-m.controlReady:
+				continue
+			case <-m.done:
+				return
+			}
+		}
+		c := m.pendingControls[0]
+		m.pendingControls = m.pendingControls[1:]
+		m.controlMu.Unlock()
+		select {
+		case m.control <- c:
+		case <-m.done:
+			return
+		}
+	}
+}
+
+// sendControl queues a control command without blocking the UI. Commands are
+// delivered in order by pumpControls, so rapid key presses are never dropped.
 func (m *MTRMonitor) sendControl(c mtr.Control) {
 	if m == nil || m.control == nil {
 		return
 	}
 	select {
-	case m.control <- c:
+	case <-m.done:
+		return
+	default:
+	}
+	m.controlMu.Lock()
+	m.pendingControls = append(m.pendingControls, c)
+	m.controlMu.Unlock()
+	select {
+	case m.controlReady <- struct{}{}:
 	default:
 	}
 }
@@ -334,8 +379,13 @@ func (m *MTRMonitor) Close() {
 		return
 	}
 	m.closeOnce.Do(func() {
-		m.cancel()
-		<-m.done
+		if m.cancel != nil {
+			m.cancel()
+		}
+		if m.done != nil {
+			<-m.done
+		}
+		m.controlWG.Wait()
 	})
 }
 

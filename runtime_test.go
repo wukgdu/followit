@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/wukgdu/followit/internal/engine"
+	"github.com/wukgdu/followit/internal/mtr"
 	"github.com/wukgdu/followit/internal/probe"
 )
 
@@ -633,5 +634,54 @@ func TestEmptyTargetsDoNotOpenRuntime(t *testing.T) {
 	}
 	if _, err := MTR(context.Background(), []string{}, MTROptions{Cycles: -1}); !errors.Is(err, ErrInvalidArg) {
 		t.Fatalf("MTR(empty, invalid opt) err = %v", err)
+	}
+}
+
+func TestMTRMonitorControlQueueDoesNotDrop(t *testing.T) {
+	m := &MTRMonitor{
+		control:      make(chan mtr.Control, 1),
+		controlReady: make(chan struct{}, 1),
+		done:         make(chan struct{}),
+	}
+	m.controlWG.Add(1)
+	go func() {
+		defer m.controlWG.Done()
+		m.pumpControls()
+	}()
+	const n = 64
+	want := make([]mtr.Control, n)
+	for i := 0; i < n; i++ {
+		want[i] = mtr.Control(i % 3)
+		m.sendControl(want[i])
+	}
+	deadline := time.After(2 * time.Second)
+	for i := 0; i < n; i++ {
+		select {
+		case got, ok := <-m.control:
+			if !ok {
+				t.Fatalf("control channel closed after %d/%d messages", i, n)
+			}
+			if got != want[i] {
+				t.Fatalf("control[%d] = %v, want %v", i, got, want[i])
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for control %d (messages dropped)", i)
+		}
+	}
+	// After shutdown, queueing is a no-op and the pump exits cleanly.
+	close(m.done)
+	m.controlWG.Wait()
+	if _, ok := <-m.control; ok {
+		t.Fatal("control channel should be closed after pump shutdown")
+	}
+	m.sendControl(mtr.ControlPause)
+	if c, ok := <-m.control; ok {
+		t.Fatalf("sendControl delivered %v after shutdown", c)
+	}
+	m.controlMu.Lock()
+	pending := len(m.pendingControls)
+	m.controlMu.Unlock()
+	if pending != 0 {
+		t.Fatalf("sendControl queued %d commands after shutdown", pending)
 	}
 }

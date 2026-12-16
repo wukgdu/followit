@@ -371,8 +371,61 @@ func (r *Runner) Run(ctx context.Context) Report {
 		if r.cfg.Cycles > 0 && cycle >= r.cfg.Cycles {
 			return r.report(nil)
 		}
-		if err := r.cfg.Sleep(ctx, r.cfg.Interval); err != nil {
+		reset, err := r.sleepBetweenCycles(ctx)
+		if err != nil {
 			return r.report(err)
+		}
+		if reset {
+			continue
+		}
+	}
+}
+
+// sleepBetweenCycles waits one Interval while also serving control messages so
+// a Pause takes effect without waiting out the interval and a Reset can cancel
+// the remaining wait and start a fresh cycle 1 promptly.
+func (r *Runner) sleepBetweenCycles(ctx context.Context) (reset bool, err error) {
+	if r.control == nil {
+		if err := r.cfg.Sleep(ctx, r.cfg.Interval); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+	sleepCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- r.cfg.Sleep(sleepCtx, r.cfg.Interval)
+	}()
+	for {
+		select {
+		case err := <-done:
+			if err != nil {
+				if sleepCtx.Err() != nil && ctx.Err() == nil {
+					// The interval was interrupted by an already-applied
+					// control action.
+					return reset, nil
+				}
+				return false, err
+			}
+			return reset, nil
+		case c, ok := <-r.control:
+			if !ok {
+				r.control = nil
+				continue
+			}
+			if c == ControlReset {
+				r.resetStatsLocked()
+				cancel()
+				<-done
+				return true, nil
+			}
+			r.applyControl(c)
+			if r.paused {
+				cancel()
+				<-done
+				return false, nil
+			}
 		}
 	}
 }

@@ -553,3 +553,129 @@ func TestRunnerCycleCancelsHigherTTLProbesAfterDestination(t *testing.T) {
 	}
 	runner.mu.Unlock()
 }
+
+func TestRunnerPauseDuringIntervalIsProcessedImmediately(t *testing.T) {
+	fake := newFakeMTRProbe(1)
+	control := make(chan Control, 8)
+	sleepStarted := make(chan struct{}, 1)
+	sleepCanceled := make(chan struct{}, 1)
+	sleepGate := make(chan struct{})
+	cyclesCh := make(chan int, 8)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runner := NewRunner(Config{
+		FirstHop: 1, MaxHops: 1, Queries: 1, Cycles: 0, Interval: time.Hour,
+		Probe:   fake.Probe,
+		Control: control,
+		Sleep: func(sctx context.Context, d time.Duration) error {
+			select {
+			case sleepStarted <- struct{}{}:
+			default:
+			}
+			select {
+			case <-sctx.Done():
+				select {
+				case sleepCanceled <- struct{}{}:
+				default:
+				}
+				return sctx.Err()
+			case <-sleepGate:
+				return nil
+			}
+		},
+		OnCycle: func(cycle int, rep Report) {
+			fake.observed.Store(int32(cycle))
+			cyclesCh <- cycle
+		},
+	})
+	done := make(chan Report, 1)
+	go func() { done <- runner.Run(ctx) }()
+
+	waitCycle := func(want int, timeout time.Duration) {
+		t.Helper()
+		select {
+		case c := <-cyclesCh:
+			if c != want {
+				t.Fatalf("cycle = %d, want %d", c, want)
+			}
+		case <-time.After(timeout):
+			t.Fatalf("timed out waiting for cycle %d", want)
+		}
+	}
+	waitCycle(1, time.Second)
+	select {
+	case <-sleepStarted:
+	case <-time.After(time.Second):
+		t.Fatal("runner did not enter interval sleep")
+	}
+	// Pause must be received during Sleep and interrupt the remaining interval.
+	control <- ControlPause
+	select {
+	case <-sleepCanceled:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("Pause was not processed while sleeping")
+	}
+	select {
+	case c := <-cyclesCh:
+		t.Fatalf("cycle %d started while paused", c)
+	case <-time.After(30 * time.Millisecond):
+	}
+	// Resume starts the next cycle immediately because the long interval was
+	// interrupted rather than waited out.
+	control <- ControlResume
+	waitCycle(2, 500*time.Millisecond)
+	cancel()
+	select {
+	case rep := <-done:
+		if rep.Err != context.Canceled {
+			t.Fatalf("final err = %v, want context.Canceled", rep.Err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("runner did not stop")
+	}
+}
+
+func TestRunnerResetDuringIntervalRestartsPromptly(t *testing.T) {
+	fake := newFakeMTRProbe(1)
+	control := make(chan Control, 4)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	snaps := make(chan Report, 4)
+	runner := NewRunner(Config{
+		FirstHop: 1, MaxHops: 1, Queries: 1, Cycles: 0, Interval: 5 * time.Second,
+		Probe: fake.Probe, Control: control,
+		OnCycle: func(cycle int, rep Report) {
+			fake.observed.Store(int32(cycle))
+			snaps <- rep
+		},
+	})
+	done := make(chan Report, 1)
+	go func() { done <- runner.Run(ctx) }()
+
+	first := <-snaps
+	if first.Cycles != 1 || first.Hops[0].Sent != 1 {
+		t.Fatalf("first snapshot = %+v", first)
+	}
+	start := time.Now()
+	control <- ControlReset
+	select {
+	case second := <-snaps:
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("reset took %v, expected immediate restart without waiting interval", elapsed)
+		}
+		if second.Cycles != 1 || len(second.Hops) != 1 || second.Hops[0].Sent != 1 || second.Hops[0].Recv != 1 {
+			t.Fatalf("fresh snapshot after reset = %+v", second)
+		}
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatal("Reset during interval did not restart promptly")
+	}
+	cancel()
+	select {
+	case rep := <-done:
+		if rep.Err != context.Canceled {
+			t.Fatalf("final err = %v", rep.Err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("runner did not stop")
+	}
+}
