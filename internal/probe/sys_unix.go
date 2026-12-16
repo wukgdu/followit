@@ -42,7 +42,7 @@ func isConnRefused(err error) bool {
 	return errors.Is(err, syscall.ECONNREFUSED)
 }
 
-func isAddrInUse(err error) bool {
+func isRetryableBindError(err error) bool {
 	return errors.Is(err, syscall.EADDRINUSE)
 }
 

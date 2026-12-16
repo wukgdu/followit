@@ -42,8 +42,11 @@ func isConnRefused(err error) bool {
 	return errors.Is(err, windows.WSAECONNREFUSED) || errors.Is(err, syscall.ECONNREFUSED)
 }
 
-func isAddrInUse(err error) bool {
-	return errors.Is(err, windows.WSAEADDRINUSE)
+func isRetryableBindError(err error) bool {
+	// Windows returns WSAEACCES for ports inside reserved/dynamic excluded
+	// ranges (for example Hyper-V/WinNAT excluded port ranges), so treat it as
+	// a retryable local bind failure alongside WSAEADDRINUSE.
+	return errors.Is(err, windows.WSAEADDRINUSE) || errors.Is(err, windows.WSAEACCES)
 }
 
 func isDialSetupError(err error) bool {

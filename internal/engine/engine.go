@@ -494,6 +494,26 @@ func (e *Engine) BindUDPSourcePort(p *Pending, srcPort int) error {
 	return nil
 }
 
+// AbandonTCP removes a pending TCP probe whose local bind failed before any
+// SYN was sent. Its source port is returned to the allocator without entering
+// quarantine, and the allocator cursor jumps to a random position so a retry
+// can escape OS-reserved/excluded port ranges.
+func (e *Engine) AbandonTCP(p *Pending) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !p.active || p.kind != kindTCP {
+		return
+	}
+	delete(e.active, p)
+	key := tcpTupleKey{srcPort: p.Port, dstPort: p.dstPort, target: p.targetKey}
+	if e.tcpByTuple[key] == p {
+		delete(e.tcpByTuple, key)
+	}
+	p.active = false
+	e.tcpAlloc.discard(p.Port)
+	e.tcpAlloc.randomizeCursor()
+}
+
 // RegisterTCP allocates a unique local source port and registers a pending
 // TCP probe for the given destination port.
 func (e *Engine) RegisterTCP(target net.IP, fam Family, dstPort int) (*Pending, error) {

@@ -586,3 +586,47 @@ func TestEngineExplicitLowUDPPortAndInvalidPort(t *testing.T) {
 		t.Fatalf("invalid UDP port error = %v", err)
 	}
 }
+
+func TestAbandonTCPReleasesWithoutQuarantine(t *testing.T) {
+	clk := &fakeClock{t: time.Unix(9700, 0)}
+	e := newTestEngine(t, clk)
+	defer e.Close()
+	target := mustIP(t, "203.0.113.5")
+	p, err := e.RegisterTCP(target, FamilyV4, 443)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := p.Port
+	key := tcpTupleKey{srcPort: port, dstPort: 443, target: p.targetKey}
+	e.AbandonTCP(p)
+	e.AbandonTCP(p) // idempotent
+	e.mu.Lock()
+	_, stillActive := e.active[p]
+	_, stillMapped := e.tcpByTuple[key]
+	e.mu.Unlock()
+	if stillActive || stillMapped {
+		t.Fatalf("abandoned pending still active=%v mapped=%v", stillActive, stillMapped)
+	}
+	e.tcpAlloc.mu.Lock()
+	_, active := e.tcpAlloc.active[int(port)]
+	_, quarantined := e.tcpAlloc.quarantineUntil[int(port)]
+	e.tcpAlloc.mu.Unlock()
+	if active || quarantined {
+		t.Fatalf("failed-bind port %d active=%v quarantined=%v, want discarded", port, active, quarantined)
+	}
+	if _, ok := e.Complete(p, OutcomeDestination, target); ok {
+		t.Fatal("Complete on abandoned pending should fail")
+	}
+	// AbandonTCP must not disturb a non-TCP pending probe.
+	ip, err := e.RegisterICMP(target, FamilyV4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.AbandonTCP(ip)
+	e.mu.Lock()
+	_, icmpActive := e.active[ip]
+	e.mu.Unlock()
+	if !icmpActive {
+		t.Fatal("AbandonTCP removed an ICMP pending probe")
+	}
+}

@@ -54,6 +54,7 @@ type Engine interface {
 	SendICMP(p *engine.Pending, ttl, payloadSize int) error
 	Complete(p *engine.Pending, outcome engine.Outcome, peer net.IP) (engine.Notification, bool)
 	Unregister(p *engine.Pending)
+	AbandonTCP(p *engine.Pending)
 	Now() time.Time
 }
 
@@ -195,8 +196,9 @@ func (p *Prober) probeTCP(ctx context.Context, ttl int, target net.IP, fam engin
 }
 
 // probeTCPAttempt runs one TCP connect attempt. The retry return is true only
-// when the local source port bind failed with EADDRINUSE, in which case the
-// caller releases that port and tries the next one from the allocator.
+// when the local source port bind failed with a retryable error (EADDRINUSE,
+// or WSAEACCES from Windows excluded/reserved port ranges), in which case the
+// caller abandons that port and tries another one from the allocator.
 func (p *Prober) probeTCPAttempt(ctx context.Context, ttl int, target net.IP, fam engine.Family) (Result, bool) {
 	pend, err := p.cfg.Engine.RegisterTCP(target, fam, p.cfg.Port)
 	if err != nil {
@@ -296,14 +298,20 @@ func (p *Prober) probeTCPAttempt(ctx context.Context, ttl int, target net.IP, fa
 			}
 			if !attempted.Load() || isDialSetupError(derr) {
 				// The connect attempt never reached the wire (local bind/setup
-				// failure). EADDRINUSE is retried with the next source port;
-				// other setup failures fail this probe immediately.
+				// failure). Retryable bind errors get a fresh random source
+				// port without quarantining the unused one; other setup
+				// failures fail this probe immediately.
+				retry := isRetryableBindError(derr)
 				cancelAndDrain()
-				p.cfg.Engine.Unregister(pend)
+				if retry {
+					p.cfg.Engine.AbandonTCP(pend)
+				} else {
+					p.cfg.Engine.Unregister(pend)
+				}
 				if ctxErr := ctx.Err(); ctxErr != nil {
 					return Result{Outcome: OutcomeError, Err: ctxErr}, false
 				}
-				return Result{Outcome: OutcomeError, Err: derr}, isAddrInUse(derr)
+				return Result{Outcome: OutcomeError, Err: derr}, retry
 			}
 			// A SYN was attempted but connect reported an error (for example an
 			// intermediate ICMP error). Keep the pending entry alive: the shared

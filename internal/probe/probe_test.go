@@ -32,6 +32,7 @@ type fakeEngine struct {
 	tcpQueue     []*engine.Pending
 	onSend       func(p *engine.Pending, ttl, size int)
 	unregisters  []*engine.Pending
+	abandons     []*engine.Pending
 	sends        []sendCall
 	completes    []completeCall
 	completeRTT  time.Duration
@@ -135,6 +136,18 @@ func (f *fakeEngine) Unregister(p *engine.Pending) {
 	f.mu.Lock()
 	f.unregisters = append(f.unregisters, p)
 	f.mu.Unlock()
+}
+
+func (f *fakeEngine) AbandonTCP(p *engine.Pending) {
+	f.mu.Lock()
+	f.abandons = append(f.abandons, p)
+	f.mu.Unlock()
+}
+
+func (f *fakeEngine) abandonCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.abandons)
 }
 
 func (f *fakeEngine) Now() time.Time {
@@ -630,8 +643,8 @@ func TestProbeTCPFlows(t *testing.T) {
 		if f.tcpRegisters != 2 {
 			t.Fatalf("tcp registrations = %d, want 2", f.tcpRegisters)
 		}
-		if f.unregisterCount() != 1 {
-			t.Fatalf("failed attempt unregisters = %d, want 1", f.unregisterCount())
+		if f.abandonCount() != 1 || f.unregisterCount() != 0 {
+			t.Fatalf("failed bind reclaim: abandon=%d unregister=%d, want 1/0", f.abandonCount(), f.unregisterCount())
 		}
 		if len(f.completeList()) != 1 || f.completeList()[0].outcome != engine.OutcomeDestination {
 			t.Fatalf("complete calls = %+v", f.completeList())

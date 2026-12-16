@@ -323,10 +323,12 @@ extension headers. Malformed/truncated packets are ignored and fuzzed.
   cross-process shared port pool or coordinator. Concurrent calls in one
   process and multiple followit processes are supported and disambiguated by
   random ICMP IDs/keys, bound UDP source ports in the matching tuple, and
-  randomized TCP starts plus `EADDRINUSE` retries. Limits remain: the TCP
-  source-port range 40000–60000 overlaps the common Linux ephemeral range
-  (32768–60999) and system services, so transient bind collisions and retries
-  can occur; 32 consecutive retries fail the probe; UDP holds a local
+  randomized TCP starts plus bind retries (on Windows, both `WSAEADDRINUSE`
+  and `WSAEACCES` from reserved/excluded port ranges are retried with a random
+  allocator jump). Limits remain: the TCP source-port range 40000–60000
+  overlaps the common Linux ephemeral range (32768–60999) and system services,
+  so transient bind collisions and retries can occur; 32 consecutive retries
+  fail the probe; UDP holds a local
   ephemeral source port for each active probe; per-engine quarantine can
   exhaust the 20,001 TCP source ports or UDP destination range under extreme
   concurrency/long timeouts; and the 16-bit randomized ICMP Echo ID has a

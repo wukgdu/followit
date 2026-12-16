@@ -6,6 +6,12 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- TCP local bind retries now also recognize Windows `WSAEACCES` from reserved
+  or excluded port ranges (in addition to `EADDRINUSE`) and jump to a random
+  allocator position; failed-bind ports are discarded without quarantine.
+
 ### Added
 
 - macOS CI job now runs the real-socket loopback integration tests under
