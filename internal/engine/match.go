@@ -71,7 +71,9 @@ func (e *Engine) handleEchoReply(fam Family, msg *icmp.Message, peer net.IP) {
 	if len(echo.Data) < echoHeaderSize {
 		return
 	}
-	if string(echo.Data[4:8]) != echoMagic {
+	var token [4]byte
+	copy(token[:], echo.Data[4:8])
+	if token != e.echoToken {
 		return
 	}
 	key := binary.BigEndian.Uint32(echo.Data[:4])

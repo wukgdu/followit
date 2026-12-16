@@ -126,10 +126,10 @@ func TestICMPMatchEchoReplyAndErrors(t *testing.T) {
 	clk.advance(5 * time.Millisecond)
 	data := make([]byte, 16)
 	binary.BigEndian.PutUint32(data[:4], p.key)
-	copy(data[4:8], echoMagic)
+	copy(data[4:8], e.echoToken[:])
 	// Wrong magic, wrong ID, wrong seq, wrong peer must all be ignored.
 	bad := append([]byte(nil), data...)
-	copy(bad[4:8], "xxxx")
+	bad[4] ^= 0xff
 	e.HandleICMP(FamilyV4, echoReplyPacket(false, e.id, p.seq, bad), target)
 	e.HandleICMP(FamilyV4, echoReplyPacket(false, e.id^1, p.seq, data), target)
 	e.HandleICMP(FamilyV4, echoReplyPacket(false, e.id, p.seq+1, data), target)
@@ -202,7 +202,7 @@ func TestICMPv6Matching(t *testing.T) {
 	p.MarkSent(clk.t)
 	data := make([]byte, 12)
 	binary.BigEndian.PutUint32(data[:4], p.key)
-	copy(data[4:8], echoMagic)
+	copy(data[4:8], e.echoToken[:])
 	e.HandleICMP(FamilyV6, echoReplyPacket(true, e.id, p.seq, data), router)
 	expectNoNotify(t, p)
 	e.HandleICMP(FamilyV6, echoReplyPacket(true, e.id, p.seq, data), target)
@@ -628,5 +628,20 @@ func TestAbandonTCPReleasesWithoutQuarantine(t *testing.T) {
 	e.mu.Unlock()
 	if !icmpActive {
 		t.Fatal("AbandonTCP removed an ICMP pending probe")
+	}
+}
+
+func TestEchoTokenRandomizedPerEngine(t *testing.T) {
+	clk := &fakeClock{t: time.Unix(9800, 0)}
+	e1, err := newBase(Config{Now: clk.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e2, err := newBase(Config{Now: clk.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e1.echoToken == e2.echoToken {
+		t.Fatalf("two engines received the same echo token %x", e1.echoToken)
 	}
 }

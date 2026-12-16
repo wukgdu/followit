@@ -11,6 +11,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - TCP local bind retries now also recognize Windows `WSAEACCES` from reserved
   or excluded port ranges (in addition to `EADDRINUSE`) and jump to a random
   allocator position; failed-bind ports are discarded without quarantine.
+- ICMP Echo Reply validation now requires a per-engine random 4-byte payload
+  token instead of the fixed magic, making accidental cross-engine matching
+  negligible even if 16-bit Echo IDs collide.
 
 ### Added
 

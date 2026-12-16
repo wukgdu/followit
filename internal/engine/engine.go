@@ -140,8 +140,7 @@ type tcpTupleKey struct {
 }
 
 const (
-	echoMagic      = "flw1"
-	echoHeaderSize = 8 // 4-byte key + 4-byte magic
+	echoHeaderSize = 8 // 4-byte key + 4-byte per-engine random token
 )
 
 var (
@@ -160,6 +159,7 @@ type rawSocket struct {
 // identifier allocators for one Trace or MTR run.
 type Engine struct {
 	id         uint16
+	echoToken  [4]byte
 	now        func() time.Time
 	quarantine time.Duration
 	udpAlloc   *portAllocator
@@ -245,6 +245,10 @@ func newBase(cfg Config) (*Engine, error) {
 	if _, err := rand.Read(idBytes[:]); err != nil {
 		return nil, fmt.Errorf("followit: generate ICMP id: %w", err)
 	}
+	var token [4]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return nil, fmt.Errorf("followit: generate ICMP payload token: %w", err)
+	}
 	quarantine := cfg.Quarantine
 	if quarantine <= 0 {
 		quarantine = 2 * time.Second
@@ -277,6 +281,7 @@ func newBase(cfg Config) (*Engine, error) {
 	}
 	e := &Engine{
 		id:         binary.BigEndian.Uint16(idBytes[:]),
+		echoToken:  token,
 		now:        now,
 		quarantine: quarantine,
 		udpAlloc:   udpAlloc,
@@ -644,7 +649,7 @@ func (e *Engine) SendICMP(p *Pending, ttl, payloadSize int) error {
 	}
 	data := make([]byte, payloadSize)
 	binary.BigEndian.PutUint32(data[:4], p.key)
-	copy(data[4:8], echoMagic)
+	copy(data[4:8], e.echoToken[:])
 	var typ icmp.Type
 	if p.family == FamilyV4 {
 		typ = ipv4.ICMPTypeEcho

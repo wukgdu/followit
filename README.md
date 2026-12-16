@@ -140,7 +140,7 @@ followit help [command]
 | `--sequential` | off | disable multi-TTL concurrency (traditional hop-by-hop) |
 | `--rdns` | off | enable reverse DNS PTR lookups (default off: zero DNS queries) |
 | `--source string` | empty | optional local source IP literal; its family must match the target |
-| `--payload-size int` | `56` | payload bytes for ICMP/UDP (minimum 8: 4-byte key + magic) |
+| `--payload-size int` | `56` | payload bytes for ICMP/UDP (minimum 8: 4-byte key + 4-byte per-engine token) |
 | `-h, --help` | | show help |
 
 Only `-flag` / `--flag` / `-flag=value` forms are supported for booleans (no
@@ -268,11 +268,12 @@ Each `Trace`/`MTR` call creates one engine with one shared raw ICMP socket per
 address family. Every probe gets an in-flight-unique identifier and results
 are matched through protocol-specific indexes rather than linear scans:
 
-- **ICMP**: random 16-bit engine Echo ID; monotonic 32-bit probe key with
-  `seq = uint16(key)` unique among in-flight probes; payload begins with a
-  4-byte key and the `flw1` magic. Echo Replies must come from the target and
-  carry matching ID/seq/key/magic; Time Exceeded/Unreachable messages match the
-  quoted `(ID, seq, target IP)`.
+- **ICMP**: random 16-bit engine Echo ID and a random 4-byte per-engine
+  payload token; monotonic 32-bit probe key with `seq = uint16(key)` unique
+  among in-flight probes; payload begins with the 4-byte key and the 4-byte
+  token. Echo Replies must come from the target and carry matching
+  ID/seq/key/token; Time Exceeded/Unreachable messages match the quoted
+  `(ID, seq, target IP)`.
 - **UDP**: an engine-wide destination port allocator; each probe binds an
   OS-assigned local source port and the connected UDP socket stays open while
   the probe is pending so the kernel cannot reuse that port during the wait.
@@ -333,7 +334,8 @@ extension headers. Malformed/truncated packets are ignored and fuzzed.
   exhaust the 20,001 TCP source ports or UDP destination range under extreme
   concurrency/long timeouts; and the 16-bit randomized ICMP Echo ID has a
   small theoretical collision probability across very many simultaneous
-  processes. ICMP key/magic and payload validation still apply.
+  processes, further guarded by the per-engine random 32-bit payload token
+  and key/seq validation.
 - **NAT/middlebox rewriting of quoted ICMP error payloads**: UDP probes match
   replies by the quoted `(source port, destination port, target IP)` tuple.
   This assumes NAT/connection-tracking devices translate the embedded original
