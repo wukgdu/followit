@@ -49,7 +49,9 @@ Initial public release.
   integration tests including 20x repeated concurrent TCP regression checks
   and concurrent same-target `Trace` calls covering multiple engines; a
   Windows-only `//go:build integration && windows` loopback suite
-  (ICMP/UDP/TCP Trace, MTR, optional IPv6, concurrent traces) and a
+  (ICMP/UDP/TCP Trace, MTR, optional IPv6, concurrent traces; on
+  `windows-latest` ICMP/TCP pass while UDP loopback skip documents that local
+  ICMP Port Unreachable was not delivered to the raw socket) and a
   `workflow_dispatch`-triggered step in the CI Windows job to run it on
   `windows-latest`.
 - CI workflow using `go-version-file: go.mod` for Linux/macOS/Windows,

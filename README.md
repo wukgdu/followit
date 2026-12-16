@@ -418,7 +418,11 @@ It covers IPv4 loopback ICMP/UDP/TCP Trace (concurrent + sequential), MTR,
 optional IPv6 loopback, and two concurrent same-target traces. On a
 non-elevated Windows runner or an environment without raw-socket support the
 tests call `t.Skip` with the OS error; a real probing defect still fails the
-job. To reproduce locally from an elevated PowerShell/terminal:
+job. On the `windows-latest` runner, ICMP and TCP loopback pass; UDP probes are
+sent but the locally generated ICMP Port Unreachable was not delivered to the
+raw ICMP socket in that loopback setup, so the UDP subtests skip with an
+explicit message (Windows UDP arrives/error handling remains experimental and
+unverified). To reproduce locally from an elevated PowerShell/terminal:
 
 ```powershell
 go test -tags integration -v -count=1 -timeout 180s -run '^TestWindowsIntegration' .

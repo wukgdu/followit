@@ -132,7 +132,11 @@ Windows 真实 socket 集成测试位于 `windows_integration_test.go`（构建�
 `Actions -> CI -> Run workflow`。覆盖 IPv4 loopback 的
 ICMP/UDP/TCP Trace（并发和顺序）、MTR、可选 IPv6 loopback，以及同目标并发
 两次 Trace。若 runner 未提权或系统不支持 raw socket，测试会带 OS 错误信息
-`t.Skip`；真实探测缺陷仍会失败。本地可用管理员终端复现：
+`t.Skip`；真实探测缺陷仍会失败。实测 `windows-latest` 上 ICMP 和 TCP 的
+loopback 测试通过；UDP 探测包已发送，但该 loopback 场景下本地生成的
+ICMP Port Unreachable 未投递到 raw ICMP socket，因此 UDP 子测试会带明确
+信息 skip（Windows UDP 到达/错误处理仍属实验性、未验证）。本地可用管理员
+终端复现：
 
 ```powershell
 go test -tags integration -v -count=1 -timeout 180s -run '^TestWindowsIntegration' .
