@@ -241,10 +241,13 @@ for snap := range ch {
 emits one deep-copied snapshot per completed cycle, then a final
 `Done: true` snapshot and closes the channel. Snapshot reporting respects
 cancellation, and `MTRReport.Err` / the final snapshot's `Err` equal
-`ctx.Err()` on cancellation. The first cycle probes the full
-`FirstHop..MaxHops` range so the whole path is discovered immediately; later
-cycles probe only up to the discovered destination TTL when known, keeping
-`Sent` equal across hops.
+`ctx.Err()` on cancellation. The first cycle schedules the full
+`FirstHop..MaxHops` range so the whole path is discovered immediately; once a
+probe reports the destination, pending or in-flight probes at higher TTLs are
+skipped/canceled within the same cycle (like `Trace`'s reached-TTL cutoff),
+while remaining queries at or below that TTL finish. Later cycles probe only up
+to the discovered destination TTL, keeping `Sent` equal across hops and
+reducing bursts that could trigger router ICMP rate limiting.
 
 `NewMTRMonitor` / `*MTRMonitor` provide the controllable session used by the
 TUI (`Snapshots`, `Pause`, `Resume`, `Reset`, `Close`) through the public API.

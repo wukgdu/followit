@@ -63,8 +63,11 @@ type Config struct {
 
 // Runner drives sequential MTR cycles for one target, keeping per-TTL
 // accumulators and emitting a deep-copied snapshot after every completed
-// cycle. The first cycle probes the full TTL range; later cycles probe only up
-// to the discovered destination TTL when the destination is known.
+// cycle. The first cycle schedules the full TTL range; once a destination TTL
+// is observed, queued/in-flight probes at higher TTLs are skipped or canceled
+// within the same cycle, and later cycles probe only up to the discovered
+// destination TTL. Remaining queries at or below the destination TTL finish so
+// per-hop Sent stays equal across the reported path.
 type Runner struct {
 	cfg Config
 	now func() time.Time
@@ -74,6 +77,7 @@ type Runner struct {
 	started      time.Time
 	cyclesDone   int
 	minDestTTL   int
+	cancels      map[int][]context.CancelFunc // per-TTL in-flight cancel funcs for current cycle
 	paused       bool
 	control      <-chan Control
 }
@@ -126,6 +130,7 @@ func (r *Runner) resetStatsLocked() {
 	r.accumulators = make(map[int]*HopAccumulator)
 	r.cyclesDone = 0
 	r.minDestTTL = 0
+	r.cancels = nil
 	r.started = r.now()
 	r.mu.Unlock()
 }
@@ -223,8 +228,16 @@ func (r *Runner) accumulator(ttl int) *HopAccumulator {
 func (r *Runner) noteDestination(ttl int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.minDestTTL == 0 || ttl < r.minDestTTL {
-		r.minDestTTL = ttl
+	if r.minDestTTL != 0 && r.minDestTTL <= ttl {
+		return
+	}
+	r.minDestTTL = ttl
+	for t, cancels := range r.cancels {
+		if t > ttl {
+			for _, cancel := range cancels {
+				cancel()
+			}
+		}
 	}
 }
 
@@ -247,21 +260,52 @@ func (r *Runner) probeTTLs() []int {
 
 func (r *Runner) runCycle(ctx context.Context) {
 	ttls := r.probeTTLs()
+	r.mu.Lock()
+	r.cancels = make(map[int][]context.CancelFunc)
+	r.mu.Unlock()
+
 	var wg sync.WaitGroup
 	for _, ttl := range ttls {
 		for q := 0; q < r.cfg.Queries; q++ {
 			wg.Add(1)
 			go func(ttl int) {
 				defer wg.Done()
-				res := r.cfg.Probe(ctx, ttl)
-				r.accumulator(ttl).Add(res)
+				pctx, cancel := context.WithCancel(ctx)
+				defer cancel()
+
+				r.mu.Lock()
+				if r.minDestTTL > 0 && ttl > r.minDestTTL {
+					r.mu.Unlock()
+					return
+				}
+				r.cancels[ttl] = append(r.cancels[ttl], cancel)
+				r.mu.Unlock()
+
+				if pctx.Err() != nil {
+					return
+				}
+				res := r.cfg.Probe(pctx, ttl)
 				if res.Outcome == probe.OutcomeDestination {
 					r.noteDestination(ttl)
 				}
+				// Probes at TTLs above an already discovered destination are
+				// truncated from the report; do not spend time/statistics on
+				// their late or canceled results.
+				r.mu.Lock()
+				minDest := r.minDestTTL
+				r.mu.Unlock()
+				if minDest > 0 && ttl > minDest {
+					return
+				}
+				r.accumulator(ttl).Add(res)
 			}(ttl)
 		}
 	}
 	wg.Wait()
+
+	r.mu.Lock()
+	r.cancels = nil
+	r.mu.Unlock()
 }
 
 func (r *Runner) snapshot() Report {

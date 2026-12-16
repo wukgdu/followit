@@ -122,11 +122,18 @@ func TestRunnerFirstCycleFullPathAndDirectSampling(t *testing.T) {
 	if len(snapshots) != 4 {
 		t.Fatalf("snapshots = %d", len(snapshots))
 	}
-	// Cycle 1 probes the full TTL range [1..5].
+	// Cycle 1 schedules the full TTL range [1..5]. Probes at TTLs at or below
+	// the discovered destination (3) must complete all queries, while probes
+	// above it may be skipped/canceled after discovery (so at most 2 calls).
 	c1 := fake.cycleCalls(1)
-	for ttl := 1; ttl <= 5; ttl++ {
+	for ttl := 1; ttl <= 3; ttl++ {
 		if c1[ttl] != 2 {
 			t.Fatalf("cycle1 ttl %d calls = %d, want 2 (all=%v)", ttl, c1[ttl], c1)
+		}
+	}
+	for ttl := 4; ttl <= 5; ttl++ {
+		if c1[ttl] < 0 || c1[ttl] > 2 {
+			t.Fatalf("cycle1 ttl %d calls = %d, want 0..2 (all=%v)", ttl, c1[ttl], c1)
 		}
 	}
 	// Later cycles probe only the discovered path [1..3].
@@ -477,4 +484,72 @@ func TestRunnerConfigDefaultsAndWaitInterval(t *testing.T) {
 	if err := waitInterval(ctx2, 0); err != context.Canceled {
 		t.Fatalf("waitInterval canceled before = %v", err)
 	}
+}
+
+func TestRunnerCycleCancelsHigherTTLProbesAfterDestination(t *testing.T) {
+	target := net.ParseIP("203.0.113.9")
+	router := net.ParseIP("192.0.2.1")
+	higherReady := make(chan struct{})
+	var higherOnce sync.Once
+	var higherStarted, higherCanceled atomic.Int32
+	probeFn := func(ctx context.Context, ttl int) probe.Result {
+		switch {
+		case ttl >= 3:
+			higherStarted.Add(1)
+			higherOnce.Do(func() { close(higherReady) })
+			<-ctx.Done()
+			higherCanceled.Add(1)
+			return probe.Result{Outcome: probe.OutcomeError, Err: ctx.Err()}
+		case ttl == 2:
+			select {
+			case <-higherReady:
+			case <-ctx.Done():
+				return probe.Result{Outcome: probe.OutcomeError, Err: ctx.Err()}
+			}
+			return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, RTT: 2 * time.Millisecond, Sent: true}
+		default:
+			return probe.Result{Outcome: probe.OutcomeHop, Addr: router, RTT: time.Millisecond, Sent: true}
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var cycleSeen Report
+	runner := NewRunner(Config{
+		FirstHop: 1, MaxHops: 5, Queries: 2, Cycles: 1, Interval: time.Millisecond,
+		Probe:   probeFn,
+		OnCycle: func(cycle int, rep Report) { cycleSeen = rep },
+	})
+	start := time.Now()
+	final := runner.Run(ctx)
+	if final.Err != nil {
+		t.Fatalf("Run error (higher TTL probes likely not canceled): %v", final.Err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("cycle took %v; expected prompt cancellation of higher TTL probes", elapsed)
+	}
+	if higherStarted.Load() == 0 {
+		t.Fatal("expected at least one higher TTL probe to be in flight")
+	}
+	if higherCanceled.Load() != higherStarted.Load() {
+		t.Fatalf("higher TTL probe cancel mismatch: started=%d canceled=%d", higherStarted.Load(), higherCanceled.Load())
+	}
+	for _, rep := range []Report{cycleSeen, final} {
+		if rep.Cycles != 1 || len(rep.Hops) != 2 {
+			t.Fatalf("report = %+v, want cycles=1 hops=2", rep)
+		}
+		for i, h := range rep.Hops {
+			if h.TTL != i+1 || h.Sent != 2 || h.Recv != 2 {
+				t.Fatalf("hop %d stats = %+v, want Sent/Recv=2", i+1, h)
+			}
+		}
+	}
+	runner.mu.Lock()
+	for ttl := 3; ttl <= 5; ttl++ {
+		if acc := runner.accumulators[ttl]; acc != nil {
+			if st := acc.Snapshot(); st.Sent != 0 {
+				t.Fatalf("canceled higher TTL %d accumulated Sent=%d", ttl, st.Sent)
+			}
+		}
+	}
+	runner.mu.Unlock()
 }

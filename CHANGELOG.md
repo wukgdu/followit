@@ -24,8 +24,10 @@ Initial public release.
 - Concurrent multi-target, multi-TTL probing bounded by a global `Parallel`
   limit, plus a traditional `Sequential` hop-by-hop mode; paths truncate at
   the lowest destination TTL.
-- MTR sampling: first cycle probes the full range, later cycles probe the
-  discovered path so every hop's `Sent` matches; cumulative per-hop statistics
+- MTR sampling: the first cycle schedules the full range and cancels/skips
+  higher-TTL probes as soon as a destination is observed within the cycle;
+  later cycles probe the discovered path so every hop's `Sent` matches;
+  cumulative per-hop statistics
   (Sent/Recv/Loss%/Last/Avg/Best/Worst/StDev, stable sorted hosts) with deep-
   copied cycle snapshots and cancellation-safe final `Done` snapshot.
 - Optional asynchronous reverse DNS with cache and singleflight, disabled by

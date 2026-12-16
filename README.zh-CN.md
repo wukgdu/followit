@@ -19,8 +19,10 @@
 - 精确回包归属：共享 raw ICMP 接收器；ICMP 使用随机 Echo ID + 在途唯一
   key/seq + payload magic；UDP 使用全局唯一目的端口并校验引用目的 IP；
   TCP 每个探测绑定唯一本地源端口并按 `(源端口, 目的端口, 目标 IP)` 匹配。
-- MTR 第一轮探测完整 TTL 范围，后续轮只探测已发现路径，保证每跳 `Sent`
-  一致；统计含 Sent/Recv/Loss%/Last/Avg/Best/Worst/StDev 与多响应者。
+- MTR 第一轮调度完整 TTL 范围，一旦发现目标，同一 cycle 内会跳过/取消更高
+  TTL 的未发与在途探测（类似 Trace 的 reached TTL 截断）；后续轮只探测已发现
+  路径，保证每跳 `Sent` 一致并减少触发路由 ICMP 限速的突发；统计含
+  Sent/Recv/Loss%/Last/Avg/Best/Worst/StDev 与多响应者。
 - 可选反向 DNS：**默认关闭**（关闭时不发任何 PTR 查询）；开启后异步查询、
   缓存合并（singleflight），不阻塞探测主路径。
 - CLI 基于标准库 `flag`：`trace`（默认）、`mtr`（`--report`/`--stream`/`--tui`）、
