@@ -334,6 +334,21 @@ extension headers. Malformed/truncated packets are ignored and fuzzed.
   concurrency/long timeouts; and the 16-bit randomized ICMP Echo ID has a
   small theoretical collision probability across very many simultaneous
   processes. ICMP key/magic and payload validation still apply.
+- **NAT/middlebox rewriting of quoted ICMP error payloads**: UDP probes match
+  replies by the quoted `(source port, destination port, target IP)` tuple.
+  This assumes NAT/connection-tracking devices translate the embedded original
+  IP/UDP header of ICMP errors consistently with RFC 5508-like behavior (and
+  that destination ports are not remapped) before the error reaches the raw
+  ICMP socket. Common Linux conntrack, home routers and cloud NATs do this. An
+  unusual NAT/load balancer that rewrites only the outer ICMP destination or
+  leaves the quoted UDP source port translated can cause real Time Exceeded or
+  Port Unreachable messages to miss the tuple and be ignored (fail-closed):
+  affected hops/timeouts increase, but the packet is not matched to the wrong
+  probe. TCP matching for intermediate-hop Time Exceeded has the same
+  dependency on quoted TCP source ports; TCP destination detection by connect
+  success/RST does not. When troubleshooting behind such middleboxes, compare
+  with ICMP mode / a direct path and be cautious about attributing extra
+  timeouts or loss to the remote path.
 - **Platform support matrix**:
 
   | | Linux | macOS | Windows |

@@ -43,6 +43,17 @@ followit 进程可同时运行，通过随机 ICMP ID/key/magic、UDP 本地源�
 20001 个源端口或 UDP 目的端口池；16 位随机 ICMP Echo ID 在极多并发进程下
 仍有理论碰撞概率（同时有 key/magic 校验兜底）。
 
+**NAT/中间盒对 ICMP 引用头的改写**：UDP 探测按引用包中的
+`(源端口, 目的端口, 目标 IP)` 元组匹配回包，这假设 NAT/连接跟踪设备在 ICMP
+错误到达本地 raw ICMP socket 前，会按 RFC 5508 一类行为同步转换内嵌原始
+IP/UDP 头（且不改写目的端口）。常见 Linux conntrack、家用路由器和云 NAT 会
+这样做；若遇到只改外层 ICMP 目标地址、或不还原引用 UDP 源端口的异常
+NAT/负载均衡器，真实的 Time Exceeded / Port Unreachable 会因 tuple 不匹配
+而被忽略（fail-closed）：表现为相关跳超时/丢包增加，但不会误匹配到其他
+probe。TCP 中间跳 TimeExceeded 匹配同样依赖引用 TCP 源端口（目标到达由
+connect 成功/RST 判断，不受此影响）。排查这类中间盒环境时，建议对比 ICMP
+模式/直连路径，避免把额外超时直接归因于远端路径丢包。
+
 ## 权限
 
 v1 仅使用 raw ICMP socket：

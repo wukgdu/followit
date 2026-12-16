@@ -18,6 +18,12 @@ project adheres to [Semantic Versioning](https://semver.org/).
   `sudo` (ICMP/UDP/TCP Trace, MTR, MTRStream, and concurrent same-target
   traces), skipping with the OS error if raw sockets are unavailable.
 
+### Documentation
+
+- Documented the UDP/TCP quoted-header matching dependency on NAT/middlebox
+  translation of embedded ICMP error payloads (RFC 5508-style behavior) and
+  the fail-closed timeout behavior on non-conforming middleboxes.
+
 ## [0.1.1] - 2026-12-16
 
 ### Fixed
