@@ -390,12 +390,12 @@ func TestTCPMatchingAndUniqueSourcePorts(t *testing.T) {
 	var pendings []*Pending
 	seenPorts := make(map[int]bool)
 	for i := 0; i < 8; i++ {
-		p, err := e.RegisterTCP(target, FamilyV4, 443)
+		p, err := e.RegisterTCPBound(target, FamilyV4, 443, 45000+i)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if p.LocalPort() < 40000 || p.LocalPort() > 60000 {
-			t.Fatalf("source port out of range: %d", p.LocalPort())
+		if p.LocalPort() != 45000+i {
+			t.Fatalf("source port = %d, want %d", p.LocalPort(), 45000+i)
 		}
 		if seenPorts[p.LocalPort()] {
 			t.Fatalf("duplicate source port %d", p.LocalPort())
@@ -442,7 +442,7 @@ func TestTCPMatchingAndUniqueSourcePorts(t *testing.T) {
 
 	// IPv6 TCP matching with quoted tuple.
 	t6 := mustIP(t, "2001:db8::10")
-	p6, err := e.RegisterTCP(t6, FamilyV6, 80)
+	p6, err := e.RegisterTCPBound(t6, FamilyV6, 80, 45100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -492,8 +492,11 @@ func TestPendingLifecycleAndEngineClose(t *testing.T) {
 	if _, err := e2.RegisterUDP(nil, FamilyV4); err == nil {
 		t.Fatal("expected invalid target error")
 	}
-	if _, err := e2.RegisterTCP(target, FamilyV4, 0); err == nil {
-		t.Fatal("expected invalid port error")
+	if _, err := e2.RegisterTCPBound(target, FamilyV4, 0, 45000); err == nil {
+		t.Fatal("expected invalid destination port error")
+	}
+	if _, err := e2.RegisterTCPBound(target, FamilyV4, 443, 0); err == nil {
+		t.Fatal("expected invalid local port error")
 	}
 	// Missing family socket returns descriptive error.
 	e3, err := newBase(Config{Now: clk.now})
@@ -587,48 +590,45 @@ func TestEngineExplicitLowUDPPortAndInvalidPort(t *testing.T) {
 	}
 }
 
-func TestAbandonTCPReleasesWithoutQuarantine(t *testing.T) {
+func TestTCPBoundRegistrationAndQuarantine(t *testing.T) {
 	clk := &fakeClock{t: time.Unix(9700, 0)}
 	e := newTestEngine(t, clk)
 	defer e.Close()
 	target := mustIP(t, "203.0.113.5")
-	p, err := e.RegisterTCP(target, FamilyV4, 443)
+	other := mustIP(t, "203.0.113.6")
+	p, err := e.RegisterTCPBound(target, FamilyV4, 443, 45000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := p.Port
-	key := tcpTupleKey{srcPort: port, dstPort: 443, target: p.targetKey}
-	e.AbandonTCP(p)
-	e.AbandonTCP(p) // idempotent
+	if p.LocalPort() != 45000 {
+		t.Fatalf("local port = %d, want 45000", p.LocalPort())
+	}
+	// Duplicate active tuple is rejected and does not leave a pending entry.
+	if _, err := e.RegisterTCPBound(target, FamilyV4, 443, 45000); !errors.Is(err, ErrTCPPortInUse) {
+		t.Fatalf("duplicate tuple error = %v, want ErrTCPPortInUse", err)
+	}
+	key := tcpTupleKey{srcPort: 45000, dstPort: 443, target: p.targetKey}
 	e.mu.Lock()
-	_, stillActive := e.active[p]
-	_, stillMapped := e.tcpByTuple[key]
+	if len(e.active) != 1 || e.tcpByTuple[key] != p {
+		t.Fatalf("duplicate registration leaked state: active=%d", len(e.active))
+	}
 	e.mu.Unlock()
-	if stillActive || stillMapped {
-		t.Fatalf("abandoned pending still active=%v mapped=%v", stillActive, stillMapped)
+	p.MarkSent(clk.t)
+	e.Unregister(p)
+	// Released TCP source ports enter quarantine to protect against late ICMP
+	// replies matching a newly bound pending probe.
+	if _, err := e.RegisterTCPBound(target, FamilyV4, 443, 45000); !errors.Is(err, ErrTCPPortInUse) {
+		t.Fatalf("quarantined port error = %v, want ErrTCPPortInUse", err)
 	}
-	e.tcpAlloc.mu.Lock()
-	_, active := e.tcpAlloc.active[int(port)]
-	_, quarantined := e.tcpAlloc.quarantineUntil[int(port)]
-	e.tcpAlloc.mu.Unlock()
-	if active || quarantined {
-		t.Fatalf("failed-bind port %d active=%v quarantined=%v, want discarded", port, active, quarantined)
+	if _, err := e.RegisterTCPBound(other, FamilyV4, 80, 45000); !errors.Is(err, ErrTCPPortInUse) {
+		t.Fatalf("quarantined port on other target = %v, want ErrTCPPortInUse", err)
 	}
-	if _, ok := e.Complete(p, OutcomeDestination, target); ok {
-		t.Fatal("Complete on abandoned pending should fail")
-	}
-	// AbandonTCP must not disturb a non-TCP pending probe.
-	ip, err := e.RegisterICMP(target, FamilyV4)
+	clk.advance(10 * time.Second)
+	p2, err := e.RegisterTCPBound(target, FamilyV4, 443, 45000)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("register after quarantine expiry: %v", err)
 	}
-	e.AbandonTCP(ip)
-	e.mu.Lock()
-	_, icmpActive := e.active[ip]
-	e.mu.Unlock()
-	if !icmpActive {
-		t.Fatal("AbandonTCP removed an ICMP pending probe")
-	}
+	e.Unregister(p2)
 }
 
 func TestEchoTokenRandomizedPerEngine(t *testing.T) {
@@ -645,3 +645,4 @@ func TestEchoTokenRandomizedPerEngine(t *testing.T) {
 		t.Fatalf("two engines received the same echo token %x", e1.echoToken)
 	}
 }
+

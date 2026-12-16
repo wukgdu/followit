@@ -148,6 +148,11 @@ var (
 	errNoICMPSeq    = errors.New("followit: no free ICMP sequence number")
 	errNoSocket     = errors.New("followit: raw ICMP socket is not available")
 	errBadPayload   = errors.New("followit: payload size must be at least 8 bytes")
+
+	// ErrTCPPortInUse reports that the kernel-assigned local TCP port collides
+	// with another active pending tuple or is still quarantined from a recent
+	// probe. The probe may retry with a fresh socket/port.
+	ErrTCPPortInUse = errors.New("followit: TCP source port unavailable")
 )
 
 type rawSocket struct {
@@ -158,17 +163,17 @@ type rawSocket struct {
 // Engine owns shared raw ICMP sockets, protocol-specific pending tables and
 // identifier allocators for one Trace or MTR run.
 type Engine struct {
-	id         uint16
-	echoToken  [4]byte
-	now        func() time.Time
-	quarantine time.Duration
-	udpAlloc   *portAllocator
-	tcpAlloc   *portAllocator
-	sockets    map[Family]*rawSocket
-	familyErr  map[Family]error
-	closed     bool
-	closeOnce  sync.Once
-	sendMu     sync.Mutex
+	id            uint16
+	echoToken     [4]byte
+	now           func() time.Time
+	quarantine    time.Duration
+	udpAlloc      *portAllocator
+	tcpQuarantine map[uint16]time.Time
+	sockets       map[Family]*rawSocket
+	familyErr     map[Family]error
+	closed        bool
+	closeOnce     sync.Once
+	sendMu        sync.Mutex
 
 	mu         sync.Mutex
 	nextKey    uint32
@@ -270,31 +275,22 @@ func newBase(cfg Config) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Start TCP source ports at a per-engine random offset inside the fixed
-	// 40000..60000 range. This avoids every engine/process colliding on 40000;
-	// probes still retry the next port if bind returns EADDRINUSE (for example
-	// because of the OS ephemeral range or another followit instance).
-	tcpStart := 40000 + int(binary.BigEndian.Uint16(idBytes[:]))%20001
-	tcpAlloc, err := newPortAllocator(tcpStart, 40000, 60000, quarantine, now)
-	if err != nil {
-		return nil, err
-	}
 	e := &Engine{
-		id:         binary.BigEndian.Uint16(idBytes[:]),
-		echoToken:  token,
-		now:        now,
-		quarantine: quarantine,
-		udpAlloc:   udpAlloc,
-		tcpAlloc:   tcpAlloc,
-		nextKey:    1,
-		sockets:    make(map[Family]*rawSocket),
-		familyErr:  make(map[Family]error),
-		seqInUse:   make(map[uint16]int),
-		icmpByKey:  make(map[uint32]*Pending),
-		icmpBySeq:  make(map[icmpSeqKey]*Pending),
-		udpByTuple: make(map[udpTupleKey]*Pending),
-		tcpByTuple: make(map[tcpTupleKey]*Pending),
-		active:     make(map[*Pending]struct{}),
+		id:            binary.BigEndian.Uint16(idBytes[:]),
+		echoToken:     token,
+		now:           now,
+		quarantine:    quarantine,
+		udpAlloc:      udpAlloc,
+		tcpQuarantine: make(map[uint16]time.Time),
+		nextKey:       1,
+		sockets:       make(map[Family]*rawSocket),
+		familyErr:     make(map[Family]error),
+		seqInUse:      make(map[uint16]int),
+		icmpByKey:     make(map[uint32]*Pending),
+		icmpBySeq:     make(map[icmpSeqKey]*Pending),
+		udpByTuple:    make(map[udpTupleKey]*Pending),
+		tcpByTuple:    make(map[tcpTupleKey]*Pending),
+		active:        make(map[*Pending]struct{}),
 	}
 	return e, nil
 }
@@ -499,29 +495,11 @@ func (e *Engine) BindUDPSourcePort(p *Pending, srcPort int) error {
 	return nil
 }
 
-// AbandonTCP removes a pending TCP probe whose local bind failed before any
-// SYN was sent. Its source port is returned to the allocator without entering
-// quarantine, and the allocator cursor jumps to a random position so a retry
-// can escape OS-reserved/excluded port ranges.
-func (e *Engine) AbandonTCP(p *Pending) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if !p.active || p.kind != kindTCP {
-		return
-	}
-	delete(e.active, p)
-	key := tcpTupleKey{srcPort: p.Port, dstPort: p.dstPort, target: p.targetKey}
-	if e.tcpByTuple[key] == p {
-		delete(e.tcpByTuple, key)
-	}
-	p.active = false
-	e.tcpAlloc.discard(p.Port)
-	e.tcpAlloc.randomizeCursor()
-}
-
-// RegisterTCP allocates a unique local source port and registers a pending
-// TCP probe for the given destination port.
-func (e *Engine) RegisterTCP(target net.IP, fam Family, dstPort int) (*Pending, error) {
+// RegisterTCPBound registers a pending TCP probe using the actual local
+// source port already bound by the probe socket (normally chosen by the OS
+// with bind(port=0)). It must be called before connect so ICMP Time Exceeded
+// replies can be matched by (source port, destination port, target IP).
+func (e *Engine) RegisterTCPBound(target net.IP, fam Family, dstPort, localPort int) (*Pending, error) {
 	target = NormalizeIP(target)
 	if target == nil {
 		return nil, errors.New("followit: invalid target IP")
@@ -529,12 +507,16 @@ func (e *Engine) RegisterTCP(target net.IP, fam Family, dstPort int) (*Pending, 
 	if dstPort < 1 || dstPort > 65535 {
 		return nil, errors.New("followit: invalid TCP destination port")
 	}
+	if localPort < 1 || localPort > 65535 {
+		return nil, errors.New("followit: invalid TCP local source port")
+	}
 	p := &Pending{
 		C:         make(chan Notification, 1),
 		kind:      kindTCP,
 		family:    fam,
 		target:    target,
 		targetKey: addrKey(target),
+		Port:      uint16(localPort),
 		dstPort:   uint16(dstPort),
 	}
 	e.mu.Lock()
@@ -542,14 +524,24 @@ func (e *Engine) RegisterTCP(target net.IP, fam Family, dstPort int) (*Pending, 
 	if err := e.registerPendingLocked(p); err != nil {
 		return nil, err
 	}
-	port, err := e.tcpAlloc.allocate()
-	if err != nil {
+	now := e.now()
+	for port, until := range e.tcpQuarantine {
+		if !now.Before(until) {
+			delete(e.tcpQuarantine, port)
+		}
+	}
+	if until, ok := e.tcpQuarantine[uint16(localPort)]; ok && now.Before(until) {
 		delete(e.active, p)
 		p.active = false
-		return nil, err
+		return nil, ErrTCPPortInUse
 	}
-	p.Port = port
-	e.tcpByTuple[tcpTupleKey{srcPort: port, dstPort: uint16(dstPort), target: p.targetKey}] = p
+	key := tcpTupleKey{srcPort: uint16(localPort), dstPort: uint16(dstPort), target: p.targetKey}
+	if existing := e.tcpByTuple[key]; existing != nil {
+		delete(e.active, p)
+		p.active = false
+		return nil, ErrTCPPortInUse
+	}
+	e.tcpByTuple[key] = p
 	return p, nil
 }
 
@@ -579,7 +571,9 @@ func (e *Engine) removePendingLocked(p *Pending) {
 		if e.tcpByTuple[key] == p {
 			delete(e.tcpByTuple, key)
 		}
-		e.tcpAlloc.release(p.Port)
+		if e.quarantine > 0 {
+			e.tcpQuarantine[p.Port] = e.now().Add(e.quarantine)
+		}
 	}
 	p.active = false
 }

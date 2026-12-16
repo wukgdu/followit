@@ -4,6 +4,7 @@ package probe
 
 import (
 	"errors"
+	"net"
 	"os"
 	"syscall"
 
@@ -15,6 +16,73 @@ func controlTTL(fam engine.Family, ttl int) func(network, address string, c sysc
 	return func(network, address string, c syscall.RawConn) error {
 		return applyTTL(fam, ttl, c)
 	}
+}
+
+// bindEphemeral binds the TCP socket to src (or the wildcard address) with
+// port 0 so the OS assigns a free ephemeral local port, then returns that
+// actual port via getsockname.
+func bindEphemeral(fam engine.Family, src net.IP, c syscall.RawConn) (int, error) {
+	var port int
+	var serr error
+	err := c.Control(func(fd uintptr) {
+		handle := windows.Handle(fd)
+		switch fam {
+		case engine.FamilyV4:
+			sa := &windows.SockaddrInet4{Port: 0}
+			if src != nil {
+				if src4 := src.To4(); src4 != nil {
+					copy(sa.Addr[:], src4)
+				}
+			}
+			if serr = windows.Bind(handle, sa); serr != nil {
+				return
+			}
+			got, err := windows.Getsockname(handle)
+			if err != nil {
+				serr = err
+				return
+			}
+			inet, ok := got.(*windows.SockaddrInet4)
+			if !ok {
+				serr = errors.New("followit: unexpected IPv4 socket address")
+				return
+			}
+			port = inet.Port
+		case engine.FamilyV6:
+			sa := &windows.SockaddrInet6{Port: 0}
+			if src != nil {
+				if src16 := src.To16(); src16 != nil {
+					copy(sa.Addr[:], src16)
+				}
+			}
+			if serr = windows.Bind(handle, sa); serr != nil {
+				return
+			}
+			got, err := windows.Getsockname(handle)
+			if err != nil {
+				serr = err
+				return
+			}
+			inet, ok := got.(*windows.SockaddrInet6)
+			if !ok {
+				serr = errors.New("followit: unexpected IPv6 socket address")
+				return
+			}
+			port = inet.Port
+		default:
+			serr = errors.New("followit: unsupported address family")
+		}
+	})
+	if err != nil {
+		return 0, err
+	}
+	if serr != nil {
+		return 0, serr
+	}
+	if port < 1 || port > 65535 {
+		return 0, errors.New("followit: invalid bound TCP source port")
+	}
+	return port, nil
 }
 
 func applyTTL(fam engine.Family, ttl int, c syscall.RawConn) error {

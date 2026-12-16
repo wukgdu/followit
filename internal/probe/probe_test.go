@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -22,26 +23,26 @@ type completeCall struct {
 }
 
 type fakeEngine struct {
-	mu           sync.Mutex
-	now          time.Time
-	regErr       error
-	sendErr      error
-	icmpP        *engine.Pending
-	udpP         *engine.Pending
-	tcpP         *engine.Pending
-	tcpQueue     []*engine.Pending
-	onSend       func(p *engine.Pending, ttl, size int)
-	unregisters  []*engine.Pending
-	abandons     []*engine.Pending
-	sends        []sendCall
-	completes    []completeCall
-	completeRTT  time.Duration
-	completeErr  error
-	registers    int
-	tcpRegisters int
-	bindErr      error
-	bindPorts    []int
-	sendHookP    *engine.Pending
+	mu            sync.Mutex
+	now           time.Time
+	regErr        error
+	sendErr       error
+	icmpP         *engine.Pending
+	udpP          *engine.Pending
+	tcpP          *engine.Pending
+	onSend        func(p *engine.Pending, ttl, size int)
+	unregisters   []*engine.Pending
+	sends         []sendCall
+	completes     []completeCall
+	completeRTT   time.Duration
+	completeErr   error
+	registers     int
+	tcpRegisters  int
+	tcpRegErrs    []error
+	boundTCPPorts []int
+	bindErr       error
+	bindPorts     []int
+	sendHookP     *engine.Pending
 }
 
 func newFakeEngine() *fakeEngine {
@@ -82,22 +83,25 @@ func (f *fakeEngine) BindUDPSourcePort(p *engine.Pending, srcPort int) error {
 	return nil
 }
 
-func (f *fakeEngine) RegisterTCP(target net.IP, fam engine.Family, dstPort int) (*engine.Pending, error) {
+func (f *fakeEngine) RegisterTCPBound(target net.IP, fam engine.Family, dstPort, localPort int) (*engine.Pending, error) {
 	f.mu.Lock()
 	f.registers++
 	f.tcpRegisters++
+	f.boundTCPPorts = append(f.boundTCPPorts, localPort)
 	err := f.regErr
-	var p *engine.Pending
-	if len(f.tcpQueue) > 0 {
-		p = f.tcpQueue[0]
-		f.tcpQueue = f.tcpQueue[1:]
-	} else {
-		p = f.tcpP
+	if len(f.tcpRegErrs) > 0 {
+		err = f.tcpRegErrs[0]
+		f.tcpRegErrs = f.tcpRegErrs[1:]
 	}
+	p := f.tcpP
 	f.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
+	if p == nil {
+		p = &engine.Pending{C: make(chan engine.Notification, 1)}
+	}
+	p.Port = uint16(localPort)
 	return p, nil
 }
 
@@ -136,18 +140,6 @@ func (f *fakeEngine) Unregister(p *engine.Pending) {
 	f.mu.Lock()
 	f.unregisters = append(f.unregisters, p)
 	f.mu.Unlock()
-}
-
-func (f *fakeEngine) AbandonTCP(p *engine.Pending) {
-	f.mu.Lock()
-	f.abandons = append(f.abandons, p)
-	f.mu.Unlock()
-}
-
-func (f *fakeEngine) abandonCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.abandons)
 }
 
 func (f *fakeEngine) Now() time.Time {
@@ -537,16 +529,17 @@ func TestProbeTCPFlows(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer l.Close()
-		accepted := make(chan struct{}, 1)
+		accepted := make(chan int, 1)
 		go func() {
 			c, err := l.AcceptTCP()
 			if err == nil {
+				port := c.RemoteAddr().(*net.TCPAddr).Port
 				_ = c.Close()
-				accepted <- struct{}{}
+				accepted <- port
 			}
 		}()
 		f := newFakeEngine()
-		p := pendingWithPort(freeTCPPort(t))
+		p := pendingWithPort(0)
 		f.tcpP = p
 		f.completeRTT = 2 * time.Millisecond
 		pr := New(Config{Engine: f, Kind: KindTCP, Timeout: time.Second, Port: l.Addr().(*net.TCPAddr).Port, Source: net.IPv4(127, 0, 0, 1)})
@@ -554,7 +547,13 @@ func TestProbeTCPFlows(t *testing.T) {
 		if res.Outcome != OutcomeDestination || !res.Sent || res.RTT != 2*time.Millisecond || !res.Addr.Equal(target) {
 			t.Fatalf("TCP success result = %+v", res)
 		}
-		<-accepted
+		clientPort := <-accepted
+		f.mu.Lock()
+		boundPorts := append([]int(nil), f.boundTCPPorts...)
+		f.mu.Unlock()
+		if len(boundPorts) != 1 || boundPorts[0] != clientPort || clientPort <= 0 {
+			t.Fatalf("registered local port(s) = %v, listener saw client port %d", boundPorts, clientPort)
+		}
 		calls := f.completeList()
 		if len(calls) != 1 || calls[0].outcome != engine.OutcomeDestination || !calls[0].peer.Equal(target) {
 			t.Fatalf("complete calls = %+v", calls)
@@ -563,8 +562,7 @@ func TestProbeTCPFlows(t *testing.T) {
 	t.Run("connection refused is destination", func(t *testing.T) {
 		closedPort := freeTCPPort(t)
 		f := newFakeEngine()
-		p := pendingWithPort(freeTCPPort(t))
-		f.tcpP = p
+		f.tcpP = pendingWithPort(0)
 		pr := New(Config{Engine: f, Kind: KindTCP, Timeout: time.Second, Port: closedPort})
 		res := pr.Probe(context.Background(), 1, target, engine.FamilyV4)
 		if res.Outcome != OutcomeDestination || !res.Sent || !res.Addr.Equal(target) {
@@ -576,16 +574,16 @@ func TestProbeTCPFlows(t *testing.T) {
 	})
 	t.Run("local bind failure before connect is error", func(t *testing.T) {
 		f := newFakeEngine()
-		f.tcpP = pendingWithPort(freeTCPPort(t))
-		// Source address 192.0.2.1 is not assigned locally, so bind fails before
-		// Control/connect runs.
+		f.tcpP = pendingWithPort(0)
+		// Source address 192.0.2.1 is not assigned locally, so the Control
+		// callback's bind fails before pending registration/connect.
 		pr := New(Config{Engine: f, Kind: KindTCP, Timeout: 200 * time.Millisecond, Port: freeTCPPort(t), Source: net.ParseIP("192.0.2.1")})
 		res := pr.Probe(context.Background(), 1, target, engine.FamilyV4)
 		if res.Outcome != OutcomeError || res.Sent || res.Err == nil {
 			t.Fatalf("bind failure result = %+v", res)
 		}
-		if len(f.completeList()) != 0 || f.unregisterCount() != 1 {
-			t.Fatalf("bind failure complete=%d unreg=%d", len(f.completeList()), f.unregisterCount())
+		if len(f.completeList()) != 0 || f.unregisterCount() != 0 || f.tcpRegisters != 0 {
+			t.Fatalf("bind failure complete=%d unreg=%d tcpRegs=%d", len(f.completeList()), f.unregisterCount(), f.tcpRegisters)
 		}
 	})
 	t.Run("register error and pre-cancel", func(t *testing.T) {
@@ -603,20 +601,13 @@ func TestProbeTCPFlows(t *testing.T) {
 			t.Fatalf("pre-cancel = %+v", res)
 		}
 		f.regErr = nil
-		f.tcpP = pendingWithPort(40000)
+		f.tcpP = pendingWithPort(0)
 		res, retry := pr.probeTCPAttempt(ctx, 1, target, engine.FamilyV4)
-		if res.Outcome != OutcomeError || !errors.Is(res.Err, context.Canceled) || res.Sent || retry || f.unregisterCount() != 1 {
+		if res.Outcome != OutcomeError || !errors.Is(res.Err, context.Canceled) || res.Sent || retry || f.unregisterCount() != 0 {
 			t.Fatalf("post-register cancel = %+v retry=%v unreg=%d", res, retry, f.unregisterCount())
 		}
 	})
-	t.Run("EADDRINUSE retries next source port", func(t *testing.T) {
-		occupied, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer occupied.Close()
-		occupiedPort := occupied.Addr().(*net.TCPAddr).Port
-
+	t.Run("EADDRINUSE retries with fresh socket", func(t *testing.T) {
 		dest, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
 		if err != nil {
 			t.Fatal(err)
@@ -631,28 +622,69 @@ func TestProbeTCPFlows(t *testing.T) {
 			}
 		}()
 
+		oldBind := bindEphemeralFunc
+		defer func() { bindEphemeralFunc = oldBind }()
+		var bindCalls atomic.Int32
+		bindEphemeralFunc = func(fam engine.Family, src net.IP, c syscall.RawConn) (int, error) {
+			if bindCalls.Add(1) == 1 {
+				return 0, syscall.EADDRINUSE
+			}
+			return oldBind(fam, src, c)
+		}
+
 		f := newFakeEngine()
-		first := pendingWithPort(occupiedPort)
-		second := pendingWithPort(freeTCPPort(t))
-		f.tcpQueue = []*engine.Pending{first, second}
+		f.tcpP = pendingWithPort(0)
 		pr := New(Config{Engine: f, Kind: KindTCP, Timeout: time.Second, Port: dest.Addr().(*net.TCPAddr).Port, Source: net.IPv4(127, 0, 0, 1)})
 		res := pr.Probe(context.Background(), 1, target, engine.FamilyV4)
 		if res.Outcome != OutcomeDestination || !res.Sent || res.Addr == nil || !res.Addr.Equal(target) {
 			t.Fatalf("retry result = %+v", res)
 		}
-		if f.tcpRegisters != 2 {
-			t.Fatalf("tcp registrations = %d, want 2", f.tcpRegisters)
+		if bindCalls.Load() != 2 {
+			t.Fatalf("bind attempts = %d, want 2", bindCalls.Load())
 		}
-		if f.abandonCount() != 1 || f.unregisterCount() != 0 {
-			t.Fatalf("failed bind reclaim: abandon=%d unregister=%d, want 1/0", f.abandonCount(), f.unregisterCount())
+		if f.tcpRegisters != 1 || len(f.completeList()) != 1 || f.completeList()[0].outcome != engine.OutcomeDestination {
+			t.Fatalf("tcpRegisters=%d completes=%+v", f.tcpRegisters, f.completeList())
 		}
-		if len(f.completeList()) != 1 || f.completeList()[0].outcome != engine.OutcomeDestination {
-			t.Fatalf("complete calls = %+v", f.completeList())
+		f.mu.Lock()
+		boundPorts := append([]int(nil), f.boundTCPPorts...)
+		f.mu.Unlock()
+		if len(boundPorts) != 1 || boundPorts[0] <= 0 {
+			t.Fatalf("bound TCP ports = %v, want one actual port", boundPorts)
 		}
 		select {
 		case <-accepted:
 		case <-time.After(time.Second):
 			t.Fatal("destination port never accepted the retried connection")
+		}
+	})
+	t.Run("engine port conflict retries with fresh socket", func(t *testing.T) {
+		dest, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer dest.Close()
+		go func() {
+			if c, err := dest.AcceptTCP(); err == nil {
+				_ = c.Close()
+			}
+		}()
+		f := newFakeEngine()
+		f.tcpP = pendingWithPort(0)
+		f.tcpRegErrs = []error{engine.ErrTCPPortInUse}
+		pr := New(Config{Engine: f, Kind: KindTCP, Timeout: time.Second, Port: dest.Addr().(*net.TCPAddr).Port, Source: net.IPv4(127, 0, 0, 1)})
+		res := pr.Probe(context.Background(), 1, target, engine.FamilyV4)
+		if res.Outcome != OutcomeDestination || !res.Sent {
+			t.Fatalf("port-conflict retry result = %+v", res)
+		}
+		f.mu.Lock()
+		regs := f.tcpRegisters
+		bound := append([]int(nil), f.boundTCPPorts...)
+		f.mu.Unlock()
+		if regs != 2 || len(bound) != 2 {
+			t.Fatalf("registrations=%d bound=%v, want two attempts", regs, bound)
+		}
+		if len(f.completeList()) != 1 || f.unregisterCount() != 0 {
+			t.Fatalf("completes=%+v unreg=%d", f.completeList(), f.unregisterCount())
 		}
 	})
 	t.Run("timeout with non-refused dial error is not destination", func(t *testing.T) {

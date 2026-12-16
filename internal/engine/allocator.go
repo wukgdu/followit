@@ -1,8 +1,6 @@
 package engine
 
 import (
-	"crypto/rand"
-	"encoding/binary"
 	"errors"
 	"sync"
 	"time"
@@ -85,33 +83,6 @@ func (a *portAllocator) release(port uint16) {
 	if a.quarantine > 0 {
 		a.quarantineUntil[p] = a.now().Add(a.quarantine)
 	}
-}
-
-// discard frees a port that was allocated but never put on the wire. There is
-// no late-reply risk, so it is not quarantined.
-func (a *portAllocator) discard(port uint16) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	delete(a.active, int(port))
-}
-
-// randomizeCursor picks a fresh random starting point in the pool. It is used
-// after a local bind failure so retries do not walk sequentially through a
-// contiguous OS-reserved/excluded port range.
-func (a *portAllocator) randomizeCursor() {
-	var b [2]byte
-	_, err := rand.Read(b[:])
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if err != nil {
-		a.cursor++
-		if a.cursor > a.high {
-			a.cursor = a.low
-		}
-		return
-	}
-	span := a.high - a.low + 1
-	a.cursor = a.low + int(binary.BigEndian.Uint16(b[:]))%span
 }
 
 func (a *portAllocator) purgeLocked(now time.Time) {

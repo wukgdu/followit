@@ -50,13 +50,15 @@ type Engine interface {
 	RegisterICMP(target net.IP, fam engine.Family) (*engine.Pending, error)
 	RegisterUDP(target net.IP, fam engine.Family) (*engine.Pending, error)
 	BindUDPSourcePort(p *engine.Pending, srcPort int) error
-	RegisterTCP(target net.IP, fam engine.Family, dstPort int) (*engine.Pending, error)
+	RegisterTCPBound(target net.IP, fam engine.Family, dstPort, localPort int) (*engine.Pending, error)
 	SendICMP(p *engine.Pending, ttl, payloadSize int) error
 	Complete(p *engine.Pending, outcome engine.Outcome, peer net.IP) (engine.Notification, bool)
 	Unregister(p *engine.Pending)
-	AbandonTCP(p *engine.Pending)
 	Now() time.Time
 }
+
+// bindEphemeralFunc is a test seam for injecting local TCP bind failures.
+var bindEphemeralFunc = bindEphemeral
 
 // Config configures a Prober.
 type Config struct {
@@ -195,17 +197,14 @@ func (p *Prober) probeTCP(ctx context.Context, ttl int, target net.IP, fam engin
 	return Result{Outcome: OutcomeError, Err: lastErr}
 }
 
-// probeTCPAttempt runs one TCP connect attempt. The retry return is true only
-// when the local source port bind failed with a retryable error (EADDRINUSE,
-// or WSAEACCES from Windows excluded/reserved port ranges), in which case the
-// caller abandons that port and tries another one from the allocator.
+// probeTCPAttempt runs one TCP connect attempt. The Control callback binds
+// the socket to source IP with port 0, reads the OS-assigned local port via
+// getsockname, and registers the pending TCP probe before Go's non-blocking
+// connect begins. The retry return is true for retryable local bind failures
+// (EADDRINUSE, Windows WSAEACCES/ excluded ranges, or an engine port/tuple
+// collision), so the caller opens a fresh socket for the next attempt.
 func (p *Prober) probeTCPAttempt(ctx context.Context, ttl int, target net.IP, fam engine.Family) (Result, bool) {
-	pend, err := p.cfg.Engine.RegisterTCP(target, fam, p.cfg.Port)
-	if err != nil {
-		return Result{Outcome: OutcomeError, Err: err}, false
-	}
 	if err := ctx.Err(); err != nil {
-		p.cfg.Engine.Unregister(pend)
 		return Result{Outcome: OutcomeError, Err: err}, false
 	}
 	network := "tcp4"
@@ -214,13 +213,24 @@ func (p *Prober) probeTCPAttempt(ctx context.Context, ttl int, target net.IP, fa
 	}
 	probeCtx, cancel := context.WithCancel(ctx)
 	var attempted atomic.Bool
+	setupCh := make(chan *engine.Pending, 1)
+	setupIn := (<-chan *engine.Pending)(setupCh)
+
 	dialer := &net.Dialer{
-		LocalAddr: &net.TCPAddr{IP: p.sourceFor(fam), Port: pend.LocalPort()},
-		Timeout:   p.cfg.Timeout,
+		Timeout: p.cfg.Timeout,
 		Control: func(network, address string, c syscall.RawConn) error {
 			if err := applyTTL(fam, ttl, c); err != nil {
 				return err
 			}
+			localPort, err := bindEphemeralFunc(fam, p.sourceFor(fam), c)
+			if err != nil {
+				return err
+			}
+			pend, err := p.cfg.Engine.RegisterTCPBound(target, fam, p.cfg.Port, localPort)
+			if err != nil {
+				return err
+			}
+			setupCh <- pend
 			attempted.Store(true)
 			pend.MarkSent(p.cfg.Engine.Now())
 			return nil
@@ -238,34 +248,60 @@ func (p *Prober) probeTCPAttempt(ctx context.Context, ttl int, target net.IP, fa
 
 	timer := time.NewTimer(p.cfg.Timeout)
 	defer timer.Stop()
-	dialDone := false
-	dialCh := dialResultCh
-	cancelAndDrain := func() {
+
+	var (
+		pend        *engine.Pending
+		pendC       <-chan engine.Notification
+		dialDone    bool
+		dialCh      <-chan error = dialResultCh
+		dialErr     error
+		dialSuccess bool
+	)
+	defer func() {
 		cancel()
 		if !dialDone {
 			<-dialResultCh
 			dialDone = true
 		}
+	}()
+
+	setDialResult := func(derr error) {
+		dialErr = derr
+		dialSuccess = derr == nil || isConnRefused(derr)
 	}
-	// cancelDial cancels an in-flight connect attempt and reports whether the
-	// connect result (if it had not been consumed yet) was a successful SYN-ACK
-	// or RST, which represents arrival at the target even at a timeout boundary.
-	cancelDial := func() bool {
-		cancel()
-		if dialDone {
-			return false
+	ensureSetup := func() {
+		if pend != nil || setupIn == nil {
+			return
 		}
-		derr := <-dialResultCh
-		dialDone = true
-		dialCh = nil
-		return derr == nil || isConnRefused(derr)
+		select {
+		case pend = <-setupIn:
+			pendC = pend.C
+		default:
+		}
+		setupIn = nil
+	}
+	waitDial := func() {
+		if !dialDone {
+			derr := <-dialResultCh
+			dialDone = true
+			dialCh = nil
+			setDialResult(derr)
+		}
+		ensureSetup()
 	}
 	finishDest := func() (Result, bool) {
+		if pend == nil {
+			return Result{}, false
+		}
 		if n, ok := p.cfg.Engine.Complete(pend, engine.OutcomeDestination, target); ok {
+			pend = nil
+			pendC = nil
 			return notificationToResult(n, true), true
 		}
 		select {
 		case n := <-pend.C:
+			pend = nil
+			pendC = nil
 			return notificationToResult(n, true), true
 		default:
 			return Result{}, false
@@ -274,39 +310,65 @@ func (p *Prober) probeTCPAttempt(ctx context.Context, ttl int, target net.IP, fa
 	finishNotification := func(n engine.Notification) Result {
 		return notificationToResult(n, attempted.Load() || n.Outcome != engine.OutcomeError)
 	}
+	drainAfterUnregister := func() (Result, bool) {
+		if pend == nil {
+			return Result{}, false
+		}
+		pending := pend
+		p.cfg.Engine.Unregister(pending)
+		pend = nil
+		pendC = nil
+		select {
+		case n := <-pending.C:
+			return finishNotification(n), true
+		default:
+			return Result{}, false
+		}
+	}
 
 	for {
 		select {
-		case n := <-pend.C:
+		case got := <-setupIn:
+			setupIn = nil
+			pend = got
+			pendC = pend.C
+		case n := <-pendC:
 			res := finishNotification(n)
-			cancelAndDrain()
+			pend = nil
+			pendC = nil
 			return res, false
 		case derr := <-dialCh:
 			dialDone = true
 			dialCh = nil
-			if derr == nil || isConnRefused(derr) {
+			setDialResult(derr)
+			ensureSetup()
+
+			if dialSuccess {
+				if pend == nil {
+					return Result{Outcome: OutcomeError, Err: errors.New("followit: TCP setup produced no pending probe")}, false
+				}
 				if res, ok := finishDest(); ok {
-					cancelAndDrain()
 					return res, false
 				}
 				// Pending completed by the shared receiver just before the
 				// connect result arrived; read that notification.
 				n := <-pend.C
-				res := finishNotification(n)
-				cancelAndDrain()
-				return res, false
+				pend = nil
+				pendC = nil
+				return finishNotification(n), false
+			}
+
+			if pend == nil {
+				retry := isRetryableBindError(derr) || errors.Is(derr, engine.ErrTCPPortInUse)
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return Result{Outcome: OutcomeError, Err: ctxErr}, false
+				}
+				return Result{Outcome: OutcomeError, Err: derr}, retry
 			}
 			if !attempted.Load() || isDialSetupError(derr) {
-				// The connect attempt never reached the wire (local bind/setup
-				// failure). Retryable bind errors get a fresh random source
-				// port without quarantining the unused one; other setup
-				// failures fail this probe immediately.
 				retry := isRetryableBindError(derr)
-				cancelAndDrain()
-				if retry {
-					p.cfg.Engine.AbandonTCP(pend)
-				} else {
-					p.cfg.Engine.Unregister(pend)
+				if res, ok := drainAfterUnregister(); ok {
+					return res, false
 				}
 				if ctxErr := ctx.Err(); ctxErr != nil {
 					return Result{Outcome: OutcomeError, Err: ctxErr}, false
@@ -317,31 +379,30 @@ func (p *Prober) probeTCPAttempt(ctx context.Context, ttl int, target net.IP, fa
 			// intermediate ICMP error). Keep the pending entry alive: the shared
 			// receiver may still deliver Time Exceeded, otherwise wait for timeout.
 		case <-timer.C:
-			if cancelDial() {
+			cancel()
+			waitDial()
+			if dialSuccess {
 				if res, ok := finishDest(); ok {
-					p.cfg.Engine.Unregister(pend)
 					return res, false
 				}
 			}
-			p.cfg.Engine.Unregister(pend)
-			select {
-			case n := <-pend.C:
-				return finishNotification(n), false
-			default:
+			if res, ok := drainAfterUnregister(); ok {
+				return res, false
+			}
+			if dialDone && dialErr != nil && !attempted.Load() && isDialSetupError(dialErr) {
+				return Result{Outcome: OutcomeError, Err: dialErr}, false
 			}
 			return Result{Outcome: OutcomeTimeout, Sent: attempted.Load()}, false
 		case <-ctx.Done():
-			if cancelDial() {
+			cancel()
+			waitDial()
+			if dialSuccess {
 				if res, ok := finishDest(); ok {
-					p.cfg.Engine.Unregister(pend)
 					return res, false
 				}
 			}
-			p.cfg.Engine.Unregister(pend)
-			select {
-			case n := <-pend.C:
-				return finishNotification(n), false
-			default:
+			if res, ok := drainAfterUnregister(); ok {
+				return res, false
 			}
 			return Result{Outcome: OutcomeError, Err: ctx.Err(), Sent: attempted.Load()}, false
 		}

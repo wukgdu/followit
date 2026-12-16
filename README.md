@@ -283,15 +283,19 @@ are matched through protocol-specific indexes rather than linear scans:
   destination port and target. Port Unreachable is only treated as arrival
   when the responder is the target. Released destination ports are quarantined
   before reuse.
-- **TCP**: each probe binds a unique local source port in 40000–60000. Each
-  engine starts its circular allocator at a randomized offset (derived from
-  `crypto/rand`) to avoid all engines/processes colliding on 40000, and a
-  probe retries the next allocated port (up to 32 attempts) when the local
-  bind fails with `EADDRINUSE`. Matching uses
-  `(quoted src port, dst port, target IP)`. Connect success or RST means
-  destination; other connect errors keep the pending entry alive so the
-  shared ICMP receiver can deliver Time Exceeded/Unreachable. Released source
-  ports are quarantined before reuse.
+- **TCP**: inside the dialer's `Control` callback the probe binds its socket
+  to the source IP (or wildcard) with port 0, reads the OS-assigned local
+  source port via `getsockname`, registers the pending probe under the
+  `(quoted src port, dst port, target IP)` tuple, and only then lets Go's
+  non-blocking `connect` begin. Source ports therefore come from the same
+  kernel ephemeral allocator as normal outbound sockets instead of a fixed
+  40000–60000 pool. Retryable bind failures (`EADDRINUSE`, Windows
+  `WSAEACCES` from excluded/reserved ranges) or an engine port/tuple collision
+  (`ErrTCPPortInUse`) open a fresh socket for the next attempt (up to 32
+  attempts). Connect success or RST means destination; other connect errors
+  keep the pending entry alive so the shared ICMP receiver can deliver Time
+  Exceeded/Unreachable. Released source ports are quarantined per engine
+  before reuse.
 
 Quoted packet parsing handles IPv4 variable IHL and IPv6 base headers with
 Hop-by-Hop, Routing, Fragment (first fragment), AH and Destination Options
@@ -320,22 +324,24 @@ extension headers. Malformed/truncated packets are ignored and fuzzed.
   cannot bypass local firewalls, and filtered ports simply wait for the probe
   timeout. Windows TCP behavior may be more limited.
 - **Multiple concurrent engines/processes**: each `Trace`/`MTR` call owns an
-  independent engine, allocator and raw ICMP receiver; there is no
+  independent engine, UDP port allocator and raw ICMP receiver; there is no
   cross-process shared port pool or coordinator. Concurrent calls in one
   process and multiple followit processes are supported and disambiguated by
-  random ICMP IDs/keys, bound UDP source ports in the matching tuple, and
-  randomized TCP starts plus bind retries (on Windows, both `WSAEADDRINUSE`
-  and `WSAEACCES` from reserved/excluded port ranges are retried with a random
-  allocator jump). Limits remain: the TCP source-port range 40000–60000
-  overlaps the common Linux ephemeral range (32768–60999) and system services,
-  so transient bind collisions and retries can occur; 32 consecutive retries
-  fail the probe; UDP holds a local
-  ephemeral source port for each active probe; per-engine quarantine can
-  exhaust the 20,001 TCP source ports or UDP destination range under extreme
-  concurrency/long timeouts; and the 16-bit randomized ICMP Echo ID has a
-  small theoretical collision probability across very many simultaneous
-  processes, further guarded by the per-engine random 32-bit payload token
-  and key/seq validation.
+  random ICMP IDs/keys, bound UDP source ports in the matching tuple, and TCP
+  sockets bound through kernel ephemeral-port allocation (`port 0` +
+  `getsockname`) with retries on bind failures or per-engine port quarantine
+  collisions (Windows `WSAEADDRINUSE`/`WSAEACCES` and Linux/macOS
+  `EADDRINUSE` are retried with a fresh socket). Limits remain: TCP source
+  ports share the OS ephemeral range with other applications, so bind
+  collisions/retries or ephemeral exhaustion can still happen under extreme
+  local load; 32 consecutive retries fail the probe; recently released TCP
+  ports are quarantined per engine and can cause extra retry attempts if the
+  kernel immediately reassigns them; UDP holds a local ephemeral source port
+  for each active probe; per-engine quarantine can exhaust the UDP destination
+  range under extreme concurrency/long timeouts; and the 16-bit randomized
+  ICMP Echo ID has a small theoretical collision probability across very many
+  simultaneous processes, further guarded by the per-engine random 32-bit
+  payload token and key/seq validation.
 - **NAT/middlebox rewriting of quoted ICMP error payloads**: UDP probes match
   replies by the quoted `(source port, destination port, target IP)` tuple.
   This assumes NAT/connection-tracking devices translate the embedded original

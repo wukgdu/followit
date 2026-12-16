@@ -18,9 +18,11 @@
   `Parallel` 限制）以及 `Sequential` 逐跳顺序模式。
 - 精确回包归属：共享 raw ICMP 接收器；ICMP 使用随机 Echo ID + 在途唯一
   key/seq + 每 engine 随机 4 字节 payload token；UDP 绑定独立本地源端口，等待期间保持 socket
-  打开，并按 `(引用源端口, 引用目的端口, 引用目标 IP)` 匹配；TCP 每个探测
-  绑定唯一本地源端口并按 `(源端口, 目的端口, 目标 IP)` 匹配，源端口分配在
-  40000–60000 内使用每引擎随机起点，遇到 `EADDRINUSE` 会重试下一个端口。
+  打开，并按 `(引用源端口, 引用目的端口, 引用目标 IP)` 匹配；TCP 在 dialer
+  的 `Control` 回调里先对 socket 做 `bind(port=0)`，通过 `getsockname` 读取
+  内核分配的实际本地源端口，按 `(源端口, 目的端口, 目标 IP)` 注册 pending 后
+  再开始非阻塞 connect；`EADDRINUSE`、Windows `WSAEACCES`/保留端口范围或
+  engine 端口冲突会换新 socket 重试（最多 32 次）。
 - MTR 第一轮调度完整 TTL 范围，一旦发现目标，同一 cycle 内会跳过/取消更高
   TTL 的未发与在途探测（类似 Trace 的 reached TTL 截断）；后续轮只探测已发现
   路径，保证每跳 `Sent` 一致并减少触发路由 ICMP 限速的突发；统计含
@@ -32,16 +34,17 @@
 - TUI：单目标 MTR 实时界面，按键 `q`/`Ctrl+C` 退出、`p`/空格 暂停恢复、
   `r` 重置统计从 cycle 1 开始、`n` 切换 hostname/IP。
 
-**多实例并发说明**：每次 `Trace`/`MTR` 调用都有独立 engine、端口分配器和
+**多实例并发说明**：每次 `Trace`/`MTR` 调用都有独立 engine、UDP 端口分配器和
 raw ICMP 接收器，没有跨进程共享端口池/协调器。同进程并发调用或多个
 followit 进程可同时运行，通过随机 ICMP ID/key/token、UDP 本地源端口 +
-四元组匹配、TCP 随机起点及 `EADDRINUSE` 重试区分回包。限制：TCP 源端口范围
-40000–60000 与 Linux 常见临时端口范围 32768–60999 系统服务重叠，仍可能偶发
-绑定冲突并重试；Windows 上保留/排除端口范围导致的 `WSAEACCES` 也会触发随机跳转
-重试（最多 32 次，连续失败则该探测报错）；每个在途 UDP 探测会占用
-一个本地临时源端口；极端并发或较长超时下，每引擎隔离池可能耗尽 TCP 的
-20001 个源端口或 UDP 目的端口池；16 位随机 ICMP Echo ID 在极多并发进程下
-仍有理论碰撞概率，但同时还有每 engine 随机 32 位 payload token 与 key/seq 校验兜底。
+四元组匹配，以及 TCP 由内核通过 `bind(port=0)` + `getsockname` 分配的源端口
+和绑定失败/隔离冲突重试区分回包。限制：TCP 源端口与系统其他应用共享
+ephemeral 池，极端本机负载下仍可能出现绑定冲突/重试或临时端口耗尽；最多重试
+32 次，连续失败则该探测报错；最近释放的 TCP 端口按 engine 隔离，若内核立即
+重新分配该端口会触发额外重试；每个在途 UDP 探测会占用一个本地临时源端口；
+极端并发或较长超时下，每引擎隔离可能耗尽 UDP 目的端口池；16 位随机 ICMP Echo
+ID 在极多并发进程下仍有理论碰撞概率，但同时还有每 engine 随机 32 位 payload
+token 与 key/seq 校验兜底。
 
 **NAT/中间盒对 ICMP 引用头的改写**：UDP 探测按引用包中的
 `(源端口, 目的端口, 目标 IP)` 元组匹配回包，这假设 NAT/连接跟踪设备在 ICMP
