@@ -41,7 +41,7 @@ The script uses `unshare -rn` when available or root, and skips cleanly with a
 message when it lacks the required privileges.
 
 Release archives and checksums are generated with `./scripts/release.sh [version]`
-or `make release VERSION=v0.1.0`; artifacts are written to the git-ignored
+or `make release VERSION=v0.1.1`; artifacts are written to the git-ignored
 `dist/` directory with the same target/archive/docs layout as `.goreleaser.yml`
 (linux/darwin amd64+arm64, windows/amd64, `checksums.txt`). Alternatively,
 `make goreleaser` runs `goreleaser release --clean` using `.goreleaser.yml` and

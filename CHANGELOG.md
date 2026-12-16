@@ -4,6 +4,40 @@ All notable changes to followit are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] - 2026-12-16
+
+### Fixed
+
+- Isolated concurrent `Trace`/`MTR` engines and processes: UDP binds a unique
+  local source port (kept open while pending) and matches the quoted
+  `(source port, destination port, target IP)` tuple; TCP starts its source
+  port allocator at a randomized offset in 40000–60000 and retries the next
+  port on `EADDRINUSE`.
+- MTR cancels/skips queued and in-flight probes above the discovered
+  destination TTL within the same cycle.
+- MTR processes Pause/Resume/Reset during interval waits; monitor control
+  commands are queued in order instead of being dropped when the buffer fills.
+- `Trace`, `TraceStream` and `MTR` return empty results for empty target lists
+  without opening raw sockets.
+
+### Added
+
+- Windows real-socket loopback integration tests (`integration_windows_test.go`)
+  and their CI step, with explicit skips when raw sockets are unavailable or
+  Windows loopback UDP does not deliver ICMP Port Unreachable to the raw socket.
+- `scripts/release-notes.sh` extracts the matching `CHANGELOG.md` section; the
+  tag-triggered CI release job passes it to GoReleaser via `--release-notes`.
+- `make goreleaser`; manual `scripts/release.sh` and GoReleaser now both build
+  the same archive layout into `dist/`.
+- The tag-triggered GoReleaser release job runs in `ci.yml` after all test jobs
+  and publishes the GitHub Release.
+
+### Changed
+
+- Documentation updates for release workflow, release notes, multi-instance
+  concurrency limits, Linux `sudo` `secure_path`, and Windows experimental
+  status.
+
 ## [0.1.0] - 2026-12-16
 
 Initial public release.
