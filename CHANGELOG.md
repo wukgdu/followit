@@ -54,8 +54,13 @@ Initial public release.
   ICMP Port Unreachable was not delivered to the raw socket) and a
   `workflow_dispatch`-triggered step in the CI Windows job to run it on
   `windows-latest`.
-- CI workflow using `go-version-file: go.mod` for Linux/macOS/Windows,
-  cross-compilation job, integration script, `scripts/release.sh` for
-  cross-platform archives plus SHA-256 checksums, and a tag-triggered release
-  job in CI gated on all test jobs using GoReleaser v2; MIT license, README,
-  CHANGELOG, NOTICE, CONTRIBUTING and example.
+- CI workflow using `go-version-file: go.mod` with Linux, macOS and Windows
+  jobs, cross-compilation, and Linux loopback + 2-hop netns integration tests;
+  the Windows job also runs the Windows real-socket loopback tests.
+- Release tooling: `scripts/release.sh` builds cross-platform archives and
+  SHA-256 checksums locally; a tag-triggered CI `release` job runs GoReleaser
+  v2 after all test jobs pass and publishes the GitHub Release.
+- Release notes: the release job extracts the matching version section from
+  `CHANGELOG.md` with `scripts/release-notes.sh` and passes it to GoReleaser
+  via `--release-notes`.
+- MIT license, README, CHANGELOG, NOTICE, CONTRIBUTING and an example program.

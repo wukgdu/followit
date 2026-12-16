@@ -396,7 +396,14 @@ GoReleaser v2 with `release --clean` on `ubuntu-latest`, uses the Go version
 from `go.mod`, fetches full git history for changelog/tag metadata, has
 job-level `contents: write` permission, and publishes the GitHub release with
 the configured archives and `checksums.txt` using the built-in
-`GITHUB_TOKEN`:
+`GITHUB_TOKEN`. Before GoReleaser runs, the job executes
+`scripts/release-notes.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/followit-release-notes.md"`
+to extract the matching version section from `CHANGELOG.md` (for example
+`## [0.1.0]`) and passes it via `--release-notes`, so the GitHub Release body
+contains the curated changelog section instead of GoReleaser's default
+commit-based changelog; a missing or empty section fails the release job.
+
+Push the version tag to trigger the release:
 
 ```bash
 git tag -a v0.1.0 -m "followit v0.1.0"
@@ -409,7 +416,13 @@ git push origin v0.1.0
 when `--skip=publish` is not used; GoReleaser refuses a non-clean git state for
 a real release, so commit changes and create/push the version tag first. The
 manual `make release` path remains available when GoReleaser is not installed
-or a local `dist/` bundle is preferred.
+or a local `dist/` bundle is preferred. For a local GoReleaser release with
+the curated changelog body, extract the notes first and pass the flag:
+
+```bash
+./scripts/release-notes.sh v0.1.0 /tmp/followit-release-notes.md
+make goreleaser GORELEASER_FLAGS="--release-notes=/tmp/followit-release-notes.md"
+```
 
 `make test-integration` runs `scripts/integration.sh`, which re-executes in
 `unshare -rn` when available (or uses root), runs loopback tests, then builds a

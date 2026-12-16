@@ -50,7 +50,9 @@ an unpublished local snapshot); a real release expects a clean tagged work tree
 and `GITHUB_TOKEN`. Pushing a `v*` tag runs the `release` job in
 `.github/workflows/ci.yml` after all CI jobs (`linux`, `macos`, `windows`,
 `cross-compile`, `integration`) pass, publishing the GitHub release and
-checksums automatically.
+checksums automatically. The release job runs `scripts/release-notes.sh` to
+extract the version section from `CHANGELOG.md` and passes it to GoReleaser
+with `--release-notes`, so update `CHANGELOG.md` before tagging a release.
 
 ## CI expectations
 
