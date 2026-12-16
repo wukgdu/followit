@@ -17,10 +17,13 @@ Initial public release.
   receivers, protocol-specific pending indexes and accurate reply matching:
   - random 16-bit ICMP Echo ID, monotonic key/sequence, payload key+magic
     validation;
-  - engine-wide UDP destination port allocation with quoted destination IP
-    verification and target-only Port Unreachable arrival detection;
-  - per-probe unique TCP local source ports with `(source port, destination
-    port, target IP)` tuple matching and source-port quarantine.
+  - engine-wide UDP destination port allocation, unique OS-bound local UDP
+    source ports held open while pending, and `(source port, destination port,
+    target IP)` tuple matching so concurrent engines/processes do not
+    cross-match replies; target-only Port Unreachable arrival detection;
+  - per-probe unique TCP local source ports with randomized per-engine start
+    in 40000–60000, `EADDRINUSE` retry on the next port, `(source port,
+    destination port, target IP)` tuple matching and source-port quarantine.
 - Concurrent multi-target, multi-TTL probing bounded by a global `Parallel`
   limit, plus a traditional `Sequential` hop-by-hop mode; paths truncate at
   the lowest destination TTL.
@@ -43,7 +46,8 @@ Initial public release.
   quoted-packet parsing, probe flows, MTR runner/controls, rDNS cache and
   singleflight, formatting, CLI parsing, TUI model), fuzz target
   `FuzzExtractQuoted`, and build-tagged loopback + Linux 2-hop netns
-  integration tests including 20x repeated concurrent TCP regression checks.
+  integration tests including 20x repeated concurrent TCP regression checks
+  and concurrent same-target `Trace` calls covering multiple engines.
 - CI workflow using `go-version-file: go.mod` for Linux/macOS/Windows,
   cross-compilation job, integration script, and `scripts/release.sh` for
   cross-platform archives plus SHA-256 checksums; MIT license, README,

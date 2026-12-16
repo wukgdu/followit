@@ -39,7 +39,7 @@ echo "==> Repository: $repo_root"
 cd "$repo_root"
 
 echo "==> Loopback integration tests"
-go test -tags integration -race -count=1 -timeout 120s -run 'TestIntegrationLoopback|TestIntegrationEngineLifecycle' -v .
+go test -tags integration -race -count=1 -timeout 120s -run 'TestIntegrationLoopback|TestIntegrationConcurrentTraces|TestIntegrationEngineLifecycle' -v .
 
 if ! unshare -n true 2>/dev/null; then
   echo "SKIP netns integration tests: unshare -n is not permitted in this environment" >&2

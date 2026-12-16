@@ -17,8 +17,10 @@
 - 协议：ICMP/ICMPv6、UDP、TCP；IPv4 与 IPv6；多目标、多 TTL 并发（全局
   `Parallel` 限制）以及 `Sequential` 逐跳顺序模式。
 - 精确回包归属：共享 raw ICMP 接收器；ICMP 使用随机 Echo ID + 在途唯一
-  key/seq + payload magic；UDP 使用全局唯一目的端口并校验引用目的 IP；
-  TCP 每个探测绑定唯一本地源端口并按 `(源端口, 目的端口, 目标 IP)` 匹配。
+  key/seq + payload magic；UDP 绑定独立本地源端口，等待期间保持 socket
+  打开，并按 `(引用源端口, 引用目的端口, 引用目标 IP)` 匹配；TCP 每个探测
+  绑定唯一本地源端口并按 `(源端口, 目的端口, 目标 IP)` 匹配，源端口分配在
+  40000–60000 内使用每引擎随机起点，遇到 `EADDRINUSE` 会重试下一个端口。
 - MTR 第一轮调度完整 TTL 范围，一旦发现目标，同一 cycle 内会跳过/取消更高
   TTL 的未发与在途探测（类似 Trace 的 reached TTL 截断）；后续轮只探测已发现
   路径，保证每跳 `Sent` 一致并减少触发路由 ICMP 限速的突发；统计含
@@ -29,6 +31,16 @@
   `version`、`help`；退出码 0/1/2；明确报错 `flags must precede targets`。
 - TUI：单目标 MTR 实时界面，按键 `q`/`Ctrl+C` 退出、`p`/空格 暂停恢复、
   `r` 重置统计从 cycle 1 开始、`n` 切换 hostname/IP。
+
+**多实例并发说明**：每次 `Trace`/`MTR` 调用都有独立 engine、端口分配器和
+raw ICMP 接收器，没有跨进程共享端口池/协调器。同进程并发调用或多个
+followit 进程可同时运行，通过随机 ICMP ID/key/magic、UDP 本地源端口 +
+四元组匹配、TCP 随机起点及 `EADDRINUSE` 重试区分回包。限制：TCP 源端口范围
+40000–60000 与 Linux 常见临时端口范围 32768–60999 系统服务重叠，仍可能偶发
+绑定冲突并重试（最多 32 次，连续失败则该探测报错）；每个在途 UDP 探测会占用
+一个本地临时源端口；极端并发或较长超时下，每引擎隔离池可能耗尽 TCP 的
+20001 个源端口或 UDP 目的端口池；16 位随机 ICMP Echo ID 在极多并发进程下
+仍有理论碰撞概率（同时有 key/magic 校验兜底）。
 
 ## 权限
 

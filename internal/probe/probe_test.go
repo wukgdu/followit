@@ -22,21 +22,25 @@ type completeCall struct {
 }
 
 type fakeEngine struct {
-	mu          sync.Mutex
-	now         time.Time
-	regErr      error
-	sendErr     error
-	icmpP       *engine.Pending
-	udpP        *engine.Pending
-	tcpP        *engine.Pending
-	onSend      func(p *engine.Pending, ttl, size int)
-	unregisters []*engine.Pending
-	sends       []sendCall
-	completes   []completeCall
-	completeRTT time.Duration
-	completeErr error
-	registers   int
-	sendHookP   *engine.Pending
+	mu           sync.Mutex
+	now          time.Time
+	regErr       error
+	sendErr      error
+	icmpP        *engine.Pending
+	udpP         *engine.Pending
+	tcpP         *engine.Pending
+	tcpQueue     []*engine.Pending
+	onSend       func(p *engine.Pending, ttl, size int)
+	unregisters  []*engine.Pending
+	sends        []sendCall
+	completes    []completeCall
+	completeRTT  time.Duration
+	completeErr  error
+	registers    int
+	tcpRegisters int
+	bindErr      error
+	bindPorts    []int
+	sendHookP    *engine.Pending
 }
 
 func newFakeEngine() *fakeEngine {
@@ -67,11 +71,28 @@ func (f *fakeEngine) RegisterUDP(target net.IP, fam engine.Family) (*engine.Pend
 	return p, nil
 }
 
+func (f *fakeEngine) BindUDPSourcePort(p *engine.Pending, srcPort int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.bindErr != nil {
+		return f.bindErr
+	}
+	f.bindPorts = append(f.bindPorts, srcPort)
+	return nil
+}
+
 func (f *fakeEngine) RegisterTCP(target net.IP, fam engine.Family, dstPort int) (*engine.Pending, error) {
 	f.mu.Lock()
 	f.registers++
+	f.tcpRegisters++
 	err := f.regErr
-	p := f.tcpP
+	var p *engine.Pending
+	if len(f.tcpQueue) > 0 {
+		p = f.tcpQueue[0]
+		f.tcpQueue = f.tcpQueue[1:]
+	} else {
+		p = f.tcpP
+	}
 	f.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -340,6 +361,12 @@ func TestProbeUDPLoopbackFlows(t *testing.T) {
 		if f.unregisterCount() != 0 {
 			t.Fatalf("unexpected unregister")
 		}
+		f.mu.Lock()
+		bound := append([]int(nil), f.bindPorts...)
+		f.mu.Unlock()
+		if len(bound) != 1 || bound[0] <= 0 {
+			t.Fatalf("bound UDP source ports = %v, want one positive port", bound)
+		}
 	})
 	t.Run("small payload padded to 8", func(t *testing.T) {
 		l := listenUDP(t)
@@ -404,6 +431,20 @@ func TestProbeUDPLoopbackFlows(t *testing.T) {
 			t.Fatalf("post-register cancel = %+v unreg=%d", res, f.unregisterCount())
 		}
 	})
+	t.Run("bind source port failure", func(t *testing.T) {
+		f := newFakeEngine()
+		pend := pendingWithPort(freeUDPPort(t))
+		f.udpP = pend
+		f.bindErr = errors.New("bind index failed")
+		pr := New(Config{Engine: f, Kind: KindUDP, Timeout: time.Second, PayloadSize: 8})
+		res := pr.Probe(context.Background(), 1, net.IPv4(127, 0, 0, 1).To4(), engine.FamilyV4)
+		if res.Outcome != OutcomeError || res.Sent || !errors.Is(res.Err, f.bindErr) {
+			t.Fatalf("bind error result = %+v", res)
+		}
+		if f.unregisterCount() != 1 {
+			t.Fatalf("unregister count = %d", f.unregisterCount())
+		}
+	})
 	t.Run("cancel while waiting", func(t *testing.T) {
 		l := listenUDP(t)
 		defer l.Close()
@@ -451,6 +492,17 @@ func TestProbeUDPLoopbackFlows(t *testing.T) {
 			t.Fatalf("unregister count = %d", f.unregisterCount())
 		}
 	})
+}
+
+func freeUDPPort(t *testing.T) int {
+	t.Helper()
+	l, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.LocalAddr().(*net.UDPAddr).Port
+	_ = l.Close()
+	return port
 }
 
 func freeTCPPort(t *testing.T) int {
@@ -539,9 +591,55 @@ func TestProbeTCPFlows(t *testing.T) {
 		}
 		f.regErr = nil
 		f.tcpP = pendingWithPort(40000)
-		res = pr.probeTCP(ctx, 1, target, engine.FamilyV4)
-		if res.Outcome != OutcomeError || !errors.Is(res.Err, context.Canceled) || res.Sent || f.unregisterCount() != 1 {
-			t.Fatalf("post-register cancel = %+v unreg=%d", res, f.unregisterCount())
+		res, retry := pr.probeTCPAttempt(ctx, 1, target, engine.FamilyV4)
+		if res.Outcome != OutcomeError || !errors.Is(res.Err, context.Canceled) || res.Sent || retry || f.unregisterCount() != 1 {
+			t.Fatalf("post-register cancel = %+v retry=%v unreg=%d", res, retry, f.unregisterCount())
+		}
+	})
+	t.Run("EADDRINUSE retries next source port", func(t *testing.T) {
+		occupied, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer occupied.Close()
+		occupiedPort := occupied.Addr().(*net.TCPAddr).Port
+
+		dest, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer dest.Close()
+		accepted := make(chan struct{}, 1)
+		go func() {
+			c, err := dest.AcceptTCP()
+			if err == nil {
+				_ = c.Close()
+				accepted <- struct{}{}
+			}
+		}()
+
+		f := newFakeEngine()
+		first := pendingWithPort(occupiedPort)
+		second := pendingWithPort(freeTCPPort(t))
+		f.tcpQueue = []*engine.Pending{first, second}
+		pr := New(Config{Engine: f, Kind: KindTCP, Timeout: time.Second, Port: dest.Addr().(*net.TCPAddr).Port, Source: net.IPv4(127, 0, 0, 1)})
+		res := pr.Probe(context.Background(), 1, target, engine.FamilyV4)
+		if res.Outcome != OutcomeDestination || !res.Sent || res.Addr == nil || !res.Addr.Equal(target) {
+			t.Fatalf("retry result = %+v", res)
+		}
+		if f.tcpRegisters != 2 {
+			t.Fatalf("tcp registrations = %d, want 2", f.tcpRegisters)
+		}
+		if f.unregisterCount() != 1 {
+			t.Fatalf("failed attempt unregisters = %d, want 1", f.unregisterCount())
+		}
+		if len(f.completeList()) != 1 || f.completeList()[0].outcome != engine.OutcomeDestination {
+			t.Fatalf("complete calls = %+v", f.completeList())
+		}
+		select {
+		case <-accepted:
+		case <-time.After(time.Second):
+			t.Fatal("destination port never accepted the retried connection")
 		}
 	})
 	t.Run("timeout with non-refused dial error is not destination", func(t *testing.T) {

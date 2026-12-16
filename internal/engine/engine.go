@@ -82,6 +82,7 @@ type Pending struct {
 	key       uint32
 	seq       uint16
 	Port      uint16 // UDP destination port or TCP local source port
+	srcPort   uint16 // UDP local source port (bound before sending)
 	dstPort   uint16 // TCP destination port
 
 	sentAt    atomic.Int64
@@ -126,6 +127,12 @@ type icmpSeqKey struct {
 	target string
 }
 
+type udpTupleKey struct {
+	srcPort uint16
+	dstPort uint16
+	target  string
+}
+
 type tcpTupleKey struct {
 	srcPort uint16
 	dstPort uint16
@@ -168,7 +175,7 @@ type Engine struct {
 	seqInUse   map[uint16]int
 	icmpByKey  map[uint32]*Pending
 	icmpBySeq  map[icmpSeqKey]*Pending
-	udpByPort  map[uint16]*Pending
+	udpByTuple map[udpTupleKey]*Pending
 	tcpByTuple map[tcpTupleKey]*Pending
 	active     map[*Pending]struct{}
 	wg         sync.WaitGroup
@@ -259,7 +266,12 @@ func newBase(cfg Config) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	tcpAlloc, err := newPortAllocator(40000, 40000, 60000, quarantine, now)
+	// Start TCP source ports at a per-engine random offset inside the fixed
+	// 40000..60000 range. This avoids every engine/process colliding on 40000;
+	// probes still retry the next port if bind returns EADDRINUSE (for example
+	// because of the OS ephemeral range or another followit instance).
+	tcpStart := 40000 + int(binary.BigEndian.Uint16(idBytes[:]))%20001
+	tcpAlloc, err := newPortAllocator(tcpStart, 40000, 60000, quarantine, now)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +287,7 @@ func newBase(cfg Config) (*Engine, error) {
 		seqInUse:   make(map[uint16]int),
 		icmpByKey:  make(map[uint32]*Pending),
 		icmpBySeq:  make(map[icmpSeqKey]*Pending),
-		udpByPort:  make(map[uint16]*Pending),
+		udpByTuple: make(map[udpTupleKey]*Pending),
 		tcpByTuple: make(map[tcpTupleKey]*Pending),
 		active:     make(map[*Pending]struct{}),
 	}
@@ -426,7 +438,9 @@ func (e *Engine) RegisterICMP(target net.IP, fam Family) (*Pending, error) {
 }
 
 // RegisterUDP allocates a unique destination port and registers a pending UDP
-// probe.
+// probe. The pending probe is entered into the reply-matching index only after
+// BindUDPSourcePort supplies the bound local UDP source port (before the packet
+// is sent).
 func (e *Engine) RegisterUDP(target net.IP, fam Family) (*Pending, error) {
 	target = NormalizeIP(target)
 	if target == nil {
@@ -451,8 +465,33 @@ func (e *Engine) RegisterUDP(target net.IP, fam Family) (*Pending, error) {
 		return nil, err
 	}
 	p.Port = port
-	e.udpByPort[port] = p
 	return p, nil
+}
+
+// BindUDPSourcePort records the local UDP source port bound by the probe
+// socket and indexes the pending probe by (source port, destination port,
+// target IP). It must be called before sending the datagram so replies from
+// another engine/process using the same destination port and target cannot be
+// matched to this pending probe.
+func (e *Engine) BindUDPSourcePort(p *Pending, srcPort int) error {
+	if srcPort < 1 || srcPort > 65535 {
+		return errors.New("followit: invalid UDP source port")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !p.active || p.kind != kindUDP {
+		return errors.New("followit: UDP pending probe is not active")
+	}
+	if p.srcPort != 0 {
+		return errors.New("followit: UDP source port already bound")
+	}
+	key := udpTupleKey{srcPort: uint16(srcPort), dstPort: p.Port, target: p.targetKey}
+	if existing := e.udpByTuple[key]; existing != nil && existing != p {
+		return errors.New("followit: duplicate UDP probe tuple")
+	}
+	p.srcPort = uint16(srcPort)
+	e.udpByTuple[key] = p
+	return nil
 }
 
 // RegisterTCP allocates a unique local source port and registers a pending
@@ -503,8 +542,11 @@ func (e *Engine) removePendingLocked(p *Pending) {
 			delete(e.seqInUse, p.seq)
 		}
 	case kindUDP:
-		if e.udpByPort[p.Port] == p {
-			delete(e.udpByPort, p.Port)
+		if p.srcPort != 0 {
+			key := udpTupleKey{srcPort: p.srcPort, dstPort: p.Port, target: p.targetKey}
+			if e.udpByTuple[key] == p {
+				delete(e.udpByTuple, key)
+			}
 		}
 		e.udpAlloc.release(p.Port)
 	case kindTCP:

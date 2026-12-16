@@ -126,11 +126,13 @@ func (e *Engine) handleError(fam Family, msg *icmp.Message, peer net.IP, timeExc
 			return
 		}
 	case 17:
-		p = e.udpByPort[quoted.DstPort]
-		if p == nil || !p.active || p.kind != kindUDP || p.family != fam {
-			return
+		key := udpTupleKey{
+			srcPort: quoted.SrcPort,
+			dstPort: quoted.DstPort,
+			target:  addrKey(quoted.DstIP),
 		}
-		if addrKey(quoted.DstIP) != p.targetKey {
+		p = e.udpByTuple[key]
+		if p == nil || !p.active || p.kind != kindUDP || p.family != fam {
 			return
 		}
 	case 6:

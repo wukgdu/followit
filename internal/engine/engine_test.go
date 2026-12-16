@@ -237,18 +237,32 @@ func TestUDPMatchingAndQuarantine(t *testing.T) {
 	if p.DestinationPort() != 33434 {
 		t.Fatalf("first UDP port = %d", p.DestinationPort())
 	}
-	p.MarkSent(clk.t)
-	// Wrong quoted port, wrong target IP, wrong protocol and wrong family ignored.
-	badPkts := [][]byte{
-		icmpErrPacket(false, true, 0, icmpQuotedFor(true, 17, target, 0, 0, 5555, 33435)),
-		icmpErrPacket(false, true, 0, icmpQuotedFor(true, 17, mustIP(t, "8.8.4.4"), 0, 0, 5555, 33434)),
-		icmpErrPacket(false, true, 0, icmpQuotedFor(true, 6, target, 0, 0, 5555, 33434)),
-		icmpErrPacket(false, true, 0, icmpQuotedFor(true, 17, target, 0, 0, 5555, 33434)),
+	// An unbound pending probe is not matchable yet.
+	e.HandleICMP(FamilyV4, icmpErrPacket(false, true, 0, icmpQuotedFor(true, 17, target, 0, 0, 5555, p.Port)), router)
+	expectNoNotify(t, p)
+	if err := e.BindUDPSourcePort(p, 5555); err != nil {
+		t.Fatal(err)
 	}
-	for _, pkt := range badPkts[:3] {
+	if err := e.BindUDPSourcePort(p, 5556); err == nil {
+		t.Fatal("duplicate UDP source bind should fail")
+	}
+	if err := e.BindUDPSourcePort(p, 0); err == nil {
+		t.Fatal("invalid UDP source port should fail")
+	}
+	p.MarkSent(clk.t)
+	// Wrong source port, wrong destination port, wrong target IP, wrong
+	// protocol and wrong address family must all be ignored.
+	badPkts := [][]byte{
+		icmpErrPacket(false, true, 0, icmpQuotedFor(true, 17, target, 0, 0, 5556, p.Port)),
+		icmpErrPacket(false, true, 0, icmpQuotedFor(true, 17, target, 0, 0, 5555, p.Port+1)),
+		icmpErrPacket(false, true, 0, icmpQuotedFor(true, 17, mustIP(t, "8.8.4.4"), 0, 0, 5555, p.Port)),
+		icmpErrPacket(false, true, 0, icmpQuotedFor(true, 6, target, 0, 0, 5555, p.Port)),
+		icmpErrPacket(false, true, 0, icmpQuotedFor(true, 17, target, 0, 0, 5555, p.Port)),
+	}
+	for _, pkt := range badPkts[:4] {
 		e.HandleICMP(FamilyV4, pkt, router)
 	}
-	e.HandleICMP(FamilyV6, badPkts[3], router)
+	e.HandleICMP(FamilyV6, badPkts[4], router)
 	expectNoNotify(t, p)
 	clk.advance(2 * time.Millisecond)
 	e.HandleICMP(FamilyV4, icmpErrPacket(false, true, 0, icmpQuotedFor(true, 17, target, 0, 0, 5555, p.Port)), router)
@@ -264,28 +278,43 @@ func TestUDPMatchingAndQuarantine(t *testing.T) {
 	if p2.Port == p.Port {
 		t.Fatal("reused port immediately")
 	}
+	if err := e.BindUDPSourcePort(p2, 5556); err != nil {
+		t.Fatal(err)
+	}
 	// Port unreachable from a non-target peer becomes Unreachable, not Destination.
-	e.HandleICMP(FamilyV4, icmpErrPacket(false, false, 3, icmpQuotedFor(true, 17, target, 0, 0, 5555, p2.Port)), mustIP(t, "10.1.1.1"))
+	e.HandleICMP(FamilyV4, icmpErrPacket(false, false, 3, icmpQuotedFor(true, 17, target, 0, 0, 5556, p2.Port)), mustIP(t, "10.1.1.1"))
 	n = waitNotify(t, p2, 0)
 	if n.Outcome != OutcomeUnreachable {
 		t.Fatalf("non-target port unreachable = %v", n.Outcome)
 	}
 	// From target -> Destination.
 	p3, _ := e.RegisterUDP(target, FamilyV4)
-	e.HandleICMP(FamilyV4, icmpErrPacket(false, false, 3, icmpQuotedFor(true, 17, target, 0, 0, 5555, p3.Port)), target)
+	if err := e.BindUDPSourcePort(p3, 5557); err != nil {
+		t.Fatal(err)
+	}
+	e.HandleICMP(FamilyV4, icmpErrPacket(false, false, 3, icmpQuotedFor(true, 17, target, 0, 0, 5557, p3.Port)), target)
 	waitNotify(t, p3, OutcomeDestination)
 	// Other unreachable code from target -> Unreachable.
 	p4, _ := e.RegisterUDP(target, FamilyV4)
-	e.HandleICMP(FamilyV4, icmpErrPacket(false, false, 13, icmpQuotedFor(true, 17, target, 0, 0, 5555, p4.Port)), target)
+	if err := e.BindUDPSourcePort(p4, 5558); err != nil {
+		t.Fatal(err)
+	}
+	e.HandleICMP(FamilyV4, icmpErrPacket(false, false, 13, icmpQuotedFor(true, 17, target, 0, 0, 5558, p4.Port)), target)
 	waitNotify(t, p4, OutcomeUnreachable)
 
 	// Late reply after explicit unregister is ignored.
 	p5, _ := e.RegisterUDP(target, FamilyV4)
+	if err := e.BindUDPSourcePort(p5, 5559); err != nil {
+		t.Fatal(err)
+	}
 	port5 := p5.Port
 	e.Unregister(p5)
 	e.Unregister(p5)
-	e.HandleICMP(FamilyV4, icmpErrPacket(false, false, 3, icmpQuotedFor(true, 17, target, 0, 0, 5555, port5)), target)
+	e.HandleICMP(FamilyV4, icmpErrPacket(false, false, 3, icmpQuotedFor(true, 17, target, 0, 0, 5559, port5)), target)
 	expectNoNotify(t, p5)
+	if err := e.BindUDPSourcePort(p5, 5560); err == nil {
+		t.Fatal("binding an unregistered UDP pending probe should fail")
+	}
 	// Port remains quarantined until time advances.
 	p6, _ := e.RegisterUDP(target, FamilyV4)
 	if p6.Port == port5 {
@@ -295,8 +324,60 @@ func TestUDPMatchingAndQuarantine(t *testing.T) {
 	// IPv6 UDP error path.
 	t6 := mustIP(t, "2001:4860:4860::8888")
 	p7, _ := e.RegisterUDP(t6, FamilyV6)
+	if err := e.BindUDPSourcePort(p7, 5555); err != nil {
+		t.Fatal(err)
+	}
 	e.HandleICMP(FamilyV6, icmpErrPacket(true, false, 4, icmpQuotedFor(false, 17, t6, 0, 0, 5555, p7.Port)), t6)
 	waitNotify(t, p7, OutcomeDestination)
+}
+
+func TestUDPMultiEngineDisambiguation(t *testing.T) {
+	clk := &fakeClock{t: time.Unix(5500, 0)}
+	eA := newTestEngine(t, clk)
+	defer eA.Close()
+	eB := newTestEngine(t, clk)
+	defer eB.Close()
+	target := mustIP(t, "8.8.8.8")
+	router := mustIP(t, "192.168.1.1")
+
+	// Two independent engines probing the same target both allocate the same
+	// first destination port (33434) from their per-engine allocators.
+	pA, err := eA.RegisterUDP(target, FamilyV4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pB, err := eB.RegisterUDP(target, FamilyV4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pA.Port != pB.Port || pA.Port != 33434 {
+		t.Fatalf("destination ports = %d/%d, want both 33434", pA.Port, pB.Port)
+	}
+	if err := eA.BindUDPSourcePort(pA, 6001); err != nil {
+		t.Fatal(err)
+	}
+	if err := eB.BindUDPSourcePort(pB, 6002); err != nil {
+		t.Fatal(err)
+	}
+	// The error quoting B's source port is seen by both raw receivers but only
+	// matches engine B.
+	pktB := icmpErrPacket(false, true, 0, icmpQuotedFor(true, 17, target, 0, 0, 6002, pB.Port))
+	eA.HandleICMP(FamilyV4, pktB, router)
+	eB.HandleICMP(FamilyV4, pktB, router)
+	expectNoNotify(t, pA)
+	nB := waitNotify(t, pB, OutcomeHop)
+	if !nB.Peer.Equal(router) {
+		t.Fatalf("B notification = %+v", nB)
+	}
+	// The error quoting A's source port matches only A.
+	pktA := icmpErrPacket(false, true, 0, icmpQuotedFor(true, 17, target, 0, 0, 6001, pA.Port))
+	eA.HandleICMP(FamilyV4, pktA, router)
+	eB.HandleICMP(FamilyV4, pktA, router)
+	nA := waitNotify(t, pA, OutcomeHop)
+	if !nA.Peer.Equal(router) {
+		t.Fatalf("A notification = %+v", nA)
+	}
+	expectNoNotify(t, pB)
 }
 
 func TestTCPMatchingAndUniqueSourcePorts(t *testing.T) {

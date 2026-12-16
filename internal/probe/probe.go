@@ -49,6 +49,7 @@ type Result struct {
 type Engine interface {
 	RegisterICMP(target net.IP, fam engine.Family) (*engine.Pending, error)
 	RegisterUDP(target net.IP, fam engine.Family) (*engine.Pending, error)
+	BindUDPSourcePort(p *engine.Pending, srcPort int) error
 	RegisterTCP(target net.IP, fam engine.Family, dstPort int) (*engine.Pending, error)
 	SendICMP(p *engine.Pending, ttl, payloadSize int) error
 	Complete(p *engine.Pending, outcome engine.Outcome, peer net.IP) (engine.Notification, bool)
@@ -148,28 +149,62 @@ func (p *Prober) probeUDP(ctx context.Context, ttl int, target net.IP, fam engin
 		p.cfg.Engine.Unregister(pend)
 		return Result{Outcome: OutcomeError, Err: err}
 	}
+	// Keep the connected UDP socket open until the probe completes so the OS
+	// does not immediately reuse the bound local source port while this probe
+	// is still pending. The source port is part of the reply-matching tuple.
+	defer conn.Close()
+	localAddr, ok := conn.LocalAddr().(*net.UDPAddr)
+	if !ok || localAddr.Port <= 0 {
+		p.cfg.Engine.Unregister(pend)
+		return Result{Outcome: OutcomeError, Err: errors.New("followit: UDP socket has no local port")}
+	}
+	if err := p.cfg.Engine.BindUDPSourcePort(pend, localAddr.Port); err != nil {
+		p.cfg.Engine.Unregister(pend)
+		return Result{Outcome: OutcomeError, Err: err}
+	}
 	payload := make([]byte, p.cfg.PayloadSize)
 	if p.cfg.PayloadSize < 8 {
 		payload = make([]byte, 8)
 	}
 	pend.MarkSent(p.cfg.Engine.Now())
-	_, werr := conn.Write(payload)
-	_ = conn.Close()
-	if werr != nil {
+	if _, werr := conn.Write(payload); werr != nil {
 		p.cfg.Engine.Unregister(pend)
 		return Result{Outcome: OutcomeError, Err: werr}
 	}
 	return p.waitPending(ctx, pend, true)
 }
 
+const tcpBindRetries = 32
+
 func (p *Prober) probeTCP(ctx context.Context, ttl int, target net.IP, fam engine.Family) Result {
+	var lastErr error
+	for attempt := 0; attempt < tcpBindRetries; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return Result{Outcome: OutcomeError, Err: err}
+		}
+		res, retry := p.probeTCPAttempt(ctx, ttl, target, fam)
+		if !retry {
+			return res
+		}
+		lastErr = res.Err
+	}
+	if lastErr == nil {
+		lastErr = errors.New("followit: unable to bind a local TCP source port")
+	}
+	return Result{Outcome: OutcomeError, Err: lastErr}
+}
+
+// probeTCPAttempt runs one TCP connect attempt. The retry return is true only
+// when the local source port bind failed with EADDRINUSE, in which case the
+// caller releases that port and tries the next one from the allocator.
+func (p *Prober) probeTCPAttempt(ctx context.Context, ttl int, target net.IP, fam engine.Family) (Result, bool) {
 	pend, err := p.cfg.Engine.RegisterTCP(target, fam, p.cfg.Port)
 	if err != nil {
-		return Result{Outcome: OutcomeError, Err: err}
+		return Result{Outcome: OutcomeError, Err: err}, false
 	}
 	if err := ctx.Err(); err != nil {
 		p.cfg.Engine.Unregister(pend)
-		return Result{Outcome: OutcomeError, Err: err}
+		return Result{Outcome: OutcomeError, Err: err}, false
 	}
 	network := "tcp4"
 	if fam == engine.FamilyV6 {
@@ -202,7 +237,7 @@ func (p *Prober) probeTCP(ctx context.Context, ttl int, target net.IP, fam engin
 	timer := time.NewTimer(p.cfg.Timeout)
 	defer timer.Stop()
 	dialDone := false
-	var dialCh chan error = dialResultCh
+	dialCh := dialResultCh
 	cancelAndDrain := func() {
 		cancel()
 		if !dialDone {
@@ -243,31 +278,32 @@ func (p *Prober) probeTCP(ctx context.Context, ttl int, target net.IP, fam engin
 		case n := <-pend.C:
 			res := finishNotification(n)
 			cancelAndDrain()
-			return res
+			return res, false
 		case derr := <-dialCh:
 			dialDone = true
 			dialCh = nil
 			if derr == nil || isConnRefused(derr) {
 				if res, ok := finishDest(); ok {
 					cancelAndDrain()
-					return res
+					return res, false
 				}
 				// Pending completed by the shared receiver just before the
 				// connect result arrived; read that notification.
 				n := <-pend.C
 				res := finishNotification(n)
 				cancelAndDrain()
-				return res
+				return res, false
 			}
 			if !attempted.Load() || isDialSetupError(derr) {
 				// The connect attempt never reached the wire (local bind/setup
-				// failure), so fail this probe immediately.
+				// failure). EADDRINUSE is retried with the next source port;
+				// other setup failures fail this probe immediately.
 				cancelAndDrain()
 				p.cfg.Engine.Unregister(pend)
 				if ctxErr := ctx.Err(); ctxErr != nil {
-					return Result{Outcome: OutcomeError, Err: ctxErr}
+					return Result{Outcome: OutcomeError, Err: ctxErr}, false
 				}
-				return Result{Outcome: OutcomeError, Err: derr}
+				return Result{Outcome: OutcomeError, Err: derr}, isAddrInUse(derr)
 			}
 			// A SYN was attempted but connect reported an error (for example an
 			// intermediate ICMP error). Keep the pending entry alive: the shared
@@ -276,30 +312,30 @@ func (p *Prober) probeTCP(ctx context.Context, ttl int, target net.IP, fam engin
 			if cancelDial() {
 				if res, ok := finishDest(); ok {
 					p.cfg.Engine.Unregister(pend)
-					return res
+					return res, false
 				}
 			}
 			p.cfg.Engine.Unregister(pend)
 			select {
 			case n := <-pend.C:
-				return finishNotification(n)
+				return finishNotification(n), false
 			default:
 			}
-			return Result{Outcome: OutcomeTimeout, Sent: attempted.Load()}
+			return Result{Outcome: OutcomeTimeout, Sent: attempted.Load()}, false
 		case <-ctx.Done():
 			if cancelDial() {
 				if res, ok := finishDest(); ok {
 					p.cfg.Engine.Unregister(pend)
-					return res
+					return res, false
 				}
 			}
 			p.cfg.Engine.Unregister(pend)
 			select {
 			case n := <-pend.C:
-				return finishNotification(n)
+				return finishNotification(n), false
 			default:
 			}
-			return Result{Outcome: OutcomeError, Err: ctx.Err(), Sent: attempted.Load()}
+			return Result{Outcome: OutcomeError, Err: ctx.Err(), Sent: attempted.Load()}, false
 		}
 	}
 }

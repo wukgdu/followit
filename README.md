@@ -272,15 +272,24 @@ are matched through protocol-specific indexes rather than linear scans:
   4-byte key and the `flw1` magic. Echo Replies must come from the target and
   carry matching ID/seq/key/magic; Time Exceeded/Unreachable messages match the
   quoted `(ID, seq, target IP)`.
-- **UDP**: an engine-wide destination port allocator; matching uses
-  `dstPort → probe` plus the quoted destination IP. Port Unreachable is only
-  treated as arrival when the responder is the target. Released ports are
-  quarantined before reuse.
-- **TCP**: each probe binds a unique local source port (range 40000–60000);
-  matching uses `(quoted src port, dst port, target IP)`. Connect success or
-  RST means destination; other connect errors keep the pending entry alive so
-  the shared ICMP receiver can deliver Time Exceeded/Unreachable. Released
-  source ports are quarantined before reuse.
+- **UDP**: an engine-wide destination port allocator; each probe binds an
+  OS-assigned local source port and the connected UDP socket stays open while
+  the probe is pending so the kernel cannot reuse that port during the wait.
+  Before sending, the pending probe is indexed by
+  `(quoted src port, quoted dst port, quoted dst IP)`; only errors quoting this
+  probe's exact tuple match it, even when other engines/processes use the same
+  destination port and target. Port Unreachable is only treated as arrival
+  when the responder is the target. Released destination ports are quarantined
+  before reuse.
+- **TCP**: each probe binds a unique local source port in 40000–60000. Each
+  engine starts its circular allocator at a randomized offset (derived from
+  `crypto/rand`) to avoid all engines/processes colliding on 40000, and a
+  probe retries the next allocated port (up to 32 attempts) when the local
+  bind fails with `EADDRINUSE`. Matching uses
+  `(quoted src port, dst port, target IP)`. Connect success or RST means
+  destination; other connect errors keep the pending entry alive so the
+  shared ICMP receiver can deliver Time Exceeded/Unreachable. Released source
+  ports are quarantined before reuse.
 
 Quoted packet parsing handles IPv4 variable IHL and IPv6 base headers with
 Hop-by-Hop, Routing, Fragment (first fragment), AH and Destination Options
@@ -308,6 +317,20 @@ extension headers. Malformed/truncated packets are ignored and fuzzed.
 - **TCP is best-effort**: it relies on the host kernel's `connect` behavior,
   cannot bypass local firewalls, and filtered ports simply wait for the probe
   timeout. Windows TCP behavior may be more limited.
+- **Multiple concurrent engines/processes**: each `Trace`/`MTR` call owns an
+  independent engine, allocator and raw ICMP receiver; there is no
+  cross-process shared port pool or coordinator. Concurrent calls in one
+  process and multiple followit processes are supported and disambiguated by
+  random ICMP IDs/keys, bound UDP source ports in the matching tuple, and
+  randomized TCP starts plus `EADDRINUSE` retries. Limits remain: the TCP
+  source-port range 40000–60000 overlaps the common Linux ephemeral range
+  (32768–60999) and system services, so transient bind collisions and retries
+  can occur; 32 consecutive retries fail the probe; UDP holds a local
+  ephemeral source port for each active probe; per-engine quarantine can
+  exhaust the 20,001 TCP source ports or UDP destination range under extreme
+  concurrency/long timeouts; and the 16-bit randomized ICMP Echo ID has a
+  small theoretical collision probability across very many simultaneous
+  processes. ICMP key/magic and payload validation still apply.
 - **Platform support matrix**:
 
   | | Linux | macOS | Windows |

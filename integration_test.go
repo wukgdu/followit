@@ -193,6 +193,64 @@ func TestIntegrationLoopbackMTRStream(t *testing.T) {
 	}
 }
 
+func TestIntegrationConcurrentTracesSameTarget(t *testing.T) {
+	port := closedTCPPort(t, "tcp4", "127.0.0.1:0")
+	for _, proto := range []followit.Protocol{followit.ProtocolICMP, followit.ProtocolUDP, followit.ProtocolTCP} {
+		for round := 0; round < 5; round++ {
+			t.Run(fmt.Sprintf("%s/round-%d", proto, round+1), func(t *testing.T) {
+				opt := integrationOptions(proto, port)
+				opt.MaxHops = 1
+				opt.Queries = 2
+				opt.Parallel = 4
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				type outcome struct {
+					results []*followit.TraceResult
+					err     error
+				}
+				ch := make(chan outcome, 2)
+				for i := 0; i < 2; i++ {
+					go func() {
+						results, err := followit.Trace(ctx, []string{"127.0.0.1"}, opt)
+						ch <- outcome{results: results, err: err}
+					}()
+				}
+				for i := 0; i < 2; i++ {
+					out := <-ch
+					if out.err != nil {
+						if errors.Is(out.err, followit.ErrPermission) || errors.Is(out.err, followit.ErrUnsupported) {
+							t.Skipf("raw sockets unavailable: %v", out.err)
+						}
+						t.Fatalf("concurrent Trace error: %v", out.err)
+					}
+					if len(out.results) != 1 {
+						t.Fatalf("results = %d", len(out.results))
+					}
+					r := out.results[0]
+					if r.Err != nil {
+						t.Fatalf("target error: %v", r.Err)
+					}
+					if len(r.Hops) != 1 || r.Hops[0].TTL != 1 {
+						t.Fatalf("hops = %+v", r.Hops)
+					}
+					destinations := 0
+					for _, p := range r.Hops[0].Probes {
+						if p.Status == followit.StatusError {
+							t.Fatalf("concurrent %s probe became StatusError: %v", proto, p.Err)
+						}
+						if p.Status == followit.StatusDestination && p.Addr != nil && p.Addr.String() == "127.0.0.1" {
+							destinations++
+						}
+					}
+					if destinations == 0 {
+						t.Fatalf("no destination probe in concurrent %s trace: %+v", proto, r.Hops[0].Probes)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestIntegrationEngineLifecycleNoGoroutineLeak(t *testing.T) {
 	port := closedTCPPort(t, "tcp4", "127.0.0.1:0")
 	// Establish that raw sockets work; otherwise skip.

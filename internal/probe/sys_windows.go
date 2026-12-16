@@ -42,6 +42,10 @@ func isConnRefused(err error) bool {
 	return errors.Is(err, windows.WSAECONNREFUSED) || errors.Is(err, syscall.ECONNREFUSED)
 }
 
+func isAddrInUse(err error) bool {
+	return errors.Is(err, windows.WSAEADDRINUSE)
+}
+
 func isDialSetupError(err error) bool {
 	return errors.Is(err, windows.WSAEADDRINUSE) ||
 		errors.Is(err, windows.WSAEADDRNOTAVAIL) ||
