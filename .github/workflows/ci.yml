@@ -28,11 +28,6 @@ jobs:
         run: go tool cover -func=coverage.out
       - name: Build
         run: go build ./...
-      - name: Upload coverage
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage-linux
-          path: coverage.out
 
   macos:
     name: macOS (vet, race, build)
