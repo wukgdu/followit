@@ -56,6 +56,11 @@ func TestFormatTrace(t *testing.T) {
 			t.Fatalf("FormatTrace missing %q\nfull:\n%s", want, out)
 		}
 	}
+	var hopBuf bytes.Buffer
+	FormatTraceHop(&hopBuf, r.Hops[1])
+	if got, want := hopBuf.String(), " 2  *  router.example (10.0.0.1)  1.500 ms  10.0.0.2  2.500 ms\n"; got != want {
+		t.Fatalf("FormatTraceHop = %q, want %q", got, want)
+	}
 }
 
 func TestFormatTraceFallbacksAndNil(t *testing.T) {

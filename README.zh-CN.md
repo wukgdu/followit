@@ -12,8 +12,12 @@
 
 ## 特性
 
-- 公开根包 `github.com/wukgdu/followit`：`Trace`、`TraceStream`、`MTR`、
-  `MTRStream`、`MTRMonitor`、`FormatTrace`、`FormatMTR`、`FormatMTRString`。
+- 公开根包 `github.com/wukgdu/followit`：`Trace`、`TraceStream`、
+  `TraceStreamReliable`、`MTR`、`MTRStream`、`MTRMonitor`、`FormatTrace`、
+  `FormatTraceHop`、`FormatMTR`、`FormatMTRString`。
+- Trace 支持 `--stream`（单目标）：按 TTL 升序，每跳探测完成后输出一行，
+  该跳的多次 probe（host/RTT、`*`、`!E`）放在同一行（高 TTL 先返回会等待低
+  TTL，不会乱序）；默认仍在全部探测结束后输出经典按跳合并格式。
 - 协议：ICMP/ICMPv6、UDP、TCP；IPv4 与 IPv6；多目标、多 TTL 并发（全局
   `Parallel` 限制）以及 `Sequential` 逐跳顺序模式。
 - 精确回包归属：共享 raw ICMP 接收器；ICMP 使用随机 Echo ID + 每 engine 随机
@@ -37,6 +41,12 @@
   `r` 重置统计从 cycle 1 开始、`n` 切换 hostname/IP、`↑`/`↓` 或 `j`/`k`
   选择跳。多响应者 Host 列显示 `primary +N`，所选跳的完整 Host 列表显示在
   表格下方并按终端宽度换行；窄终端会收缩 Host 列以保留统计列。
+
+`TraceStream` 与 `TraceStreamReliable`：两者事件类型相同，且都保证
+`EventTargetDone`/`EventDone` 送达。区别在于进度事件（`EventProbe`/`EventHop`）：
+`TraceStream` 非阻塞发送，channel 满时可能丢弃；`TraceStreamReliable` 阻塞
+发送直到被消费，保证不丢（`trace --stream` 使用，调用方需持续读取直到
+channel 关闭）。完整示例见 `examples/stream/main.go`。
 
 **多实例并发说明**：每次 `Trace`/`MTR` 调用都有独立 engine、UDP 端口分配器和
 raw ICMP 接收器，没有跨进程共享端口池/协调器。同进程并发调用或多个
@@ -112,6 +122,7 @@ sudo followit 1.1.1.1
 sudo followit trace -p udp 8.8.8.8 1.1.1.1
 sudo followit trace -p tcp --port 443 example.com
 sudo followit trace -6 2606:4700:4700::1111
+sudo followit trace --stream www.baidu.com   # 按 TTL 顺序每跳输出一行
 sudo followit mtr 1.1.1.1                    # TTY 单目标默认进入 TUI
 sudo followit mtr --report -c 10 1.1.1.1 8.8.8.8
 sudo followit mtr --stream -c 5 1.1.1.1

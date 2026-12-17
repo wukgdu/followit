@@ -62,29 +62,36 @@ func FormatTrace(w io.Writer, r *TraceResult) {
 		fmt.Fprintf(w, "followit to %s, %d hops max, %d probes, %s\n", r.Target, maxHops, queries, r.Protocol.String())
 	}
 	for _, hop := range r.Hops {
-		tokens := make([]string, 0, 1+len(hop.Probes))
-		lastLabel := ""
-		haveLabel := false
-		for _, p := range hop.Probes {
-			switch p.Status {
-			case StatusTimeout:
-				tokens = append(tokens, "*")
-				haveLabel = false
-			case StatusError:
-				tokens = append(tokens, "!E")
-				haveLabel = false
-			default:
-				label := probeDisplayLabel(p)
-				if !haveLabel || label != lastLabel {
-					tokens = append(tokens, label)
-					lastLabel = label
-					haveLabel = true
-				}
-				tokens = append(tokens, formatRTT(p.RTT))
-			}
-		}
-		fmt.Fprintf(w, "%2d  %s\n", hop.TTL, strings.Join(tokens, "  "))
+		FormatTraceHop(w, hop)
 	}
+}
+
+// FormatTraceHop writes one classic traceroute line for hop to w using the
+// same formatting rules as FormatTrace: consecutive responses from the same
+// host share their label, timeouts appear as "*", and probe errors as "!E".
+func FormatTraceHop(w io.Writer, hop Hop) {
+	tokens := make([]string, 0, 1+len(hop.Probes))
+	lastLabel := ""
+	haveLabel := false
+	for _, p := range hop.Probes {
+		switch p.Status {
+		case StatusTimeout:
+			tokens = append(tokens, "*")
+			haveLabel = false
+		case StatusError:
+			tokens = append(tokens, "!E")
+			haveLabel = false
+		default:
+			label := probeDisplayLabel(p)
+			if !haveLabel || label != lastLabel {
+				tokens = append(tokens, label)
+				lastLabel = label
+				haveLabel = true
+			}
+			tokens = append(tokens, formatRTT(p.RTT))
+		}
+	}
+	fmt.Fprintf(w, "%2d  %s\n", hop.TTL, strings.Join(tokens, "  "))
 }
 
 func truncateRunes(s string, max int) string {

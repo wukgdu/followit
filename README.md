@@ -13,8 +13,9 @@ makes third-party HTTP requests.
 - Library: multi-target, multi-TTL concurrent probing with shared raw ICMP
   receivers and accurate per-probe reply demultiplexing.
 - Protocols: ICMP/ICMPv6 Echo, UDP, TCP; IPv4 and IPv6.
-- Modes: traceroute text, MTR report, MTR streaming snapshots, and an
-  interactive single-target MTR TUI.
+- Modes: traceroute text (including live per-hop streaming via
+  `trace --stream`), MTR report, MTR streaming snapshots, and an interactive
+  single-target MTR TUI.
 - Privacy-first: no ASN/GeoIP/WHOIS enrichment, no telemetry, no update checks.
   Reverse DNS is the only optional lookup and is **off by default**.
 - Platforms: Linux is the primary, fully tested platform; macOS is supported
@@ -101,6 +102,7 @@ sudo followit trace -p udp 8.8.8.8 1.1.1.1
 sudo followit trace -p tcp --port 443 example.com
 sudo followit trace -6 2606:4700:4700::1111
 sudo followit trace --sequential -m 20 example.com
+sudo followit trace --stream www.baidu.com  # print each hop as it completes
 
 # MTR: on a TTY with a single target, the Bubble Tea v2 TUI starts by default
 sudo followit mtr 1.1.1.1
@@ -151,6 +153,21 @@ followit help [command]
 
 Only `-flag` / `--flag` / `-flag=value` forms are supported for booleans (no
 `-flag true`), per Go's standard `flag` package.
+
+### Trace flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `--stream` | off | print one classic traceroute line per hop in ascending TTL order as each hop finishes (single target only); without it, the same grouped output is printed after all probes finish |
+
+Streaming output prints the trace header and then one line per hop in ascending
+TTL order, with all of that hop's probes on that line using the same formatting
+rules as `FormatTrace` (`TTL  host  RTT  RTT ...`, `*` for timeout, `!E` for
+error). A hop line is printed once that hop's probes finish; higher-TTL hops
+that complete earlier are buffered until all lower TTLs have been printed, so
+TTLs never appear out of order. If a lower TTL is slow or times out, higher-TTL
+lines wait for it. Multi-target traces keep the default grouped output;
+`trace --stream` rejects multiple targets with exit code `2`.
 
 ### MTR flags
 
@@ -224,11 +241,40 @@ results in input order. A failed target is reported in `TraceResult.Err`
 without canceling other targets; the top-level error is reserved for option
 validation or engine initialization (for example `ErrPermission`).
 
-`TraceStream` emits `EventProbe`, `EventHop`, `EventTargetDone` and `EventDone`
-events and closes the channel after `EventDone`. Progress events
-(`EventProbe`, `EventHop`) are sent non-blockingly and may be dropped when the
-channel buffer is full; critical events (`EventTargetDone`, `EventDone`) are
-always sent, so consumers must drain the channel until it closes.
+`TraceStream` and `TraceStreamReliable` emit the same event types
+(`EventProbe`, `EventHop`, `EventTargetDone`, `EventDone`) and close the
+channel after `EventDone`. Both always deliver critical events
+(`EventTargetDone`, `EventDone`), so consumers must drain the channel until it
+closes. They differ in how progress events (`EventProbe`, `EventHop`) are sent:
+
+| | `TraceStream` | `TraceStreamReliable` |
+|---|---|---|
+| Progress delivery | non-blocking; events may be dropped if the channel buffer is full | blocking; every `EventProbe` and `EventHop` is delivered |
+| Backpressure | none; a slow consumer loses progress events | a slow consumer blocks progress sends until it reads |
+| Typical use | best-effort progress UI | output that must not miss a hop/probe (used by `trace --stream`) |
+
+`trace --stream` uses `TraceStreamReliable`, buffers `EventHop` events to print
+hops in ascending TTL order, and formats each hop with `FormatTraceHop`. A
+complete runnable example is in `examples/stream/main.go`:
+
+```go
+ch, err := followit.TraceStreamReliable(ctx, []string{"1.1.1.1"}, followit.Options{})
+if err != nil {
+    return err
+}
+for ev := range ch {
+    switch ev.Type {
+    case followit.EventHop:
+        if ev.Hop != nil {
+            followit.FormatTraceHop(os.Stdout, *ev.Hop)
+        }
+    case followit.EventTargetDone:
+        if ev.Err != nil {
+            fmt.Fprintln(os.Stderr, ev.Err)
+        }
+    }
+}
+```
 
 ### MTR
 
@@ -269,12 +315,12 @@ TUI (`Snapshots`, `Pause`, `Resume`, `Reset`, `Close`) through the public API.
 
 ### Formatting
 
-`FormatTrace(w, result)`, `FormatMTR(w, report)` and
+`FormatTrace(w, result)`, `FormatTraceHop(w, hop)`, `FormatMTR(w, report)` and
 `FormatMTRString(report)` render classic traceroute text and the MTR table
 columns `TTL | Host | Loss% | Snt | Last | Avg | Best | Wrst | StDev`. Trace
-timeouts appear as `*`, probe errors as `!E`; MTR hosts show hostname when
-reverse DNS succeeded, otherwise IP, and multiple responders are comma
-separated.
+timeouts appear as `*`, probe errors as `!E`; `FormatTraceHop` renders one hop
+line and is used by `trace --stream`. MTR hosts show hostname when reverse DNS
+succeeded, otherwise IP, and multiple responders are comma separated.
 
 ## How reply matching works
 

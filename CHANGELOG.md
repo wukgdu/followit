@@ -8,8 +8,22 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `trace --stream` (single target) prints a trace header and then one classic
+  traceroute line per hop in ascending TTL order as each hop's probes finish,
+  with all probes for that hop on the same line (using `FormatTraceHop`).
+  Higher-TTL hops that finish early are buffered until lower TTLs are emitted,
+  so TTLs never appear out of order; the default grouped traceroute output
+  after all probes complete is unchanged.
+- `FormatTraceHop(w, hop)` renders one classic traceroute hop line using the
+  same formatting rules as `FormatTrace`; `trace --stream` uses it.
+- `TraceStreamReliable`, a lossless variant of `TraceStream` that delivers
+  every `EventProbe`/`EventHop` instead of dropping progress events when the
+  channel buffer is full; `trace --stream` uses it.
 - TUI hop selection with `↑`/`↓` or `j`/`k` and a width-wrapped detail line
   below the table showing the selected TTL's complete responder list.
+- Documented the delivery difference between `TraceStream` and
+  `TraceStreamReliable` and added `examples/stream/main.go` using
+  `TraceStreamReliable` with `FormatTraceHop`.
 
 ### Changed
 

@@ -90,7 +90,7 @@ const (
 	EventDone
 )
 
-// Event is one item from a TraceStream.
+// Event is one item from a TraceStream or TraceStreamReliable.
 type Event struct {
 	Type   EventType
 	Target string
@@ -246,6 +246,21 @@ func Trace(ctx context.Context, targets []string, opt Options) ([]*TraceResult, 
 // delivered in EventTargetDone.Result.Err. With an empty targets slice no
 // sockets are opened and the returned channel yields only EventDone.
 func TraceStream(ctx context.Context, targets []string, opt Options) (<-chan Event, error) {
+	return traceStream(ctx, targets, opt, false)
+}
+
+// TraceStreamReliable is like TraceStream, but it delivers every EventProbe
+// and EventHop instead of dropping progress events when the channel buffer is
+// full. Progress sends block until consumed, so callers must drain the channel
+// until EventDone. Initialization and option errors are returned synchronously
+// before the channel is created; target-level errors are delivered in
+// EventTargetDone.Result.Err. With an empty targets slice no sockets are opened
+// and the returned channel yields only EventDone.
+func TraceStreamReliable(ctx context.Context, targets []string, opt Options) (<-chan Event, error) {
+	return traceStream(ctx, targets, opt, true)
+}
+
+func traceStream(ctx context.Context, targets []string, opt Options, reliableProgress bool) (<-chan Event, error) {
 	norm, err := normalizeTraceOptions(opt)
 	if err != nil {
 		return nil, err
@@ -271,6 +286,10 @@ func TraceStream(ctx context.Context, targets []string, opt Options) (<-chan Eve
 		defer nr.Close()
 		sem := make(chan struct{}, norm.Parallel)
 		emitProgress := func(ev Event) {
+			if reliableProgress {
+				ch <- ev
+				return
+			}
 			select {
 			case ch <- ev:
 			default:

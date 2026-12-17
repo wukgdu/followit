@@ -263,6 +263,47 @@ func TestTraceStreamTargetErrorAndProgressDrop(t *testing.T) {
 	}
 }
 
+func TestTraceStreamReliableDeliversAllProgress(t *testing.T) {
+	flood := &fakeProber{fn: func(ctx context.Context, ttl int) probe.Result {
+		return probe.Result{Outcome: probe.OutcomeTimeout, Sent: true}
+	}}
+	withFakeRuntime(t, flood, nil, nil)
+	ch, err := TraceStreamReliable(context.Background(), []string{"127.0.0.1"}, Options{
+		MaxHops: 40, Queries: 3, Parallel: 8, Timeout: time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Let producers fill the buffer and block on progress sends before the
+	// consumer starts draining.
+	time.Sleep(50 * time.Millisecond)
+	var probes, hops, targetDone, done int
+	for ev := range ch {
+		switch ev.Type {
+		case EventProbe:
+			probes++
+			if ev.Probe == nil {
+				t.Fatalf("nil probe in %+v", ev)
+			}
+		case EventHop:
+			hops++
+			if ev.Hop == nil || ev.Hop.TTL != ev.TTL {
+				t.Fatalf("bad hop event %+v", ev)
+			}
+		case EventTargetDone:
+			targetDone++
+			if ev.Result == nil || len(ev.Result.Hops) != 40 {
+				t.Fatalf("target result invalid: %+v", ev.Result)
+			}
+		case EventDone:
+			done++
+		}
+	}
+	if probes != 120 || hops != 40 || targetDone != 1 || done != 1 {
+		t.Fatalf("events probes=%d hops=%d targetDone=%d done=%d", probes, hops, targetDone, done)
+	}
+}
+
 func TestMTRPublicWithFakeRuntime(t *testing.T) {
 	pr := &fakeProber{fn: func(ctx context.Context, ttl int) probe.Result {
 		return probe.Result{Outcome: probe.OutcomeHop, Addr: net.ParseIP("192.0.2.1"), RTT: time.Millisecond, Sent: true}

@@ -147,6 +147,9 @@ Raw ICMP sockets require root/administrator privileges or CAP_NET_RAW
 (Linux: sudo setcap cap_net_raw+ep $(which followit)).
 
 `+commonUsage()+`
+Trace flags:
+      --stream           print one line per hop in TTL order as hops complete (single target only)
+
 MTR flags:
   -c, --cycles int       cycles to run (TUI/stream default 0 = until canceled; report default 10)
   -i, --interval duration wait between cycles (default 1s)
@@ -163,7 +166,10 @@ func usageTrace(w io.Writer) {
 
 Trace the network path to each target. Results are printed in target order.
 
-`+commonUsage())
+`+commonUsage()+`
+Trace flags:
+      --stream           print one line per hop in TTL order as hops complete (single target only)
+`)
 }
 
 func usageMTR(w io.Writer) {
@@ -286,6 +292,7 @@ func buildCommonOptions(cf *commonFlags) (followit.Options, error) {
 }
 
 type traceConfig struct {
+	stream  bool
 	targets []string
 	opt     followit.Options
 }
@@ -295,6 +302,8 @@ func parseTraceArgs(args []string) (traceConfig, bool, error) {
 	fs := flag.NewFlagSet("followit trace", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	cf := registerCommon(fs, 3, 3*time.Second)
+	var streamMode bool
+	registerBoolAlias(fs, &streamMode, false, "stream")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return cfg, true, nil
@@ -308,13 +317,118 @@ func parseTraceArgs(args []string) (traceConfig, bool, error) {
 	if len(targets) == 0 {
 		return cfg, false, errors.New("missing target")
 	}
+	if streamMode && len(targets) > 1 {
+		return cfg, false, errors.New("--stream supports a single target only")
+	}
 	opt, err := buildCommonOptions(cf)
 	if err != nil {
 		return cfg, false, err
 	}
+	cfg.stream = streamMode
 	cfg.targets = targets
 	cfg.opt = opt
 	return cfg, false, nil
+}
+
+func traceStreamHeader(target string, opt followit.Options) string {
+	maxHops := opt.MaxHops
+	if maxHops <= 0 {
+		maxHops = 30
+	}
+	queries := opt.Queries
+	if queries <= 0 {
+		queries = 3
+	}
+	return fmt.Sprintf("followit to %s, %d hops max, %d probes, %s\n",
+		target, maxHops, queries, opt.Protocol.String())
+}
+
+type traceStreamPrinter struct {
+	out     io.Writer
+	pending map[int]followit.Hop
+	nextTTL int
+	reached bool
+}
+
+func newTraceStreamPrinter(out io.Writer, opt followit.Options) *traceStreamPrinter {
+	first := opt.FirstHop
+	if first <= 0 {
+		first = 1
+	}
+	maxHops := opt.MaxHops
+	if maxHops <= 0 {
+		maxHops = 30
+	}
+	if first > maxHops {
+		first = maxHops
+	}
+	return &traceStreamPrinter{
+		out:     out,
+		pending: make(map[int]followit.Hop),
+		nextTTL: first,
+	}
+}
+
+func hopHasDestination(hop followit.Hop) bool {
+	for i := range hop.Probes {
+		if hop.Probes[i].Status == followit.StatusDestination {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *traceStreamPrinter) handle(ev followit.Event) {
+	if p.reached || ev.Type != followit.EventHop || ev.Hop == nil {
+		return
+	}
+	if ev.Hop.TTL < p.nextTTL {
+		return
+	}
+	p.pending[ev.Hop.TTL] = *ev.Hop
+	for {
+		hop, ok := p.pending[p.nextTTL]
+		if !ok {
+			return
+		}
+		delete(p.pending, p.nextTTL)
+		followit.FormatTraceHop(p.out, hop)
+		p.nextTTL++
+		if hopHasDestination(hop) {
+			p.reached = true
+			p.pending = nil
+			return
+		}
+	}
+}
+
+func runTraceStream(ctx context.Context, target string, opt followit.Options, stdout, stderr io.Writer) int {
+	ch, err := followit.TraceStreamReliable(ctx, []string{target}, opt)
+	if err != nil {
+		printError(stderr, "", err)
+		if errors.Is(err, followit.ErrInvalidArg) {
+			return 2
+		}
+		return 1
+	}
+	fmt.Fprint(stdout, traceStreamHeader(target, opt))
+	printer := newTraceStreamPrinter(stdout, opt)
+	failed := false
+	for ev := range ch {
+		switch ev.Type {
+		case followit.EventHop:
+			printer.handle(ev)
+		case followit.EventTargetDone:
+			if ev.Err != nil {
+				failed = true
+				printError(stderr, target, ev.Err)
+			}
+		}
+	}
+	if failed {
+		return 1
+	}
+	return 0
 }
 
 func runTrace(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -325,6 +439,9 @@ func runTrace(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	if err != nil {
 		return usageError(stderr, err, usageTrace)
+	}
+	if cfg.stream {
+		return runTraceStream(ctx, cfg.targets[0], cfg.opt, stdout, stderr)
 	}
 	results, err := followit.Trace(ctx, cfg.targets, cfg.opt)
 	if err != nil {

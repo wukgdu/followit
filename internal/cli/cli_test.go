@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +32,7 @@ func TestRunMetaCommands(t *testing.T) {
 		{"help version", []string{"help", "version"}, 0, []string{"followit version"}, nil},
 		{"help help", []string{"help", "help"}, 0, []string{"Usage:"}, nil},
 		{"help unknown", []string{"help", "bogus"}, 2, nil, []string{"unknown command"}},
-		{"trace help", []string{"trace", "-h"}, 0, []string{"Usage:", "-m, --max-hops"}, nil},
+		{"trace help", []string{"trace", "-h"}, 0, []string{"Usage:", "-m, --max-hops", "Trace flags:", "--stream"}, nil},
 		{"default trace help", []string{"--help"}, 0, []string{"followit trace", "--rdns"}, nil},
 		{"mtr help", []string{"mtr", "-h"}, 0, []string{"followit mtr", "--report", "-c, --cycles"}, nil},
 		{"unknown trace flag", []string{"trace", "--nope"}, 2, nil, []string{"flag provided but not defined"}},
@@ -57,6 +58,7 @@ func TestRunMetaCommands(t *testing.T) {
 		{"mtr tui multi target", []string{"mtr", "--tui", "a", "b"}, 2, nil, []string{"single target only"}},
 		{"mtr negative cycles", []string{"mtr", "-c", "-1", "1.1.1.1"}, 2, nil, []string{"cycles must not be negative"}},
 		{"mtr bad duration", []string{"mtr", "-i", "abc", "1.1.1.1"}, 2, nil, []string{"invalid value"}},
+		{"trace stream multi target", []string{"trace", "--stream", "a", "b"}, 2, nil, []string{"--stream supports a single target only"}},
 		{"trace dash target via terminator", []string{"trace", "--", "-weird"}, 1, nil, []string{}},
 	}
 	for _, tc := range cases {
@@ -153,6 +155,102 @@ func TestParseTraceArgsAliasesAndDefaults(t *testing.T) {
 	if cfg.opt.Queries != 3 || cfg.opt.Timeout != 3*time.Second || cfg.opt.MaxHops != 30 || cfg.opt.Parallel != 32 || cfg.opt.PayloadSize != 56 {
 		t.Fatalf("trace defaults = %+v", cfg.opt)
 	}
+	cfg, _, err = parseTraceArgs([]string{"--stream", "1.1.1.1"})
+	if err != nil || !cfg.stream || len(cfg.targets) != 1 || cfg.targets[0] != "1.1.1.1" {
+		t.Fatalf("--stream parse = %+v err=%v", cfg, err)
+	}
+	if _, _, err := parseTraceArgs([]string{"--stream", "a", "b"}); err == nil || !strings.Contains(err.Error(), "single target only") {
+		t.Fatalf("--stream multi-target err = %v", err)
+	}
+}
+
+func TestTraceStreamHeader(t *testing.T) {
+	if got := traceStreamHeader("1.1.1.1", followit.Options{}); got != "followit to 1.1.1.1, 30 hops max, 3 probes, icmp\n" {
+		t.Fatalf("default stream header = %q", got)
+	}
+	if got := traceStreamHeader("1.1.1.1", followit.Options{Protocol: followit.ProtocolTCP, MaxHops: 12, Queries: 2}); got != "followit to 1.1.1.1, 12 hops max, 2 probes, tcp\n" {
+		t.Fatalf("custom stream header = %q", got)
+	}
+}
+
+func TestTraceStreamPrinterOrdersByTTL(t *testing.T) {
+	addr := net.ParseIP("192.0.2.1")
+	var out bytes.Buffer
+	printer := newTraceStreamPrinter(&out, followit.Options{FirstHop: 1, MaxHops: 5, Queries: 2})
+	hop := func(ttl int, probes ...followit.Probe) followit.Event {
+		return followit.Event{
+			Type: followit.EventHop,
+			TTL:  ttl,
+			Hop:  &followit.Hop{TTL: ttl, Probes: probes},
+		}
+	}
+	hop2 := hop(2,
+		followit.Probe{Status: followit.StatusHop, Addr: addr, RTT: 2 * time.Millisecond},
+		followit.Probe{Status: followit.StatusTimeout},
+	)
+	hop3 := hop(3, followit.Probe{Status: followit.StatusError})
+	hop1 := hop(1,
+		followit.Probe{Status: followit.StatusHop, Addr: addr, RTT: time.Millisecond},
+		followit.Probe{Status: followit.StatusHop, Addr: addr, RTT: 1500 * time.Microsecond},
+	)
+	// Higher TTLs arriving first must wait for lower TTLs.
+	printer.handle(hop2)
+	printer.handle(hop3)
+	if out.Len() != 0 {
+		t.Fatalf("printed before lower TTLs completed:\n%s", out.String())
+	}
+	printer.handle(hop1)
+	want := " 1  192.0.2.1  1.000 ms  1.500 ms\n" +
+		" 2  192.0.2.1  2.000 ms  *\n" +
+		" 3  !E\n"
+	if out.String() != want {
+		t.Fatalf("ordered output:\n%s\nwant:\n%s", out.String(), want)
+	}
+	// Out-of-order lower TTL events and non-hop events are ignored.
+	printer.handle(hop1)
+	printer.handle(followit.Event{Type: followit.EventProbe, TTL: 1, Probe: &followit.Probe{Status: followit.StatusTimeout}})
+	if out.String() != want {
+		t.Fatalf("unexpected duplicate output:\n%s", out.String())
+	}
+	// A later out-of-order hop is still buffered until its predecessor arrives.
+	hop5 := hop(5, followit.Probe{Status: followit.StatusTimeout})
+	hop4 := hop(4, followit.Probe{Status: followit.StatusTimeout})
+	printer.handle(hop5)
+	if out.String() != want {
+		t.Fatalf("printed hop 5 before hop 4:\n%s", out.String())
+	}
+	printer.handle(hop4)
+	if got := out.String(); got != want+" 4  *\n 5  *\n" {
+		t.Fatalf("tail output:\n%s", got)
+	}
+
+	// Multiple different responders on one hop stay on the same line.
+	var mixed bytes.Buffer
+	mixedPrinter := newTraceStreamPrinter(&mixed, followit.Options{FirstHop: 1, MaxHops: 2, Queries: 3})
+	mixedPrinter.handle(hop(1,
+		followit.Probe{Status: followit.StatusHop, Addr: addr, RTT: time.Millisecond},
+		followit.Probe{Status: followit.StatusTimeout},
+		followit.Probe{Status: followit.StatusHop, Addr: net.ParseIP("192.0.2.2"), RTT: 2 * time.Millisecond},
+	))
+	if got, want := mixed.String(), " 1  192.0.2.1  1.000 ms  *  192.0.2.2  2.000 ms\n"; got != want {
+		t.Fatalf("mixed hop line:\ngot  %q\nwant %q", got, want)
+	}
+
+	// Once a destination hop is printed, buffered and later higher TTLs are
+	// dropped so stream output matches the reached-TTL cutoff of TraceResult.
+	var destOut bytes.Buffer
+	destPrinter := newTraceStreamPrinter(&destOut, followit.Options{FirstHop: 1, MaxHops: 4, Queries: 1})
+	destPrinter.handle(hop(3, followit.Probe{Status: followit.StatusTimeout}))
+	destPrinter.handle(hop(2, followit.Probe{Status: followit.StatusDestination, Addr: addr, RTT: 2 * time.Millisecond}))
+	if destOut.Len() != 0 {
+		t.Fatalf("printed destination before lower TTL:\n%s", destOut.String())
+	}
+	destPrinter.handle(hop(1, followit.Probe{Status: followit.StatusHop, Addr: addr, RTT: time.Millisecond}))
+	destPrinter.handle(hop(4, followit.Probe{Status: followit.StatusTimeout}))
+	wantDest := " 1  192.0.2.1  1.000 ms\n 2  192.0.2.1  2.000 ms\n"
+	if destOut.String() != wantDest {
+		t.Fatalf("destination cutoff output:\n%s\nwant:\n%s", destOut.String(), wantDest)
+	}
 }
 
 func TestParseMTRArgsModesCyclesAndAliases(t *testing.T) {
@@ -225,14 +323,14 @@ func TestParseMTRArgsModesCyclesAndAliases(t *testing.T) {
 func TestHelpAndUsageContent(t *testing.T) {
 	var b bytes.Buffer
 	usageGeneral(&b)
-	for _, want := range []string{"followit trace", "followit mtr", "followit version", "followit help", "MTR flags", "--report", "--stream", "--tui", "Flags must precede targets"} {
+	for _, want := range []string{"followit trace", "followit mtr", "followit version", "followit help", "Trace flags:", "MTR flags", "--report", "--stream", "--tui", "Flags must precede targets"} {
 		if !strings.Contains(b.String(), want) {
 			t.Fatalf("general usage missing %q", want)
 		}
 	}
 	b.Reset()
 	usageTrace(&b)
-	for _, want := range []string{"-p, --protocol", "--max-hops", "-m, --max-hops", "--rdns", "--sequential", "-h, --help"} {
+	for _, want := range []string{"-p, --protocol", "--max-hops", "-m, --max-hops", "--rdns", "--sequential", "Trace flags:", "--stream", "-h, --help"} {
 		if !strings.Contains(b.String(), want) {
 			t.Fatalf("trace usage missing %q", want)
 		}
@@ -302,6 +400,15 @@ func TestRunCLIOptionalLoopbackModes(t *testing.T) {
 		t.Fatalf("trace loopback code=%d stdout=%q stderr=%q", code, out, errOut)
 	} else if !strings.Contains(out, "followit to 127.0.0.1") {
 		t.Fatalf("trace output = %q", out)
+	}
+
+	// Trace streaming mode prints a header and one line per completed probe.
+	code, out, errOut = run(append([]string{"trace", "--stream"}, baseArgs...)...)
+	if code == 1 && strings.Contains(errOut, "permission denied") {
+		// Non-root runners return the same permission failure as regular trace.
+	} else if code != 0 || !strings.Contains(out, "followit to 127.0.0.1, 1 hops max, 1 probes, icmp") ||
+		!strings.Contains(out, " 1  ") || !strings.Contains(out, " ms") {
+		t.Fatalf("trace stream code=%d stdout=%q stderr=%q", code, out, errOut)
 	}
 
 	// Report mode: either succeeds on a privileged runner or reports the
