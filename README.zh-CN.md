@@ -34,7 +34,9 @@
 - CLI 基于标准库 `flag`：`trace`（默认）、`mtr`（`--report`/`--stream`/`--tui`）、
   `version`、`help`；退出码 0/1/2；明确报错 `flags must precede targets`。
 - TUI：单目标 MTR 实时界面，按键 `q`/`Ctrl+C` 退出、`p`/空格 暂停恢复、
-  `r` 重置统计从 cycle 1 开始、`n` 切换 hostname/IP。
+  `r` 重置统计从 cycle 1 开始、`n` 切换 hostname/IP、`↑`/`↓` 或 `j`/`k`
+  选择跳。多响应者 Host 列显示 `primary +N`，所选跳的完整 Host 列表显示在
+  表格下方并按终端宽度换行；窄终端会收缩 Host 列以保留统计列。
 
 **多实例并发说明**：每次 `Trace`/`MTR` 调用都有独立 engine、UDP 端口分配器和
 raw ICMP 接收器，没有跨进程共享端口池/协调器。同进程并发调用或多个

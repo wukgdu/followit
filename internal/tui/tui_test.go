@@ -41,6 +41,32 @@ func sampleReport() *followit.MTRReport {
 	}
 }
 
+func ecmpReport() *followit.MTRReport {
+	addr := append([]byte(nil), 1, 1, 1, 1)
+	return &followit.MTRReport{
+		Target:   "one.one.one.one",
+		Addr:     addr,
+		Protocol: followit.ProtocolICMP,
+		Cycles:   1,
+		Hops: []followit.HopStats{
+			{
+				TTL: 1, Hosts: []string{"10.0.0.1", "10.0.0.2", "10.0.0.3"},
+				Hostnames: map[string]string{"10.0.0.1": "r1.example", "10.0.0.2": "r2.example"},
+				Sent:      3, Recv: 3,
+			},
+			{
+				TTL: 2, Hosts: []string{"10.0.1.1"},
+				Hostnames: map[string]string{},
+				Sent:      3, Recv: 3,
+			},
+			{
+				TTL: 3, Hosts: []string{}, Hostnames: map[string]string{},
+				Sent: 3, Recv: 0, LossPct: 100,
+			},
+		},
+	}
+}
+
 func newTestModel(rdns bool) (*model, chan *followit.MTRSnapshot, *int32, *int32, *int32) {
 	snaps := make(chan *followit.MTRSnapshot, 4)
 	m := newModel("one.one.one.one", rdns, snaps)
@@ -104,8 +130,8 @@ func TestModelSnapshotsKeysAndHostnameToggle(t *testing.T) {
 	// r clears stats and fires reset; paused state is preserved.
 	m.Update(keyMsg('p', 0, "p"))
 	m.Update(keyMsg('r', 0, "r"))
-	if m.report != nil || m.cycle != 0 || atomic.LoadInt32(resets) != 1 || !m.paused {
-		t.Fatalf("reset failed: report=%v cycle=%d resets=%d paused=%v", m.report, m.cycle, atomic.LoadInt32(resets), m.paused)
+	if m.report != nil || m.cycle != 0 || m.selected != 0 || atomic.LoadInt32(resets) != 1 || !m.paused {
+		t.Fatalf("reset failed: report=%v cycle=%d selected=%d resets=%d paused=%v", m.report, m.cycle, m.selected, atomic.LoadInt32(resets), m.paused)
 	}
 	if !strings.Contains(m.viewString(), "Paused before first cycle") {
 		t.Fatalf("paused reset view = %q", m.viewString())
@@ -244,20 +270,145 @@ func TestModelViewSizingAndTruncation(t *testing.T) {
 	if got := truncateLine("héllo", 5); got != "héllo" {
 		t.Fatalf("runes not counted: %q", got)
 	}
-	if copyReportForDisplay(nil, true) != nil {
-		t.Fatal("copy nil report should be nil")
-	}
-	if reportTable(nil, false) != "" || followit.FormatMTRString(nil) != "" {
+	if reportTable(nil, false, 0, -1) != "" || followit.FormatMTRString(nil) != "" {
 		t.Fatal("reportTable nil should be empty")
 	}
-	if got := reportTable(sampleReport(), false); strings.Contains(got, "Target:") {
-		t.Fatalf("reportTable should drop title line: %q", got)
+	if got := reportTable(sampleReport(), false, 0, -1); strings.Contains(got, "Target:") {
+		t.Fatalf("reportTable should not include a Target line: %q", got)
 	}
 }
 
 func TestModelReportWithoutTitleLine(t *testing.T) {
 	r := &followit.MTRReport{Target: "t", Protocol: followit.ProtocolICMP}
-	if got := reportTable(r, true); got != "" && strings.Contains(got, "\n\n") {
+	if got := reportTable(r, true, 0, -1); got != "" && strings.Contains(got, "\n\n") {
 		t.Fatalf("unexpected table for empty report: %q", got)
+	}
+}
+
+func TestModelECMPSelectionAndDetail(t *testing.T) {
+	m, _, _, _, _ := newTestModel(true)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	m.Update(snapshotMsg{snap: &followit.MTRSnapshot{Cycle: 1, Report: ecmpReport()}})
+	view := m.viewString()
+	if !strings.Contains(view, "r1.example +2") {
+		t.Fatalf("multi-host summary missing:\n%s", view)
+	}
+	if !strings.Contains(view, "TTL 1 hosts: r1.example (10.0.0.1), r2.example (10.0.0.2), 10.0.0.3") {
+		t.Fatalf("full selected host list missing:\n%s", view)
+	}
+	if !strings.Contains(view, "> 1") || strings.Contains(view, "> 2") {
+		t.Fatalf("selection marker wrong:\n%s", view)
+	}
+	if !strings.Contains(view, "↑/↓/j/k select") {
+		t.Fatalf("selection keys missing from footer:\n%s", view)
+	}
+	// n toggles the summary and detail between hostnames and IPs.
+	m.Update(keyMsg('n', 0, "n"))
+	view = m.viewString()
+	if !strings.Contains(view, "10.0.0.1 +2") ||
+		!strings.Contains(view, "TTL 1 hosts: 10.0.0.1, 10.0.0.2, 10.0.0.3") {
+		t.Fatalf("IP view wrong:\n%s", view)
+	}
+	if strings.Contains(view, "r1.example") || strings.Contains(view, "r2.example") {
+		t.Fatalf("hostname shown after toggle:\n%s", view)
+	}
+	// Down arrow and j move to the next TTL; selection clamps at the ends.
+	m.Update(keyMsg(tea.KeyDown, 0, ""))
+	if m.selected != 1 {
+		t.Fatalf("down arrow selected = %d, want 1", m.selected)
+	}
+	view = m.viewString()
+	if !strings.Contains(view, "> 2") || !strings.Contains(view, "TTL 2 hosts: 10.0.1.1") ||
+		strings.Contains(view, "TTL 1 hosts:") {
+		t.Fatalf("TTL 2 detail wrong:\n%s", view)
+	}
+	m.Update(keyMsg('j', 0, "j"))
+	if m.selected != 2 {
+		t.Fatalf("j selected = %d, want 2", m.selected)
+	}
+	if view = m.viewString(); !strings.Contains(view, "TTL 3 hosts: (none)") {
+		t.Fatalf("TTL 3 detail wrong:\n%s", view)
+	}
+	m.Update(keyMsg(tea.KeyDown, 0, ""))
+	if m.selected != 2 {
+		t.Fatalf("selection did not clamp at end: %d", m.selected)
+	}
+	// k and up arrow move back; selection clamps at the start.
+	m.Update(keyMsg('k', 0, "k"))
+	if m.selected != 1 {
+		t.Fatalf("k selected = %d, want 1", m.selected)
+	}
+	m.Update(keyMsg(tea.KeyUp, 0, ""))
+	if m.selected != 0 {
+		t.Fatalf("up arrow selected = %d, want 0", m.selected)
+	}
+	m.Update(keyMsg(tea.KeyUp, 0, ""))
+	if m.selected != 0 {
+		t.Fatalf("selection did not clamp at start: %d", m.selected)
+	}
+	// A shorter snapshot clamps the selection to the last remaining hop.
+	m.selected = 2
+	m.Update(snapshotMsg{snap: &followit.MTRSnapshot{Cycle: 2, Report: sampleReport()}})
+	if m.selected != 0 {
+		t.Fatalf("selection after shorter report = %d, want 0", m.selected)
+	}
+}
+
+func TestReportTableDynamicWidthAndDetailWrap(t *testing.T) {
+	m, _, _, _, _ := newTestModel(false)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 40})
+	m.Update(snapshotMsg{snap: &followit.MTRSnapshot{Cycle: 1, Report: ecmpReport()}})
+	view := m.viewString()
+	for _, line := range strings.Split(view, "\n") {
+		if len([]rune(line)) > 80 {
+			t.Fatalf("line exceeds width 80: %q", line)
+		}
+	}
+	if !strings.Contains(view, "10.0.0.1 +2") ||
+		!strings.Contains(view, "Loss%") || !strings.Contains(view, "StDev") {
+		t.Fatalf("narrow table missing host summary or stats columns:\n%s", view)
+	}
+	// Narrow hostname labels keep the "+N" responder count.
+	if got := hostSummary(ecmpReport().Hops[0], true, 11); !strings.HasSuffix(got, " +2") || len([]rune(got)) != 11 {
+		t.Fatalf("narrow hostname summary = %q", got)
+	}
+
+	// A long responder list wraps below the table without dropping any host.
+	r := ecmpReport()
+	r.Hops[0].Hosts = []string{
+		"10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4",
+		"10.0.0.5", "10.0.0.6", "10.0.0.7", "10.0.0.8",
+	}
+	r.Hops[0].Hostnames = map[string]string{}
+	lines := hopDetailLines(r.Hops[0], false, 40)
+	if len(lines) < 2 {
+		t.Fatalf("expected detail to wrap, got %q", lines)
+	}
+	joined := strings.Join(lines, "\n")
+	for _, ip := range r.Hops[0].Hosts {
+		if !strings.Contains(joined, ip) {
+			t.Fatalf("wrapped detail lost %s:\n%s", ip, joined)
+		}
+	}
+	for _, line := range lines {
+		if len([]rune(line)) > 40 {
+			t.Fatalf("detail line exceeds width 40: %q", line)
+		}
+	}
+
+	// Word wrapping stays within bounds even for tiny widths and long tokens.
+	text := "TTL 2 hosts: alpha (10.0.0.1), beta (10.0.0.2), longhostname.example"
+	want := strings.Join(strings.Fields(text), "")
+	for _, width := range []int{1, 2, 3, 5, 9, 16, 80} {
+		wrapped := wrapWords(text, width, "  ")
+		for _, line := range wrapped {
+			if len([]rune(line)) > width {
+				t.Fatalf("width %d line exceeds bounds: %q", width, line)
+			}
+		}
+		got := strings.Join(strings.Fields(strings.Join(wrapped, " ")), "")
+		if got != want {
+			t.Fatalf("width %d lost text:\ngot  %q\nwant %q", width, got, want)
+		}
 	}
 }

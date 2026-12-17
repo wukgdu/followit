@@ -188,9 +188,17 @@ raw mode). The TUI also handles `Ctrl+C`/`q` itself.
 | `p`, space | pause/resume sampling. Pausing stops new cycles from starting (an in-flight cycle may finish); resuming continues accumulating the same statistics |
 | `r` | reset statistics and restart from cycle 1 (if paused, remains paused until resumed) |
 | `n` | toggle hostname/IP display when `--rdns` is enabled; without rDNS only IPs are shown |
+| `↑`/`↓`, `j`/`k` | select a hop row; the selected TTL's full responder list is shown below the table |
+
+The Host column shows one primary responder per hop. When a hop has multiple
+responders (for example due to ECMP), it is displayed as `primary +N` where `N`
+is the number of additional responders; the selected hop's complete responder
+list appears below the table, wrapped to the terminal width. On narrow
+terminals the Host column shrinks so the statistics columns remain visible.
+`--report` and `--stream` text tables keep the comma-separated host format.
 
 The TUI supports one target at a time and only consumes the public root-package
-API (`MTRMonitor`, `MTRReport`, `FormatMTRString`).
+API (`MTRMonitor`, `MTRReport`).
 
 ## Library usage
 

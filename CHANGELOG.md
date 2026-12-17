@@ -6,8 +6,19 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- TUI hop selection with `↑`/`↓` or `j`/`k` and a width-wrapped detail line
+  below the table showing the selected TTL's complete responder list.
+
 ### Changed
 
+- TUI Host cells now show `primary +N` for hops with multiple responders
+  (ECMP) instead of a comma-separated list that could be truncated, keeping
+  the `+N` count visible when the primary label is shortened. The Host column
+  shrinks with the terminal width so all statistics columns remain visible on
+  narrow terminals; `--report` and `--stream` text tables keep the existing
+  comma-separated host format.
 - Split release tooling into a separate tag-triggered
   `.github/workflows/release.yml` workflow; CI tests now run only on `main`
   pushes and pull requests, so pushing a version tag no longer reruns the
