@@ -18,11 +18,13 @@
   `Parallel` 限制）以及 `Sequential` 逐跳顺序模式。
 - 精确回包归属：共享 raw ICMP 接收器；ICMP 使用随机 Echo ID + 每 engine 随机
   起始值的单调递增 32 位 key/seq + 每 engine 随机 4 字节 payload token；UDP 绑定独立本地源端口，等待期间保持 socket
-  打开，并按 `(引用源端口, 引用目的端口, 引用目标 IP)` 匹配；TCP 在 dialer
-  的 `Control` 回调里先对 socket 做 `bind(port=0)`，通过 `getsockname` 读取
-  内核分配的实际本地源端口，按 `(源端口, 目的端口, 目标 IP)` 注册 pending 后
-  再开始非阻塞 connect；`EADDRINUSE`、Windows `WSAEACCES`/保留端口范围或
-  engine 端口冲突会换新 socket 重试（最多 32 次）。
+  打开，并按 `(引用源端口, 引用目的端口, 引用目标 IP)` 匹配；TCP 先对 socket
+  做 `bind(port=0)`，通过 `getsockname` 读取内核分配的实际本地源端口，按
+  `(源端口, 目的端口, 目标 IP)` 注册 pending 后再开始 connect。Unix/macOS 在
+  `net.Dialer.Control` 中完成绑定并使用 Go 的非阻塞 connect/poll；Windows 因
+  Go ConnectEx 路径会重新 bind 已绑定 socket，改用自行创建的 winsock socket
+  做单次阻塞 connect，取消时关闭 socket 中止。`EADDRINUSE`、Windows
+  `WSAEACCES`/保留端口范围或 engine 端口冲突会换新 socket 重试（最多 32 次）。
 - MTR 第一轮调度完整 TTL 范围，一旦发现目标，同一 cycle 内会跳过/取消更高
   TTL 的未发与在途探测（类似 Trace 的 reached TTL 截断）；后续轮只探测已发现
   路径，保证每跳 `Sent` 一致并减少触发路由 ICMP 限速的突发；统计含

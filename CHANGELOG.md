@@ -8,12 +8,14 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- TCP probes now bind each socket to source IP with port 0 inside the dialer
-  `Control` callback, read the kernel-assigned local port via `getsockname`,
-  register the pending tuple before connect starts, and retry with a fresh
-  socket on `EADDRINUSE`, Windows `WSAEACCES` (excluded/reserved ranges), or
-  per-engine port quarantine conflicts; the fixed 40000–60000 allocator is
-  removed and released source ports remain quarantined per engine.
+- TCP probes now bind each socket to source IP with port 0 (in
+  `net.Dialer.Control` before Go's non-blocking connect on Unix/macOS, and on
+  a manual winsock socket with blocking connect on Windows), read the
+  kernel-assigned local port via `getsockname`, register the pending tuple
+  before connect starts, and retry with a fresh socket on `EADDRINUSE`,
+  Windows `WSAEACCES` (excluded/reserved ranges), or per-engine port
+  quarantine conflicts; the fixed 40000–60000 allocator is removed and
+  released source ports remain quarantined per engine.
 - ICMP Echo Reply validation now requires a per-engine random 4-byte payload
   token instead of the fixed magic, making accidental cross-engine matching
   negligible even if 16-bit Echo IDs collide. The monotonically increasing

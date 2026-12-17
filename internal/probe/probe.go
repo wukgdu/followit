@@ -8,7 +8,6 @@ import (
 	"net"
 	"strconv"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/wukgdu/followit/internal/engine"
@@ -197,54 +196,39 @@ func (p *Prober) probeTCP(ctx context.Context, ttl int, target net.IP, fam engin
 	return Result{Outcome: OutcomeError, Err: lastErr}
 }
 
-// probeTCPAttempt runs one TCP connect attempt. The Control callback binds
-// the socket to source IP with port 0, reads the OS-assigned local port via
-// getsockname, and registers the pending TCP probe before Go's non-blocking
-// connect begins. The retry return is true for retryable local bind failures
-// (EADDRINUSE, Windows WSAEACCES/ excluded ranges, or an engine port/tuple
-// collision), so the caller opens a fresh socket for the next attempt.
+// tcpAttempt represents one in-progress TCP connection attempt. setupCh
+// receives the pending probe once its kernel-assigned local source port has
+// been bound, read and registered; resultCh receives the final connect result
+// (nil for SYN-ACK, a refused error for RST, or another error). cancel aborts
+// the attempt and unblocks any in-flight connect.
+type tcpAttempt struct {
+	setupCh  <-chan *engine.Pending
+	resultCh <-chan error
+	cancel   func()
+}
+
+// probeTCPAttempt runs one TCP connect attempt. The platform helper binds the
+// socket to source IP with port 0, reads the OS-assigned local port via
+// getsockname, and registers the pending TCP probe before connect begins. The
+// retry return is true for retryable local bind failures (EADDRINUSE, Windows
+// WSAEACCES/excluded ranges, or an engine port/tuple collision), so the caller
+// opens a fresh socket for the next attempt.
 func (p *Prober) probeTCPAttempt(ctx context.Context, ttl int, target net.IP, fam engine.Family) (Result, bool) {
 	if err := ctx.Err(); err != nil {
 		return Result{Outcome: OutcomeError, Err: err}, false
 	}
-	network := "tcp4"
-	if fam == engine.FamilyV6 {
-		network = "tcp6"
-	}
-	probeCtx, cancel := context.WithCancel(ctx)
 	var attempted atomic.Bool
-	setupCh := make(chan *engine.Pending, 1)
-	setupIn := (<-chan *engine.Pending)(setupCh)
-
-	dialer := &net.Dialer{
-		Timeout: p.cfg.Timeout,
-		Control: func(network, address string, c syscall.RawConn) error {
-			if err := applyTTL(fam, ttl, c); err != nil {
-				return err
-			}
-			localPort, err := bindEphemeralFunc(fam, p.sourceFor(fam), c)
-			if err != nil {
-				return err
-			}
-			pend, err := p.cfg.Engine.RegisterTCPBound(target, fam, p.cfg.Port, localPort)
-			if err != nil {
-				return err
-			}
-			setupCh <- pend
-			attempted.Store(true)
-			pend.MarkSent(p.cfg.Engine.Now())
-			return nil
-		},
+	register := func(localPort int) (*engine.Pending, error) {
+		return p.cfg.Engine.RegisterTCPBound(target, fam, p.cfg.Port, localPort)
 	}
-	dst := net.JoinHostPort(target.String(), strconv.Itoa(p.cfg.Port))
-	dialResultCh := make(chan error, 1)
-	go func() {
-		conn, derr := dialer.DialContext(probeCtx, network, dst)
-		if derr == nil && conn != nil {
-			_ = conn.Close()
-		}
-		dialResultCh <- derr
-	}()
+	onSent := func(pend *engine.Pending) {
+		attempted.Store(true)
+		pend.MarkSent(p.cfg.Engine.Now())
+	}
+	attempt := startTCPAttempt(ctx, fam, p.sourceFor(fam), target, p.cfg.Port, ttl, p.cfg.Timeout, register, onSent)
+	setupIn := attempt.setupCh
+	dialResultCh := attempt.resultCh
+	cancel := attempt.cancel
 
 	timer := time.NewTimer(p.cfg.Timeout)
 	defer timer.Stop()

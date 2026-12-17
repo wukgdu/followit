@@ -627,7 +627,7 @@ func TestProbeTCPFlows(t *testing.T) {
 		var bindCalls atomic.Int32
 		bindEphemeralFunc = func(fam engine.Family, src net.IP, c syscall.RawConn) (int, error) {
 			if bindCalls.Add(1) == 1 {
-				return 0, syscall.EADDRINUSE
+				return 0, testBindInUseErr()
 			}
 			return oldBind(fam, src, c)
 		}

@@ -283,14 +283,17 @@ are matched through protocol-specific indexes rather than linear scans:
   destination port and target. Port Unreachable is only treated as arrival
   when the responder is the target. Released destination ports are quarantined
   before reuse.
-- **TCP**: inside the dialer's `Control` callback the probe binds its socket
-  to the source IP (or wildcard) with port 0, reads the OS-assigned local
-  source port via `getsockname`, registers the pending probe under the
-  `(quoted src port, dst port, target IP)` tuple, and only then lets Go's
-  non-blocking `connect` begin. Source ports therefore come from the same
+- **TCP**: each probe binds its socket to the source IP (or wildcard) with
+  port 0, reads the OS-assigned local source port via `getsockname`, registers
+  the pending probe under the `(quoted src port, dst port, target IP)` tuple,
+  and only then begins `connect`. Source ports therefore come from the same
   kernel ephemeral allocator as normal outbound sockets instead of a fixed
-  40000–60000 pool. Retryable bind failures (`EADDRINUSE`, Windows
-  `WSAEACCES` from excluded/reserved ranges) or an engine port/tuple collision
+  40000–60000 pool. On Unix/macOS this happens inside `net.Dialer.Control`
+  before Go's non-blocking connect/poll; on Windows a manually created winsock
+  socket uses a blocking connect per attempt (Go's ConnectEx path rebinds
+  sockets already bound in Control), with cancellation closing the socket.
+  Retryable bind failures (`EADDRINUSE`, Windows `WSAEACCES` from
+  excluded/reserved ranges) or an engine port/tuple collision
   (`ErrTCPPortInUse`) open a fresh socket for the next attempt (up to 32
   attempts). Connect success or RST means destination; other connect errors
   keep the pending entry alive so the shared ICMP receiver can deliver Time
