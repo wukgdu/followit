@@ -145,20 +145,23 @@ make goreleaser         # 使用 GoReleaser 发布，产物在 dist/
   ./scripts/release-notes.sh v0.2.0 /tmp/followit-release-notes.md
   make goreleaser GORELEASER_FLAGS="--release-notes=/tmp/followit-release-notes.md"
   ```
-- 推送 `v*` tag 会触发 `.github/workflows/ci.yml` 中的 `release` job；它通过
-  `needs: [linux, macos, windows, cross-compile, integration]` 依赖所有 CI
-  job，只有全部成功才执行发布（并限制 `startsWith(github.ref, 'refs/tags/v')`）。
-  该 job 在 `ubuntu-latest` 上用 GoReleaser v2 执行 `release --clean`，使用
-  `go.mod` 中的 Go 版本、`fetch-depth: 0`、job 级 `contents: write` 权限和内置
-  `GITHUB_TOKEN`，发布归档与 `checksums.txt` 到 GitHub Release。发布前还会运行
-  `scripts/release-notes.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/followit-release-notes.md"`
-  从 `CHANGELOG.md` 提取对应版本段落（如 `## [0.2.0]`），通过
-  `--release-notes` 作为 GitHub Release 正文，替代 GoReleaser 默认的 git commit
-  changelog；找不到对应版本或内容为空会让 release job 失败：
+- CI 只在 push 到 `main` 和 pull_request 时运行测试；推送 `v*` tag 触发独立的
+  Release workflow（`.github/workflows/release.yml`），只执行发布 job，不重复跑
+  测试套件。Release workflow 不会自行检查 CI 状态，因此应先 push `main`，等 CI
+  通过后再 push 版本 tag：
   ```bash
+  git push origin main
+  # 等待该提交的 CI workflow 全部成功
   git tag -a v0.2.0 -m "followit v0.2.0"
   git push origin v0.2.0
   ```
+  发布 job 在 `ubuntu-latest` 上用 GoReleaser v2 执行 `release --clean`，使用
+  `go.mod` 中的 Go 版本、`fetch-depth: 0`、`contents: write` 权限和内置
+  `GITHUB_TOKEN`，发布归档与 `checksums.txt` 到 GitHub Release。发布前运行
+  `scripts/release-notes.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/followit-release-notes.md"`
+  从 `CHANGELOG.md` 提取对应版本段落（如 `## [0.2.0]`），通过
+  `--release-notes` 作为 GitHub Release 正文，替代 GoReleaser 默认的 git commit
+  changelog；找不到对应版本或内容为空会让 release job 失败。
 
 
 `make test-integration` 运行 `scripts/integration.sh`：在实验网络命名空间内

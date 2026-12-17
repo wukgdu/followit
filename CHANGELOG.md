@@ -4,6 +4,16 @@ All notable changes to followit are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Split release tooling into a separate tag-triggered
+  `.github/workflows/release.yml` workflow; CI tests now run only on `main`
+  pushes and pull requests, so pushing a version tag no longer reruns the
+  entire test matrix. The release workflow does not verify CI status by
+  itself; push `main`, wait for CI, then push the tag.
+
 ## [0.2.0] - 2026-12-17
 
 ### Fixed

@@ -47,12 +47,13 @@ or `make release VERSION=v0.2.0`; artifacts are written to the git-ignored
 `make goreleaser` runs `goreleaser release --clean` using `.goreleaser.yml` and
 also writes to `dist/` (use `make goreleaser GORELEASER_FLAGS="--snapshot"` for
 an unpublished local snapshot); a real release expects a clean tagged work tree
-and `GITHUB_TOKEN`. Pushing a `v*` tag runs the `release` job in
-`.github/workflows/ci.yml` after all CI jobs (`linux`, `macos`, `windows`,
-`cross-compile`, `integration`) pass, publishing the GitHub release and
-checksums automatically. The release job runs `scripts/release-notes.sh` to
-extract the version section from `CHANGELOG.md` and passes it to GoReleaser
-with `--release-notes`, so update `CHANGELOG.md` before tagging a release.
+and `GITHUB_TOKEN`. CI runs on pushes to `main` and pull requests. Pushing a
+`v*` tag triggers the separate `.github/workflows/release.yml` workflow (release
+only; it does not re-run tests or independently verify CI status), so push
+`main`, wait for CI to pass, then push the tag. The release job runs
+`scripts/release-notes.sh` to extract the version section from `CHANGELOG.md`
+and passes it to GoReleaser with `--release-notes`, so update `CHANGELOG.md`
+before tagging a release.
 
 ## CI expectations
 

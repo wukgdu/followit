@@ -4,7 +4,6 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
 
 permissions:
@@ -91,32 +90,3 @@ jobs:
       - name: Integration tests (skip automatically without privileges)
         working-directory: ${{ github.workspace }}
         run: sudo env "PATH=$PATH" bash "$PWD/scripts/integration.sh"
-
-  release:
-    name: Release (GoReleaser)
-    needs: [linux, macos, windows, cross-compile, integration]
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Extract release notes from CHANGELOG.md
-        shell: bash
-        env:
-          TAG_NAME: ${{ github.ref_name }}
-        run: ./scripts/release-notes.sh "$TAG_NAME" "$RUNNER_TEMP/followit-release-notes.md"
-      - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v7
-        with:
-          distribution: goreleaser
-          version: '~> v2'
-          args: release --clean --release-notes=${{ runner.temp }}/followit-release-notes.md
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

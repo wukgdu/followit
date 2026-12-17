@@ -424,27 +424,29 @@ git tag -a v0.2.0 -m "followit v0.2.0"
 make goreleaser
 ```
 
-Pushing a version tag (`v*`) also triggers the `release` job in
-`.github/workflows/ci.yml`; it depends on all CI jobs (`linux`, `macos`,
-`windows`, `cross-compile`, `integration`) and only runs if every one succeeds
-(`needs`, guard `startsWith(github.ref, 'refs/tags/v')`). The job runs
-GoReleaser v2 with `release --clean` on `ubuntu-latest`, uses the Go version
-from `go.mod`, fetches full git history for changelog/tag metadata, has
-job-level `contents: write` permission, and publishes the GitHub release with
-the configured archives and `checksums.txt` using the built-in
+CI runs on pushes to `main` and pull requests. Pushing a version tag (`v*`)
+triggers a separate Release workflow (`.github/workflows/release.yml`) that only
+runs the release job and does not re-run the test suite. The release workflow
+does not independently check CI status, so push `main`, wait for CI to pass,
+and then push the version tag:
+
+```bash
+git push origin main
+# wait for the CI workflow to succeed for this commit
+git tag -a v0.2.0 -m "followit v0.2.0"
+git push origin v0.2.0
+```
+
+The release job runs GoReleaser v2 with `release --clean` on `ubuntu-latest`,
+uses the Go version from `go.mod`, fetches full git history for changelog/tag
+metadata, has `contents: write` permission, and publishes the GitHub release
+with the configured archives and `checksums.txt` using the built-in
 `GITHUB_TOKEN`. Before GoReleaser runs, the job executes
 `scripts/release-notes.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/followit-release-notes.md"`
 to extract the matching version section from `CHANGELOG.md` (for example
 `## [0.2.0]`) and passes it via `--release-notes`, so the GitHub Release body
 contains the curated changelog section instead of GoReleaser's default
 commit-based changelog; a missing or empty section fails the release job.
-
-Push the version tag to trigger the release:
-
-```bash
-git tag -a v0.2.0 -m "followit v0.2.0"
-git push origin v0.2.0
-```
 
 `make goreleaser` runs `goreleaser release --clean` and appends
 `GORELEASER_FLAGS` when provided. It requires GoReleaser to be installed
