@@ -17,7 +17,8 @@ makes third-party HTTP requests.
   interactive single-target MTR TUI.
 - Privacy-first: no ASN/GeoIP/WHOIS enrichment, no telemetry, no update checks.
   Reverse DNS is the only optional lookup and is **off by default**.
-- Platforms: Linux is the primary, fully tested platform; macOS is supported;
+- Platforms: Linux is the primary, fully tested platform; macOS is supported
+  and its CI loopback ICMP/UDP/TCP/MTR integration tests pass (needs sudo);
   Windows 10+ builds and passes unit tests plus CI loopback ICMP/TCP
   real-socket tests; UDP loopback and full-path probing remain
   experimental/unverified. Windows 7/8 are not supported by the required Go
@@ -372,7 +373,7 @@ extension headers. Malformed/truncated packets are ignored and fuzzed.
   |---|---|---|---|
   | Library + CLI build | ✅ | ✅ | ✅ |
   | Unit tests | ✅ (CI) | ✅ (CI) | ✅ pure-logic tests (CI) |
-  | Real probing | ✅ full, tested incl. 2-hop netns | ✅ expected (needs sudo); CI loopback integration added in the macOS job | ⚠️ experimental: CI loopback ICMP/TCP pass; UDP loopback skipped/unverified; full-path probing unverified |
+  | Real probing | ✅ full, tested incl. 2-hop netns | ✅ loopback integration passes in CI (needs sudo); full-path/netns probing not run in CI | ⚠️ experimental: CI loopback ICMP/TCP pass; UDP loopback skipped/unverified; full-path probing unverified |
   | TUI | ✅ | ✅ expected | ✅ builds; behavior best-effort |
 
 - IPv6 quoted packets that are non-first fragments cannot expose transport
@@ -392,7 +393,7 @@ make cover                    # coverage summary
 go test -fuzz=FuzzExtractQuoted ./internal/engine -fuzztime=10s
 make test-integration         # Linux loopback + 2-hop netns tests (unshare -rn or root)
 make release                  # cross-build release archives + checksums into dist/
-./scripts/release.sh v0.1.1   # or pass an explicit version
+./scripts/release.sh v0.2.0   # or pass an explicit version
 make goreleaser               # run GoReleaser (release --clean) using .goreleaser.yml
 ```
 
@@ -419,7 +420,7 @@ make goreleaser GORELEASER_FLAGS="--snapshot"
 
 # Full local release from a clean tagged checkout; requires GITHUB_TOKEN in the
 # environment for publishing the GitHub release:
-git tag -a v0.1.1 -m "followit v0.1.1"
+git tag -a v0.2.0 -m "followit v0.2.0"
 make goreleaser
 ```
 
@@ -434,15 +435,15 @@ the configured archives and `checksums.txt` using the built-in
 `GITHUB_TOKEN`. Before GoReleaser runs, the job executes
 `scripts/release-notes.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/followit-release-notes.md"`
 to extract the matching version section from `CHANGELOG.md` (for example
-`## [0.1.1]`) and passes it via `--release-notes`, so the GitHub Release body
+`## [0.2.0]`) and passes it via `--release-notes`, so the GitHub Release body
 contains the curated changelog section instead of GoReleaser's default
 commit-based changelog; a missing or empty section fails the release job.
 
 Push the version tag to trigger the release:
 
 ```bash
-git tag -a v0.1.1 -m "followit v0.1.1"
-git push origin v0.1.1
+git tag -a v0.2.0 -m "followit v0.2.0"
+git push origin v0.2.0
 ```
 
 `make goreleaser` runs `goreleaser release --clean` and appends
@@ -455,7 +456,7 @@ or a local `dist/` bundle is preferred. For a local GoReleaser release with
 the curated changelog body, extract the notes first and pass the flag:
 
 ```bash
-./scripts/release-notes.sh v0.1.1 /tmp/followit-release-notes.md
+./scripts/release-notes.sh v0.2.0 /tmp/followit-release-notes.md
 make goreleaser GORELEASER_FLAGS="--release-notes=/tmp/followit-release-notes.md"
 ```
 
@@ -476,8 +477,9 @@ sudo env "PATH=$PATH" go test -tags integration -v -count=1 -timeout 180s \
   -run '^TestIntegration(Loopback|ConcurrentTraces)' .
 ```
 
-Raw sockets on macOS require root; if the runner lacks privileges or support,
-the tests skip with the OS error instead of falsely passing.
+Raw sockets on macOS require root; these loopback tests pass on the macOS CI
+runner. If a local runner lacks privileges or support, the tests skip with the
+OS error instead of falsely passing.
 
 Windows real-socket integration tests live in
 `integration_windows_test.go` behind `//go:build integration && windows`.

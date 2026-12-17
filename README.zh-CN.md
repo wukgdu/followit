@@ -92,7 +92,7 @@ v1 仅使用 raw ICMP socket：
   sudo ln -s /path/to/followit /usr/local/bin/followit
   sudo followit 1.1.1.1
   ```
-- macOS：`sudo`
+- macOS：`sudo`（CI loopback 真实 socket 集成测试已通过）
 - Windows 10 及以上：管理员终端（实验性：CI loopback ICMP/TCP 已通过，UDP loopback 跳过/未验证，完整路径探测未验证；项目要求的 Go 1.26+ 工具链不支持 Windows 7/8）
 
 无权限时库返回包装了 `ErrPermission` 的错误，CLI 打印 `sudo`/`setcap`
@@ -142,7 +142,7 @@ make goreleaser         # 使用 GoReleaser 发布，产物在 dist/
   可用 `GORELEASER=/path/to/goreleaser` 指定路径。本地想让 Release 正文使用
   `CHANGELOG.md` 对应版本内容：
   ```bash
-  ./scripts/release-notes.sh v0.1.1 /tmp/followit-release-notes.md
+  ./scripts/release-notes.sh v0.2.0 /tmp/followit-release-notes.md
   make goreleaser GORELEASER_FLAGS="--release-notes=/tmp/followit-release-notes.md"
   ```
 - 推送 `v*` tag 会触发 `.github/workflows/ci.yml` 中的 `release` job；它通过
@@ -152,12 +152,12 @@ make goreleaser         # 使用 GoReleaser 发布，产物在 dist/
   `go.mod` 中的 Go 版本、`fetch-depth: 0`、job 级 `contents: write` 权限和内置
   `GITHUB_TOKEN`，发布归档与 `checksums.txt` 到 GitHub Release。发布前还会运行
   `scripts/release-notes.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/followit-release-notes.md"`
-  从 `CHANGELOG.md` 提取对应版本段落（如 `## [0.1.1]`），通过
+  从 `CHANGELOG.md` 提取对应版本段落（如 `## [0.2.0]`），通过
   `--release-notes` 作为 GitHub Release 正文，替代 GoReleaser 默认的 git commit
   changelog；找不到对应版本或内容为空会让 release job 失败：
   ```bash
-  git tag -a v0.1.1 -m "followit v0.1.1"
-  git push origin v0.1.1
+  git tag -a v0.2.0 -m "followit v0.2.0"
+  git push origin v0.2.0
   ```
 
 
@@ -173,8 +173,8 @@ sudo env "PATH=$PATH" go test -tags integration -v -count=1 -timeout 180s \
   -run '^TestIntegration(Loopback|ConcurrentTraces)' .
 ```
 
-macOS 的 raw socket 需要 root；若 runner 缺少权限或支持，测试会带 OS 错误
-信息 skip，而不是假通过。
+macOS 的 raw socket 需要 root；这些 loopback 测试已在 macOS CI runner 上通过。
+本地若缺少权限或支持，测试会带 OS 错误信息 skip，而不是假通过。
 
 Windows 真实 socket 集成测试位于 `integration_windows_test.go`（构建标签
 `integration && windows`），由 `.github/workflows/ci.yml` 的 `windows` job
