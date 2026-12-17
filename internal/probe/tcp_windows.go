@@ -9,6 +9,7 @@ import (
 	"os"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/wukgdu/followit/internal/engine"
 	"golang.org/x/sys/windows"
@@ -53,6 +54,36 @@ func windowsSockaddr(fam engine.Family, ip net.IP, port int) (windows.Sockaddr, 
 	default:
 		return nil, errors.New("followit: unsupported address family")
 	}
+}
+
+// tuneWindowsLoopbackConnect requests the Windows 10 1709+ TCP option that
+// disables SYN retransmissions for an unreachable loopback port, so a closed
+// 127.0.0.1/[::1] port fails with WSAECONNREFUSED promptly instead of waiting
+// roughly two seconds (which would exceed a 1s MTR probe timeout).
+func tuneWindowsLoopbackConnect(h windows.Handle) {
+	major, _, build := windows.RtlGetNtVersionNumbers()
+	if major < 10 || build < 16299 {
+		return
+	}
+	const sioTCPInitialRTO = windows.IOC_IN | windows.IOC_VENDOR | 17
+	// TCP_INITIAL_RTO_PARAMETERS: unspecified RTT, no SYN retransmissions.
+	params := struct {
+		rtt                   uint16
+		maxSynRetransmissions uint8
+		pad                   uint8
+	}{rtt: 0xffff, maxSynRetransmissions: 0xfe}
+	var out uint32
+	_ = windows.WSAIoctl(
+		h,
+		sioTCPInitialRTO,
+		(*byte)(unsafe.Pointer(&params)),
+		uint32(unsafe.Sizeof(params)),
+		nil,
+		0,
+		&out,
+		nil,
+		0,
+	)
 }
 
 // startTCPAttempt implements the port-0 bind + getsockname + pre-connect
@@ -143,6 +174,9 @@ func startTCPAttempt(
 		if err != nil {
 			resultCh <- err
 			return
+		}
+		if target.IsLoopback() {
+			tuneWindowsLoopbackConnect(h)
 		}
 		if err := windows.Connect(h, sa); err != nil {
 			if ctxErr := probeCtx.Err(); ctxErr != nil {

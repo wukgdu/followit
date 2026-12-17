@@ -15,7 +15,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
   before connect starts, and retry with a fresh socket on `EADDRINUSE`,
   Windows `WSAEACCES` (excluded/reserved ranges), or per-engine port
   quarantine conflicts; the fixed 40000–60000 allocator is removed and
-  released source ports remain quarantined per engine.
+  released source ports remain quarantined per engine. On Windows loopback
+  targets the fast-fail TCP RTO option is enabled so a closed loopback port is
+  reported promptly as refused instead of timing out.
 - ICMP Echo Reply validation now requires a per-engine random 4-byte payload
   token instead of the fixed magic, making accidental cross-engine matching
   negligible even if 16-bit Echo IDs collide. The monotonically increasing

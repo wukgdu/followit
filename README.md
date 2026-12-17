@@ -18,12 +18,16 @@ makes third-party HTTP requests.
 - Privacy-first: no ASN/GeoIP/WHOIS enrichment, no telemetry, no update checks.
   Reverse DNS is the only optional lookup and is **off by default**.
 - Platforms: Linux is the primary, fully tested platform; macOS is supported;
-  Windows builds and passes unit tests plus CI loopback ICMP/TCP real-socket
-  tests; UDP loopback and full-path probing remain experimental/unverified.
+  Windows 10+ builds and passes unit tests plus CI loopback ICMP/TCP
+  real-socket tests; UDP loopback and full-path probing remain
+  experimental/unverified. Windows 7/8 are not supported by the required Go
+  toolchain.
 
 ## Installation
 
-Install with Go (Go 1.26 or newer; the exact minimum is in `go.mod`):
+Install with Go (Go 1.26 or newer; the exact minimum is in `go.mod`). The
+required Go 1.26+ toolchain supports Windows 10 or later; Windows 7/8 are not
+supported.
 
 ```bash
 go install github.com/wukgdu/followit/cmd/followit@latest
@@ -75,7 +79,8 @@ go build -o followit ./cmd/followit
   sudo followit 1.1.1.1
   ```
 - **macOS**: run with `sudo`.
-- **Windows**: run from an elevated (Administrator) terminal.
+- **Windows 10+**: run from an elevated (Administrator) terminal (Windows 7/8
+  are not supported by the Go 1.26+ toolchain).
 
 Without permission the library returns an error wrapping
 `followit.ErrPermission` and the CLI prints a readable message with the
@@ -360,7 +365,8 @@ extension headers. Malformed/truncated packets are ignored and fuzzed.
   success/RST does not. When troubleshooting behind such middleboxes, compare
   with ICMP mode / a direct path and be cautious about attributing extra
   timeouts or loss to the remote path.
-- **Platform support matrix**:
+- **Platform support matrix** (Windows support targets Windows 10 or later;
+  Windows 7/8 are not supported by the required Go toolchain):
 
   | | Linux | macOS | Windows |
   |---|---|---|---|
