@@ -470,17 +470,27 @@ func TestParseMTRArgsModesCyclesAndAliases(t *testing.T) {
 func TestHelpAndUsageContent(t *testing.T) {
 	var b bytes.Buffer
 	usageGeneral(&b)
-	for _, want := range []string{"followit ping", "followit trace", "followit mtr", "followit version", "followit help", "Ping flags:", "Trace flags:", "MTR flags", "--report", "--stream", "--tui", "Flags must precede targets"} {
+	for _, want := range []string{"followit ping", "followit trace", "followit mtr", "followit version", "followit help", "Trace/MTR common flags:", "Ping flags:", "Trace flags:", "MTR flags", "--report", "--stream", "--tui", "Flags must precede targets"} {
 		if !strings.Contains(b.String(), want) {
 			t.Fatalf("general usage missing %q", want)
 		}
 	}
+	if strings.Contains(b.String(), "Common flags:") {
+		t.Fatalf("general usage still has ambiguous Common flags heading:\n%s", b.String())
+	}
+	general := b.String()
+	if mtrIdx, pingIdx := strings.Index(general, "MTR flags:"), strings.Index(general, "Ping flags:"); mtrIdx < 0 || pingIdx < mtrIdx {
+		t.Fatalf("general usage should list Ping flags after MTR flags:\n%s", general)
+	}
 	b.Reset()
 	usagePing(&b)
-	for _, want := range []string{"followit ping", "-c, --count", "-i, --interval", "-w, --timeout", "-4, --ipv4", "-6, --ipv6", "--source", "--payload-size", "-h, --help"} {
+	for _, want := range []string{"followit ping", "-c, --count", "-i, --interval", "-w, --timeout", "-4, --ipv4", "-6, --ipv6", "--source", "--payload-size", "-h, --help", "Only the"} {
 		if !strings.Contains(b.String(), want) {
 			t.Fatalf("ping usage missing %q", want)
 		}
+	}
+	if strings.Contains(b.String(), "--sequential") || strings.Contains(b.String(), "--rdns") {
+		t.Fatalf("ping usage should not list unsupported trace/MTR flags:\n%s", b.String())
 	}
 	b.Reset()
 	usageTrace(&b)

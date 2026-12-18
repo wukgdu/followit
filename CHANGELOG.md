@@ -4,6 +4,16 @@ All notable changes to followit are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- CLI help now labels the shared trace/MTR flags as `Trace/MTR common flags`
+  and lists the complete ping flag set in general help, so `ping` no longer
+  appears to accept unsupported flags such as `--sequential`, `-p`, `-m`,
+  `-q`, `-P`, `--parallel`, or `--rdns`. Updated the general help description
+  and README tagline to include ping.
+
 ## [0.3.0] - 2026-12-18
 
 ### Added

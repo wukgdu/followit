@@ -17,7 +17,8 @@
   `FormatTrace`、`FormatTraceHop`、`FormatMTR`、`FormatMTRString`。
 - CLI 新增 `followit ping [flags] <target>`：ICMP/ICMPv6 Echo，单目标，默认
   持续发送直到中断，`-c` 指定次数、`-i` 设置间隔、`-w` 设置单次超时，输出
-  每次回复/超时和最终统计（丢包率、min/avg/max RTT）；库示例见
+  每次回复/超时和最终统计（丢包率、min/avg/max RTT）；仅接受 Ping flags
+  （不支持 trace/mtr 的 `--sequential`、`--rdns` 等参数）；库示例见
   `examples/ping/main.go`。
 - Trace 支持 `--stream`（单目标）：按 TTL 升序，每跳探测完成后输出一行，
   该跳的多次 probe（host/RTT、`*`、`!E`）放在同一行（高 TTL 先返回会等待低

@@ -2,7 +2,7 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-**Follow the path — traceroute & MTR in pure Go.**
+**Follow the path — traceroute, MTR & ping in pure Go.**
 
 `followit` is a pure-Go traceroute, MTR and ICMP ping tool, provided both as an
 embeddable Go library and as a CLI with a terminal UI (Bubble Tea v2). It sends
@@ -138,7 +138,7 @@ followit version
 followit help [command]
 ```
 
-### Common flags
+### Trace and MTR common flags
 
 | Flag | Default | Description |
 |---|---|---|
@@ -159,26 +159,6 @@ followit help [command]
 
 Only `-flag` / `--flag` / `-flag=value` forms are supported for booleans (no
 `-flag true`), per Go's standard `flag` package.
-
-### Ping flags
-
-| Flag | Default | Description |
-|---|---|---|
-| `-c, --count int` | `0` (until interrupted) | number of ICMP Echo requests; `0` runs until `SIGINT`/`SIGTERM` |
-| `-i, --interval duration` | `1s` | wait between request sends |
-| `-w, --timeout duration` | `3s` | per-reply timeout |
-| `-4, --ipv4` | off | force IPv4 |
-| `-6, --ipv6` | off | force IPv6 (mutually exclusive with `-4`) |
-| `--source string` | empty | optional local source IP literal; its family must match the target |
-| `--payload-size int` | `56` | ICMP Echo data bytes (minimum 8: 4-byte key + 4-byte per-engine token) |
-| `-h, --help` | | show help |
-
-`followit ping` accepts one target and sends ICMP/ICMPv6 Echo requests on the
-configured interval without waiting for the previous timeout before scheduling
-the next request. Each reply or timeout is printed as it completes, followed by
-a summary with transmitted/received counts, loss percentage, and RTT
-min/avg/max. Like standard ping, it exits with code `1` when no reply was
-received; interruption (`Ctrl+C`) prints the summary so far.
 
 ### Trace flags
 
@@ -223,6 +203,28 @@ the TUI; `--report` prints a final table (default 10 cycles unless `-c` is
 given); `--stream` prints each completed cycle; multiple targets always use
 report mode; `--tui` and `--stream` reject multiple targets with exit code `2`.
 Non-TTY single-target `mtr` without flags also uses report mode with 10 cycles.
+
+### Ping flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `-c, --count int` | `0` (until interrupted) | number of ICMP Echo requests; `0` runs until `SIGINT`/`SIGTERM` |
+| `-i, --interval duration` | `1s` | wait between request sends |
+| `-w, --timeout duration` | `3s` | per-reply timeout |
+| `-4, --ipv4` | off | force IPv4 |
+| `-6, --ipv6` | off | force IPv6 (mutually exclusive with `-4`) |
+| `--source string` | empty | optional local source IP literal; its family must match the target |
+| `--payload-size int` | `56` | ICMP Echo data bytes (minimum 8: 4-byte key + 4-byte per-engine token) |
+| `-h, --help` | | show help |
+
+`followit ping` accepts one target and only the flags in the table above;
+trace/MTR flags such as `-p`, `-m`, `-f`, `-q`, `-P`, `--parallel`,
+`--sequential`, and `--rdns` are not valid for ping. It sends ICMP/ICMPv6 Echo
+requests on the configured interval without waiting for the previous timeout
+before scheduling the next request. Each reply or timeout is printed as it
+completes, followed by a summary with transmitted/received counts, loss
+percentage, and RTT min/avg/max. Like standard ping, it exits with code `1`
+when no reply was received; interruption (`Ctrl+C`) prints the summary so far.
 
 ### Exit codes
 

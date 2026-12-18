@@ -115,8 +115,8 @@ func registerCommon(fs *flag.FlagSet, defaultQueries int, defaultTimeout time.Du
 	return cf
 }
 
-func commonUsage() string {
-	return `Common flags:
+func traceMTRCommonUsage() string {
+	return `Trace/MTR common flags:
   -p, --protocol string    probe protocol: icmp | udp | tcp (default "icmp")
   -4, --ipv4               force IPv4
   -6, --ipv6               force IPv6 (mutually exclusive with -4/--ipv4)
@@ -134,8 +134,21 @@ func commonUsage() string {
 `
 }
 
+func pingFlagsUsage() string {
+	return `Ping flags:
+  -c, --count int         echo requests to send (default 0 = until interrupted)
+  -i, --interval duration wait between echo requests (default 1s)
+  -w, --timeout duration  per-reply timeout (default 3s)
+  -4, --ipv4              force IPv4
+  -6, --ipv6              force IPv6 (mutually exclusive with -4/--ipv4)
+      --source string     optional local source IP literal
+      --payload-size int  ICMP Echo data bytes (default 56, minimum 8)
+  -h, --help              show this help
+`
+}
+
 func usageGeneral(w io.Writer) {
-	fmt.Fprint(w, `followit — traceroute & MTR in pure Go
+	fmt.Fprint(w, `followit — traceroute, MTR & ping in pure Go
 
 Usage:
   followit [flags] <target> [target...]        traceroute (same as "followit trace")
@@ -149,11 +162,7 @@ Flags must precede targets. Use "--" before a target that starts with "-".
 Raw ICMP sockets require root/administrator privileges or CAP_NET_RAW
 (Linux: sudo setcap cap_net_raw+ep $(which followit)).
 
-`+commonUsage()+`
-Ping flags:
-  -c, --count int         echo requests to send (default 0 = until interrupted)
-  -i, --interval duration wait between echo requests (default 1s)
-
+`+traceMTRCommonUsage()+`
 Trace flags:
       --stream           print one line per hop in TTL order as hops complete (single target only)
       --tui              force the interactive trace TUI (single target, requires a TTY)
@@ -164,7 +173,8 @@ MTR flags:
       --report           print a final report after the configured cycles
       --stream           print one report per cycle (single target only)
       --tui              force the interactive TUI (single target, requires a TTY)
-`)
+
+`+pingFlagsUsage())
 }
 
 func usagePing(w io.Writer) {
@@ -172,18 +182,10 @@ func usagePing(w io.Writer) {
   followit ping [flags] <target>
 
 Send ICMP/ICMPv6 Echo requests to one target. By default it runs until
-interrupted; use -c/--count to send a fixed number of requests.
+interrupted; use -c/--count to send a fixed number of requests. Only the
+Ping flags below are accepted; trace/MTR flags are not valid for ping.
 
-Ping flags:
-  -c, --count int         echo requests to send (default 0 = until interrupted)
-  -i, --interval duration wait between echo requests (default 1s)
-  -w, --timeout duration  per-reply timeout (default 3s)
-  -4, --ipv4              force IPv4
-  -6, --ipv6              force IPv6 (mutually exclusive with -4/--ipv4)
-      --source string     optional local source IP literal
-      --payload-size int  ICMP Echo data bytes (default 56, minimum 8)
-  -h, --help              show this help
-`)
+`+pingFlagsUsage())
 }
 
 func usageTrace(w io.Writer) {
@@ -193,7 +195,7 @@ func usageTrace(w io.Writer) {
 
 Trace the network path to each target. Results are printed in target order.
 
-`+commonUsage()+`
+`+traceMTRCommonUsage()+`
 Trace flags:
       --stream           print one line per hop in TTL order as hops complete (single target only)
       --tui              force the interactive trace TUI (single target, requires a TTY)
@@ -209,7 +211,7 @@ Bubble Tea TUI starts by default. --report prints a final table (default 10
 cycles when -c is not given); --stream prints one table per cycle. Multiple
 targets always use report mode.
 
-`+commonUsage()+`MTR flags:
+`+traceMTRCommonUsage()+`MTR flags:
   -c, --cycles int       cycles to run (TUI/stream default 0 = until canceled; report default 10)
   -i, --interval duration wait between cycles (default 1s)
       --report           print a final report after the configured cycles
