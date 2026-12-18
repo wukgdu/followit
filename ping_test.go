@@ -1,0 +1,174 @@
+package followit
+
+import (
+	"context"
+	"errors"
+	"net"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/wukgdu/followit/internal/probe"
+)
+
+func TestNormalizePingOptions(t *testing.T) {
+	opt, err := normalizePingOptions(PingOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opt.Count != 0 || opt.Interval != time.Second || opt.Timeout != 3*time.Second ||
+		opt.IPVersion != IPAny || opt.PayloadSize != 56 || opt.Source != "" {
+		t.Fatalf("defaults = %+v", opt)
+	}
+	exp, err := normalizePingOptions(PingOptions{
+		Count: 3, Interval: 250 * time.Millisecond, Timeout: 500 * time.Millisecond,
+		IPVersion: IPv6, PayloadSize: 12, Source: "::1",
+	})
+	if err != nil || exp.Count != 3 || exp.Interval != 250*time.Millisecond ||
+		exp.Timeout != 500*time.Millisecond || exp.IPVersion != IPv6 ||
+		exp.PayloadSize != 12 || exp.Source != "::1" {
+		t.Fatalf("explicit = %+v, %v", exp, err)
+	}
+	for _, bad := range []PingOptions{
+		{Count: -1},
+		{Interval: -time.Second},
+		{Timeout: -time.Second},
+		{PayloadSize: 7},
+		{IPVersion: IPVersion(9)},
+		{Source: "not-an-ip"},
+		{Source: "127.0.0.1", IPVersion: IPv6},
+	} {
+		if _, err := normalizePingOptions(bad); !errors.Is(err, ErrInvalidArg) {
+			t.Fatalf("normalizePingOptions(%+v) err = %v", bad, err)
+		}
+	}
+}
+
+func TestPingFakeRuntimeCountStatsAndCallbacks(t *testing.T) {
+	var calls atomic.Int32
+	pr := &fakeProber{fn: func(ctx context.Context, ttl int) probe.Result {
+		if ttl != pingTTL {
+			return probe.Result{Outcome: probe.OutcomeError, Err: errors.New("unexpected TTL")}
+		}
+		if calls.Add(1) == 2 {
+			return probe.Result{Outcome: probe.OutcomeTimeout, Sent: true}
+		}
+		return probe.Result{
+			Outcome: probe.OutcomeDestination,
+			Addr:    net.ParseIP("127.0.0.1"),
+			RTT:     2 * time.Millisecond,
+			Sent:    true,
+		}
+	}}
+	tr := withFakeRuntime(t, pr, nil, nil)
+	var mu sync.Mutex
+	var replies []PingReply
+	resolved := 0
+	var resolvedAddr net.IP
+	res, err := Ping(context.Background(), "127.0.0.1", PingOptions{
+		Count:    3,
+		Interval: time.Millisecond,
+		Timeout:  time.Second,
+		OnResolved: func(addr net.IP) {
+			resolved++
+			resolvedAddr = addr
+		},
+		OnReply: func(reply PingReply) {
+			if resolved != 1 {
+				t.Errorf("OnReply called with resolved=%d", resolved)
+			}
+			mu.Lock()
+			replies = append(replies, reply)
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Err != nil || res.Target != "127.0.0.1" || res.Addr == nil || res.Addr.String() != "127.0.0.1" {
+		t.Fatalf("result = %+v", res)
+	}
+	if res.PayloadSize != 56 || res.Sent != 3 || res.Received != 2 || res.LossPct < 33 || res.LossPct > 34 {
+		t.Fatalf("stats = %+v", res)
+	}
+	if res.Min != 2*time.Millisecond || res.Max != 2*time.Millisecond || res.Avg != 2*time.Millisecond {
+		t.Fatalf("rtt stats = %+v", res)
+	}
+	if res.Started.IsZero() || res.Finished.Before(res.Started) {
+		t.Fatalf("timestamps = %+v / %+v", res.Started, res.Finished)
+	}
+	if resolved != 1 || resolvedAddr == nil || resolvedAddr.String() != "127.0.0.1" {
+		t.Fatalf("OnResolved calls/addr = %d/%v", resolved, resolvedAddr)
+	}
+	if tr.opens.Load() != 1 || tr.closes.Load() != 1 {
+		t.Fatalf("runtime open/close = %d/%d", tr.opens.Load(), tr.closes.Load())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(replies) != 3 {
+		t.Fatalf("replies = %+v", replies)
+	}
+	seqs := make(map[int]bool)
+	timeouts := 0
+	for _, reply := range replies {
+		seqs[reply.Seq] = true
+		if reply.Status == StatusTimeout {
+			timeouts++
+		} else if reply.Status != StatusDestination || reply.Addr == nil || reply.Addr.String() != "127.0.0.1" {
+			t.Fatalf("reply = %+v", reply)
+		}
+	}
+	if len(seqs) != 3 || !seqs[1] || !seqs[2] || !seqs[3] || timeouts != 1 {
+		t.Fatalf("reply sequences/timeouts = %v/%d", seqs, timeouts)
+	}
+}
+
+func TestPingFakeRuntimeCancelAndTargetErrors(t *testing.T) {
+	pr := &fakeProber{fn: func(ctx context.Context, ttl int) probe.Result {
+		return probe.Result{
+			Outcome: probe.OutcomeDestination,
+			Addr:    net.ParseIP("127.0.0.1"),
+			RTT:     time.Millisecond,
+			Sent:    true,
+		}
+	}}
+	// Canceling from OnReply stops the continuous run promptly with partial stats.
+	tr := withFakeRuntime(t, pr, nil, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	var replies atomic.Int32
+	res, err := Ping(ctx, "127.0.0.1", PingOptions{
+		Interval: time.Hour,
+		OnReply: func(PingReply) {
+			replies.Add(1)
+			cancel()
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(res.Err, context.Canceled) || res.Sent != 1 || res.Received != 1 || replies.Load() != 1 {
+		t.Fatalf("canceled result = %+v, replies=%d", res, replies.Load())
+	}
+	if tr.closes.Load() != 1 {
+		t.Fatalf("runtime closes = %d", tr.closes.Load())
+	}
+
+	// Resolution error is reported in the result without opening probes.
+	withFakeRuntime(t, pr, nil, nil)
+	res, err = Ping(context.Background(), "::1", PingOptions{IPVersion: IPv4, Count: 1})
+	if err != nil || res == nil || !errors.Is(res.Err, ErrNoAddress) || res.Sent != 0 {
+		t.Fatalf("resolution error result = %+v, err=%v", res, err)
+	}
+	// Empty target is rejected without opening a runtime.
+	res, err = Ping(context.Background(), "", PingOptions{})
+	if err != nil || res == nil || !errors.Is(res.Err, ErrNoAddress) {
+		t.Fatalf("empty target result = %+v, err=%v", res, err)
+	}
+	// Runtime initialization errors are returned directly.
+	openErr := errors.New("open failed")
+	withFakeRuntime(t, pr, openErr, nil)
+	if res, err := Ping(context.Background(), "127.0.0.1", PingOptions{Count: 1}); res != nil || !errors.Is(err, openErr) {
+		t.Fatalf("open error res=%+v err=%v", res, err)
+	}
+}

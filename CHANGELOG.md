@@ -8,6 +8,14 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `followit ping [flags] <target>` subcommand and public `Ping` /
+  `PingOptions` / `PingReply` / `PingResult` API: sends ICMP/ICMPv6 Echo
+  requests to one target (continuous by default, or `-c/--count`),
+  with `-i/--interval`, `-w/--timeout`, `-4/-6`, `--source`, and
+  `--payload-size`; prints per-reply/timeout lines and a transmitted/received/
+  loss/RTT min-avg-max summary. Like standard ping it exits with code `1`
+  when no reply is received, and Ctrl+C prints the summary so far. Added
+  `examples/ping/main.go` demonstrating the callback-based Ping API.
 - `trace --stream` (single target) prints a trace header and then one classic
   traceroute line per hop in ascending TTL order as each hop's probes finish,
   with all probes for that hop on the same line (using `FormatTraceHop`).

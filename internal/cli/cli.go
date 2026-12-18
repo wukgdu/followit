@@ -42,6 +42,8 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return 2
 	}
 	switch args[0] {
+	case "ping":
+		return runPing(ctx, args[1:], stdout, stderr)
 	case "trace":
 		return runTrace(ctx, args[1:], stdout, stderr)
 	case "mtr":
@@ -137,6 +139,7 @@ func usageGeneral(w io.Writer) {
 
 Usage:
   followit [flags] <target> [target...]        traceroute (same as "followit trace")
+  followit ping [flags] <target>               ICMP echo ping
   followit trace [flags] <target> [target...]  traceroute
   followit mtr [flags] <target> [target...]    MTR: TUI on a TTY for one target; --report/--stream text
   followit version                             print version
@@ -147,6 +150,10 @@ Raw ICMP sockets require root/administrator privileges or CAP_NET_RAW
 (Linux: sudo setcap cap_net_raw+ep $(which followit)).
 
 `+commonUsage()+`
+Ping flags:
+  -c, --count int         echo requests to send (default 0 = until interrupted)
+  -i, --interval duration wait between echo requests (default 1s)
+
 Trace flags:
       --stream           print one line per hop in TTL order as hops complete (single target only)
 
@@ -156,6 +163,25 @@ MTR flags:
       --report           print a final report after the configured cycles
       --stream           print one report per cycle (single target only)
       --tui              force the interactive TUI (single target, requires a TTY)
+`)
+}
+
+func usagePing(w io.Writer) {
+	fmt.Fprint(w, `Usage:
+  followit ping [flags] <target>
+
+Send ICMP/ICMPv6 Echo requests to one target. By default it runs until
+interrupted; use -c/--count to send a fixed number of requests.
+
+Ping flags:
+  -c, --count int         echo requests to send (default 0 = until interrupted)
+  -i, --interval duration wait between echo requests (default 1s)
+  -w, --timeout duration  per-reply timeout (default 3s)
+  -4, --ipv4              force IPv4
+  -6, --ipv6              force IPv6 (mutually exclusive with -4/--ipv4)
+      --source string     optional local source IP literal
+      --payload-size int  ICMP Echo data bytes (default 56, minimum 8)
+  -h, --help              show this help
 `)
 }
 
@@ -475,6 +501,203 @@ func runTrace(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	return 0
 }
 
+type pingConfig struct {
+	target string
+	opt    followit.PingOptions
+}
+
+func parsePingArgs(args []string) (pingConfig, bool, error) {
+	var cfg pingConfig
+	fs := flag.NewFlagSet("followit ping", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	count := 0
+	interval := time.Second
+	timeout := 3 * time.Second
+	var ipv4, ipv6 bool
+	source := ""
+	payloadSize := 56
+	registerIntAlias(fs, &count, 0, "c", "count")
+	registerDurationAlias(fs, &interval, time.Second, "i", "interval")
+	registerDurationAlias(fs, &timeout, 3*time.Second, "w", "timeout")
+	registerBoolAlias(fs, &ipv4, false, "4", "ipv4")
+	registerBoolAlias(fs, &ipv6, false, "6", "ipv6")
+	registerStringAlias(fs, &source, "", "source")
+	registerIntAlias(fs, &payloadSize, 56, "payload-size")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return cfg, true, nil
+		}
+		return cfg, false, err
+	}
+	targets, err := positionalTargets(fs, args)
+	if err != nil {
+		return cfg, false, err
+	}
+	if len(targets) == 0 {
+		return cfg, false, errors.New("missing target")
+	}
+	if len(targets) > 1 {
+		return cfg, false, errors.New("ping supports a single target only")
+	}
+	if ipv4 && ipv6 {
+		return cfg, false, fmt.Errorf("%w: -4/--ipv4 and -6/--ipv6 are mutually exclusive", followit.ErrInvalidArg)
+	}
+	if count < 0 {
+		return cfg, false, fmt.Errorf("%w: count must not be negative", followit.ErrInvalidArg)
+	}
+	if interval < 0 {
+		return cfg, false, fmt.Errorf("%w: interval must not be negative", followit.ErrInvalidArg)
+	}
+	if timeout < 0 {
+		return cfg, false, fmt.Errorf("%w: timeout must not be negative", followit.ErrInvalidArg)
+	}
+	if payloadSize > 0 && payloadSize < 8 {
+		return cfg, false, fmt.Errorf("%w: payload size must be at least 8 bytes", followit.ErrInvalidArg)
+	}
+	ipv := followit.IPAny
+	if ipv4 {
+		ipv = followit.IPv4
+	} else if ipv6 {
+		ipv = followit.IPv6
+	}
+	if source != "" {
+		src := net.ParseIP(source)
+		if src == nil {
+			return cfg, false, fmt.Errorf("%w: invalid source IP %q", followit.ErrInvalidArg, source)
+		}
+		srcV4 := src.To4() != nil
+		if ipv == followit.IPv4 && !srcV4 {
+			return cfg, false, fmt.Errorf("%w: IPv6 source address cannot be used with -4/--ipv4", followit.ErrInvalidArg)
+		}
+		if ipv == followit.IPv6 && srcV4 {
+			return cfg, false, fmt.Errorf("%w: IPv4 source address cannot be used with -6/--ipv6", followit.ErrInvalidArg)
+		}
+	}
+	cfg.target = targets[0]
+	cfg.opt = followit.PingOptions{
+		Count:       count,
+		Interval:    interval,
+		Timeout:     timeout,
+		IPVersion:   ipv,
+		PayloadSize: payloadSize,
+		Source:      source,
+	}
+	return cfg, false, nil
+}
+
+func pingMillis(d time.Duration) float64 {
+	return float64(d) / float64(time.Millisecond)
+}
+
+func writePingReply(w io.Writer, reply followit.PingReply, payloadSize int) {
+	switch reply.Status {
+	case followit.StatusDestination:
+		addr := "unknown"
+		if reply.Addr != nil {
+			addr = reply.Addr.String()
+		}
+		fmt.Fprintf(w, "%d bytes from %s: icmp_seq=%d time=%.3f ms\n",
+			payloadSize+8, addr, reply.Seq, pingMillis(reply.RTT))
+	case followit.StatusTimeout:
+		fmt.Fprintf(w, "Request timeout for icmp_seq %d\n", reply.Seq)
+	case followit.StatusHop:
+		addr := "unknown"
+		if reply.Addr != nil {
+			addr = reply.Addr.String()
+		}
+		fmt.Fprintf(w, "From %s: icmp_seq=%d Time to live exceeded\n", addr, reply.Seq)
+	case followit.StatusUnreachable:
+		addr := "unknown"
+		if reply.Addr != nil {
+			addr = reply.Addr.String()
+		}
+		fmt.Fprintf(w, "From %s: icmp_seq=%d Destination unreachable\n", addr, reply.Seq)
+	default:
+		if reply.Err != nil {
+			fmt.Fprintf(w, "Request error for icmp_seq %d: %v\n", reply.Seq, reply.Err)
+		} else {
+			fmt.Fprintf(w, "Request error for icmp_seq %d\n", reply.Seq)
+		}
+	}
+}
+
+func writePingSummary(w io.Writer, target string, r *followit.PingResult) {
+	if r == nil {
+		return
+	}
+	fmt.Fprintf(w, "\n--- %s ping statistics ---\n", target)
+	fmt.Fprintf(w, "%d packets transmitted, %d received, %.1f%% packet loss\n",
+		r.Sent, r.Received, r.LossPct)
+	if r.Received > 0 {
+		fmt.Fprintf(w, "rtt min/avg/max = %.3f/%.3f/%.3f ms\n",
+			pingMillis(r.Min), pingMillis(r.Avg), pingMillis(r.Max))
+	}
+}
+
+func runPing(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	cfg, help, err := parsePingArgs(args)
+	if help {
+		usagePing(stdout)
+		return 0
+	}
+	if err != nil {
+		return usageError(stderr, err, usagePing)
+	}
+	payloadSize := cfg.opt.PayloadSize
+	if payloadSize <= 0 {
+		payloadSize = 56
+	}
+	headerPrinted := false
+	printHeader := func(addr net.IP) {
+		if headerPrinted {
+			return
+		}
+		ip := ""
+		if addr != nil {
+			ip = fmt.Sprintf(" (%s)", addr.String())
+		}
+		fmt.Fprintf(stdout, "PING %s%s: %d data bytes\n", cfg.target, ip, payloadSize)
+		headerPrinted = true
+	}
+	cfg.opt.OnResolved = func(addr net.IP) {
+		printHeader(addr)
+	}
+	cfg.opt.OnReply = func(reply followit.PingReply) {
+		if !headerPrinted {
+			printHeader(nil)
+		}
+		writePingReply(stdout, reply, payloadSize)
+	}
+	result, err := followit.Ping(ctx, cfg.target, cfg.opt)
+	if err != nil {
+		printError(stderr, "", err)
+		if errors.Is(err, followit.ErrInvalidArg) {
+			return 2
+		}
+		return 1
+	}
+	if result == nil {
+		return 1
+	}
+	if result.Err != nil &&
+		!errors.Is(result.Err, context.Canceled) &&
+		!errors.Is(result.Err, context.DeadlineExceeded) {
+		printError(stderr, cfg.target, result.Err)
+		if errors.Is(result.Err, followit.ErrInvalidArg) {
+			return 2
+		}
+		return 1
+	}
+	if result.Sent > 0 || headerPrinted {
+		printHeader(result.Addr)
+		writePingSummary(stdout, cfg.target, result)
+	}
+	if result.Received == 0 {
+		return 1
+	}
+	return 0
+}
+
 type mtrConfig struct {
 	mode    string
 	targets []string
@@ -670,6 +893,8 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	switch args[0] {
+	case "ping":
+		usagePing(stdout)
 	case "trace":
 		usageTrace(stdout)
 	case "mtr":

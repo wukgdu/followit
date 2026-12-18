@@ -4,7 +4,7 @@
 
 > 英文文档 [README.md](README.md) 为主；本文件提供简要中文说明。
 
-**Follow the path — 纯 Go 实现的 traceroute 与 MTR 工具。**
+**Follow the path — 纯 Go 实现的 traceroute、MTR 与 ping 工具。**
 
 `followit` 既是可嵌入的 Go 库，也是带终端 TUI（Bubble Tea v2）的 CLI。
 它直接通过 raw socket 发送和接收 ICMP、UDP、TCP 探测包，不调用系统
@@ -13,8 +13,12 @@
 ## 特性
 
 - 公开根包 `github.com/wukgdu/followit`：`Trace`、`TraceStream`、
-  `TraceStreamReliable`、`MTR`、`MTRStream`、`MTRMonitor`、`FormatTrace`、
-  `FormatTraceHop`、`FormatMTR`、`FormatMTRString`。
+  `TraceStreamReliable`、`Ping`、`MTR`、`MTRStream`、`MTRMonitor`、
+  `FormatTrace`、`FormatTraceHop`、`FormatMTR`、`FormatMTRString`。
+- CLI 新增 `followit ping [flags] <target>`：ICMP/ICMPv6 Echo，单目标，默认
+  持续发送直到中断，`-c` 指定次数、`-i` 设置间隔、`-w` 设置单次超时，输出
+  每次回复/超时和最终统计（丢包率、min/avg/max RTT）；库示例见
+  `examples/ping/main.go`。
 - Trace 支持 `--stream`（单目标）：按 TTL 升序，每跳探测完成后输出一行，
   该跳的多次 probe（host/RTT、`*`、`!E`）放在同一行（高 TTL 先返回会等待低
   TTL，不会乱序）；默认仍在全部探测结束后输出经典按跳合并格式。
@@ -35,7 +39,7 @@
   Sent/Recv/Loss%/Last/Avg/Best/Worst/StDev 与多响应者。
 - 可选反向 DNS：**默认关闭**（关闭时不发任何 PTR 查询）；开启后异步查询、
   缓存合并（singleflight），不阻塞探测主路径。
-- CLI 基于标准库 `flag`：`trace`（默认）、`mtr`（`--report`/`--stream`/`--tui`）、
+- CLI 基于标准库 `flag`：`ping`、`trace`（默认）、`mtr`（`--report`/`--stream`/`--tui`）、
   `version`、`help`；退出码 0/1/2；明确报错 `flags must precede targets`。
 - TUI：单目标 MTR 实时界面，按键 `q`/`Ctrl+C` 退出、`p`/空格 暂停恢复、
   `r` 重置统计从 cycle 1 开始、`n` 切换 hostname/IP、`↑`/`↓` 或 `j`/`k`
@@ -118,6 +122,7 @@ v1 仅使用 raw ICMP socket：
 参数必须写在目标之前（以 `-` 开头的目标可用 `--` 结束 flag 解析）：
 
 ```bash
+sudo followit ping -c 4 www.baidu.com       # ICMP ping，4 次
 sudo followit 1.1.1.1
 sudo followit trace -p udp 8.8.8.8 1.1.1.1
 sudo followit trace -p tcp --port 443 example.com

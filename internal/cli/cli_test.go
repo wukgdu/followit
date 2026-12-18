@@ -26,17 +26,30 @@ func TestRunMetaCommands(t *testing.T) {
 		{"version help", []string{"version", "-h"}, 0, []string{"Usage: followit version"}, nil},
 		{"version alias help", []string{"version", "--help"}, 0, []string{"Usage: followit version"}, nil},
 		{"version extra", []string{"version", "x"}, 2, nil, []string{"takes no arguments"}},
-		{"help general", []string{"help"}, 0, []string{"Usage:", "followit trace", "followit mtr"}, nil},
+		{"help general", []string{"help"}, 0, []string{"Usage:", "followit ping", "followit trace", "followit mtr"}, nil},
+		{"help ping", []string{"help", "ping"}, 0, []string{"Usage:", "-c, --count", "--payload-size"}, nil},
 		{"help trace", []string{"help", "trace"}, 0, []string{"followit trace", "-p, --protocol"}, nil},
 		{"help mtr", []string{"help", "mtr"}, 0, []string{"followit mtr", "--stream"}, nil},
 		{"help version", []string{"help", "version"}, 0, []string{"followit version"}, nil},
 		{"help help", []string{"help", "help"}, 0, []string{"Usage:"}, nil},
 		{"help unknown", []string{"help", "bogus"}, 2, nil, []string{"unknown command"}},
+		{"ping help", []string{"ping", "-h"}, 0, []string{"followit ping", "-c, --count", "--interval"}, nil},
 		{"trace help", []string{"trace", "-h"}, 0, []string{"Usage:", "-m, --max-hops", "Trace flags:", "--stream"}, nil},
 		{"default trace help", []string{"--help"}, 0, []string{"followit trace", "--rdns"}, nil},
 		{"mtr help", []string{"mtr", "-h"}, 0, []string{"followit mtr", "--report", "-c, --cycles"}, nil},
+		{"unknown ping flag", []string{"ping", "--nope"}, 2, nil, []string{"flag provided but not defined"}},
 		{"unknown trace flag", []string{"trace", "--nope"}, 2, nil, []string{"flag provided but not defined"}},
 		{"mtr unknown flag", []string{"mtr", "--nope"}, 2, nil, []string{"flag provided but not defined"}},
+		{"ping missing target", []string{"ping", "-c", "1"}, 2, nil, []string{"missing target"}},
+		{"ping multi target", []string{"ping", "a", "b"}, 2, nil, []string{"single target only"}},
+		{"ping flags after target", []string{"ping", "1.1.1.1", "-c", "1"}, 2, nil, []string{"flags must precede targets"}},
+		{"ping invalid ipv4+ipv6", []string{"ping", "-4", "-6", "1.1.1.1"}, 2, nil, []string{"mutually exclusive"}},
+		{"ping negative count", []string{"ping", "-c", "-1", "1.1.1.1"}, 2, nil, []string{"count must not be negative"}},
+		{"ping negative interval", []string{"ping", "-i", "-1s", "1.1.1.1"}, 2, nil, []string{"interval must not be negative"}},
+		{"ping negative timeout", []string{"ping", "-w", "-1s", "1.1.1.1"}, 2, nil, []string{"timeout must not be negative"}},
+		{"ping invalid payload", []string{"ping", "--payload-size", "4", "1.1.1.1"}, 2, nil, []string{"payload size"}},
+		{"ping bad source", []string{"ping", "--source", "not-ip", "1.1.1.1"}, 2, nil, []string{"invalid source"}},
+		{"ping source mismatch", []string{"ping", "-6", "--source", "127.0.0.1", "::1"}, 2, nil, []string{"IPv4 source"}},
 		{"trace missing target", []string{"trace", "--rdns"}, 2, nil, []string{"missing target"}},
 		{"mtr missing target", []string{"mtr", "--report"}, 2, nil, []string{"missing target"}},
 		{"trace invalid protocol", []string{"trace", "-p", "sctp", "1.1.1.1"}, 2, nil, []string{"unknown protocol"}},
@@ -88,6 +101,127 @@ func TestRunMetaCommands(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestParsePingArgsAliasesAndDefaults(t *testing.T) {
+	cfg, help, err := parsePingArgs([]string{"1.1.1.1"})
+	if help || err != nil {
+		t.Fatalf("parse ping: help=%v err=%v", help, err)
+	}
+	if cfg.target != "1.1.1.1" || cfg.opt.Count != 0 || cfg.opt.Interval != time.Second ||
+		cfg.opt.Timeout != 3*time.Second || cfg.opt.IPVersion != followit.IPAny ||
+		cfg.opt.PayloadSize != 56 || cfg.opt.Source != "" {
+		t.Fatalf("ping defaults = %+v", cfg)
+	}
+	if _, _, err := parsePingArgs([]string{"1.1.1.1", "-c", "1"}); err == nil || !strings.Contains(err.Error(), "flags must precede targets") {
+		t.Fatalf("ping flags-after-target err = %v", err)
+	}
+	aliasCases := [][2][]string{
+		{{"-c", "4"}, {"--count", "4"}},
+		{{"-i", "250ms"}, {"--interval", "250ms"}},
+		{{"-w", "750ms"}, {"--timeout", "750ms"}},
+		{{"-4"}, {"--ipv4"}},
+		{{"-6"}, {"--ipv6"}},
+		{{"--source", "127.0.0.1"}, {"--source", "127.0.0.1"}},
+		{{"--payload-size", "16"}, {"--payload-size", "16"}},
+	}
+	for _, pair := range aliasCases {
+		c1, _, e1 := parsePingArgs(append(append([]string{}, pair[0]...), "1.1.1.1"))
+		c2, _, e2 := parsePingArgs(append(append([]string{}, pair[1]...), "1.1.1.1"))
+		if e1 != nil || e2 != nil {
+			t.Fatalf("ping alias %v/%v errors: %v / %v", pair[0], pair[1], e1, e2)
+		}
+		if c1.opt.Count != c2.opt.Count || c1.opt.Interval != c2.opt.Interval ||
+			c1.opt.Timeout != c2.opt.Timeout || c1.opt.IPVersion != c2.opt.IPVersion ||
+			c1.opt.PayloadSize != c2.opt.PayloadSize || c1.opt.Source != c2.opt.Source {
+			t.Fatalf("ping alias mismatch %v vs %v: %+v vs %+v", pair[0], pair[1], c1.opt, c2.opt)
+		}
+	}
+	cfg, help, err = parsePingArgs([]string{"-c", "4", "-i", "250ms", "-w", "750ms", "-6", "--source", "::1", "--payload-size", "16", "::1"})
+	if help || err != nil {
+		t.Fatalf("explicit ping parse: help=%v err=%v", help, err)
+	}
+	if cfg.target != "::1" || cfg.opt.Count != 4 || cfg.opt.Interval != 250*time.Millisecond ||
+		cfg.opt.Timeout != 750*time.Millisecond || cfg.opt.IPVersion != followit.IPv6 ||
+		cfg.opt.PayloadSize != 16 || cfg.opt.Source != "::1" {
+		t.Fatalf("explicit ping = %+v", cfg)
+	}
+	if _, help, err := parsePingArgs([]string{"-h"}); !help || err != nil {
+		t.Fatalf("ping -h = help %v err %v", help, err)
+	}
+	cfg, help, err = parsePingArgs([]string{"--", "-weird"})
+	if help || err != nil || cfg.target != "-weird" {
+		t.Fatalf("ping terminator = %+v help=%v err=%v", cfg, help, err)
+	}
+}
+
+func TestPingReplyAndSummaryOutput(t *testing.T) {
+	var out bytes.Buffer
+	addr := net.ParseIP("192.0.2.1")
+	writePingReply(&out, followit.PingReply{
+		Seq: 1, Addr: addr, RTT: 1500 * time.Microsecond, Status: followit.StatusDestination,
+	}, 56)
+	if got, want := out.String(), "64 bytes from 192.0.2.1: icmp_seq=1 time=1.500 ms\n"; got != want {
+		t.Fatalf("destination reply = %q, want %q", got, want)
+	}
+	out.Reset()
+	writePingReply(&out, followit.PingReply{Seq: 2, Status: followit.StatusTimeout}, 56)
+	if got, want := out.String(), "Request timeout for icmp_seq 2\n"; got != want {
+		t.Fatalf("timeout reply = %q, want %q", got, want)
+	}
+	out.Reset()
+	writePingReply(&out, followit.PingReply{Seq: 3, Addr: addr, Status: followit.StatusHop}, 56)
+	if !strings.Contains(out.String(), "From 192.0.2.1: icmp_seq=3 Time to live exceeded") {
+		t.Fatalf("hop reply = %q", out.String())
+	}
+	out.Reset()
+	writePingReply(&out, followit.PingReply{Seq: 4, Addr: addr, Status: followit.StatusUnreachable}, 56)
+	if !strings.Contains(out.String(), "From 192.0.2.1: icmp_seq=4 Destination unreachable") {
+		t.Fatalf("unreachable reply = %q", out.String())
+	}
+	out.Reset()
+	writePingReply(&out, followit.PingReply{Seq: 5, Status: followit.StatusError, Err: errors.New("boom")}, 56)
+	if !strings.Contains(out.String(), "Request error for icmp_seq 5: boom") {
+		t.Fatalf("error reply = %q", out.String())
+	}
+	out.Reset()
+	writePingReply(&out, followit.PingReply{Seq: 6, Status: followit.StatusError}, 56)
+	if !strings.Contains(out.String(), "Request error for icmp_seq 6") {
+		t.Fatalf("nil-error reply = %q", out.String())
+	}
+	out.Reset()
+	writePingReply(&out, followit.PingReply{Seq: 8, Status: followit.StatusHop}, 56)
+	if !strings.Contains(out.String(), "From unknown: icmp_seq=8") {
+		t.Fatalf("hop reply without addr = %q", out.String())
+	}
+	out.Reset()
+	writePingReply(&out, followit.PingReply{Seq: 9, Status: followit.StatusUnreachable}, 56)
+	if !strings.Contains(out.String(), "From unknown: icmp_seq=9") {
+		t.Fatalf("unreachable reply without addr = %q", out.String())
+	}
+	out.Reset()
+	writePingReply(&out, followit.PingReply{Seq: 10, Status: followit.StatusDestination}, 56)
+	if !strings.Contains(out.String(), "64 bytes from unknown: icmp_seq=10") {
+		t.Fatalf("destination reply without addr = %q", out.String())
+	}
+
+	var summary bytes.Buffer
+	writePingSummary(&summary, "example.com", &followit.PingResult{
+		Sent: 4, Received: 3, LossPct: 25,
+		Min: time.Millisecond, Avg: 2 * time.Millisecond, Max: 3 * time.Millisecond,
+	})
+	wantSummary := "\n--- example.com ping statistics ---\n" +
+		"4 packets transmitted, 3 received, 25.0% packet loss\n" +
+		"rtt min/avg/max = 1.000/2.000/3.000 ms\n"
+	if summary.String() != wantSummary {
+		t.Fatalf("summary = %q, want %q", summary.String(), wantSummary)
+	}
+	summary.Reset()
+	writePingSummary(&summary, "example.com", &followit.PingResult{Sent: 2, Received: 0, LossPct: 100})
+	if got := summary.String(); strings.Contains(got, "rtt min/avg/max") || !strings.Contains(got, "2 packets transmitted, 0 received, 100.0% packet loss") {
+		t.Fatalf("zero-receive summary = %q", got)
+	}
+	writePingSummary(&summary, "example.com", nil)
 }
 
 func TestParseTraceArgsAliasesAndDefaults(t *testing.T) {
@@ -323,9 +457,16 @@ func TestParseMTRArgsModesCyclesAndAliases(t *testing.T) {
 func TestHelpAndUsageContent(t *testing.T) {
 	var b bytes.Buffer
 	usageGeneral(&b)
-	for _, want := range []string{"followit trace", "followit mtr", "followit version", "followit help", "Trace flags:", "MTR flags", "--report", "--stream", "--tui", "Flags must precede targets"} {
+	for _, want := range []string{"followit ping", "followit trace", "followit mtr", "followit version", "followit help", "Ping flags:", "Trace flags:", "MTR flags", "--report", "--stream", "--tui", "Flags must precede targets"} {
 		if !strings.Contains(b.String(), want) {
 			t.Fatalf("general usage missing %q", want)
+		}
+	}
+	b.Reset()
+	usagePing(&b)
+	for _, want := range []string{"followit ping", "-c, --count", "-i, --interval", "-w, --timeout", "-4, --ipv4", "-6, --ipv6", "--source", "--payload-size", "-h, --help"} {
+		if !strings.Contains(b.String(), want) {
+			t.Fatalf("ping usage missing %q", want)
 		}
 	}
 	b.Reset()
@@ -400,6 +541,17 @@ func TestRunCLIOptionalLoopbackModes(t *testing.T) {
 		t.Fatalf("trace loopback code=%d stdout=%q stderr=%q", code, out, errOut)
 	} else if !strings.Contains(out, "followit to 127.0.0.1") {
 		t.Fatalf("trace output = %q", out)
+	}
+
+	// Ping sends one ICMP echo request and prints reply + summary.
+	code, out, errOut = run("ping", "-c", "1", "-i", "1ms", "-w", "200ms", "127.0.0.1")
+	if code == 1 && strings.Contains(errOut, "permission denied") {
+		// Non-root runners return the same permission failure as trace.
+	} else if code != 0 || !strings.Contains(out, "PING 127.0.0.1 (127.0.0.1): 56 data bytes") ||
+		!strings.Contains(out, "64 bytes from 127.0.0.1: icmp_seq=1") ||
+		!strings.Contains(out, "1 packets transmitted, 1 received, 0.0% packet loss") ||
+		!strings.Contains(out, "rtt min/avg/max =") {
+		t.Fatalf("ping loopback code=%d stdout=%q stderr=%q", code, out, errOut)
 	}
 
 	// Trace streaming mode prints a header and one line per completed probe.

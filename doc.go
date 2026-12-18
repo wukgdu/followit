@@ -1,5 +1,5 @@
-// Package followit provides a pure-Go traceroute and MTR engine with
-// ICMP, UDP and TCP probes over IPv4 and IPv6.
+// Package followit provides a pure-Go traceroute, MTR and ICMP ping engine
+// with ICMP, UDP and TCP probes over IPv4 and IPv6.
 //
 // The package sends and receives probes directly using raw sockets and never
 // executes system network commands. It performs no third-party network

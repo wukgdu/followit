@@ -4,9 +4,9 @@
 
 **Follow the path — traceroute & MTR in pure Go.**
 
-`followit` is a pure-Go traceroute and MTR tool, provided both as an embeddable
-Go library and as a CLI with a terminal UI (Bubble Tea v2). It sends and
-receives ICMP, UDP and TCP probes directly through raw sockets — it never
+`followit` is a pure-Go traceroute, MTR and ICMP ping tool, provided both as an
+embeddable Go library and as a CLI with a terminal UI (Bubble Tea v2). It sends
+and receives ICMP, UDP and TCP probes directly through raw sockets — it never
 executes system `ping`, `traceroute`, `tracert` or `mtr` commands, and never
 makes third-party HTTP requests.
 
@@ -14,8 +14,8 @@ makes third-party HTTP requests.
   receivers and accurate per-probe reply demultiplexing.
 - Protocols: ICMP/ICMPv6 Echo, UDP, TCP; IPv4 and IPv6.
 - Modes: traceroute text (including live per-hop streaming via
-  `trace --stream`), MTR report, MTR streaming snapshots, and an interactive
-  single-target MTR TUI.
+  `trace --stream`), ICMP/ICMPv6 ping, MTR report, MTR streaming snapshots, and
+  an interactive single-target MTR TUI.
 - Privacy-first: no ASN/GeoIP/WHOIS enrichment, no telemetry, no update checks.
   Reverse DNS is the only optional lookup and is **off by default**.
 - Platforms: Linux is the primary, fully tested platform; macOS is supported
@@ -95,6 +95,10 @@ with `-`; a flag placed after a target is reported as a usage error (exit code
 `2`) instead of being silently treated as a target.
 
 ```bash
+# ICMP ping (runs until interrupted by default; -c limits requests)
+sudo followit ping www.baidu.com
+sudo followit ping -c 4 -i 1s 1.1.1.1
+
 # Traceroute (default ICMP; "trace" subcommand optional)
 sudo followit 1.1.1.1
 sudo followit trace example.com 8.8.8.8
@@ -126,6 +130,7 @@ followit help mtr
 
 ```text
 followit [flags] <target> [target...]        trace (same as "followit trace")
+followit ping [flags] <target>               ICMP echo ping
 followit trace [flags] <target> [target...]  traceroute text output
 followit mtr [flags] <target> [target...]    MTR: TUI on TTY/single target, otherwise report
 followit version
@@ -153,6 +158,26 @@ followit help [command]
 
 Only `-flag` / `--flag` / `-flag=value` forms are supported for booleans (no
 `-flag true`), per Go's standard `flag` package.
+
+### Ping flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `-c, --count int` | `0` (until interrupted) | number of ICMP Echo requests; `0` runs until `SIGINT`/`SIGTERM` |
+| `-i, --interval duration` | `1s` | wait between request sends |
+| `-w, --timeout duration` | `3s` | per-reply timeout |
+| `-4, --ipv4` | off | force IPv4 |
+| `-6, --ipv6` | off | force IPv6 (mutually exclusive with `-4`) |
+| `--source string` | empty | optional local source IP literal; its family must match the target |
+| `--payload-size int` | `56` | ICMP Echo data bytes (minimum 8: 4-byte key + 4-byte per-engine token) |
+| `-h, --help` | | show help |
+
+`followit ping` accepts one target and sends ICMP/ICMPv6 Echo requests on the
+configured interval without waiting for the previous timeout before scheduling
+the next request. Each reply or timeout is printed as it completes, followed by
+a summary with transmitted/received counts, loss percentage, and RTT
+min/avg/max. Like standard ping, it exits with code `1` when no reply was
+received; interruption (`Ctrl+C`) prints the summary so far.
 
 ### Trace flags
 
@@ -187,15 +212,17 @@ Non-TTY single-target `mtr` without flags also uses report mode with 10 cycles.
 
 ### Exit codes
 
-- `0`: no engine-level or target-level error.
-- `1`: engine initialization error (for example permission denied) or any
-  target-level error.
+- `0`: no engine-level or target-level error; for `ping`, at least one echo
+  reply was received.
+- `1`: engine initialization error (for example permission denied), any
+  target-level error, or `ping` received no replies.
 - `2`: usage/argument error (including flags after targets, `-4` with `-6`,
   invalid protocol, missing target).
 
 `SIGINT`/`SIGTERM` cancel the context. Partial trace/MTR results are printed
-where available, and the TUI restores the terminal (alternate screen, cursor,
-raw mode). The TUI also handles `Ctrl+C`/`q` itself.
+where available, `ping` prints its summary so far, and the TUI restores the
+terminal (alternate screen, cursor, raw mode). The TUI also handles
+`Ctrl+C`/`q` itself.
 
 ### TUI keys
 
@@ -275,6 +302,29 @@ for ev := range ch {
     }
 }
 ```
+
+### Ping
+
+```go
+res, err := followit.Ping(ctx, "1.1.1.1", followit.PingOptions{
+    Count:    4,                // 0 = run until ctx is canceled
+    Interval: time.Second,
+    Timeout:  3 * time.Second,
+    OnReply: func(reply followit.PingReply) {
+        if reply.Status == followit.StatusDestination {
+            fmt.Println(reply.Seq, reply.Addr, reply.RTT)
+        }
+    },
+})
+```
+
+`Ping` sends ICMP/ICMPv6 Echo requests and returns cumulative `PingResult`
+statistics (`Sent`, `Received`, `LossPct`, `Min`, `Avg`, `Max`). Optional
+`OnResolved` is called once after target resolution and `OnReply` is called
+once per probe (reply or timeout). With `Count == 0` it runs until `ctx` is
+canceled; initialization and option errors are returned directly, while target
+resolution/family errors are reported in `PingResult.Err`. A complete runnable
+example is in `examples/ping/main.go`.
 
 ### MTR
 
@@ -435,7 +485,7 @@ extension headers. Malformed/truncated packets are ignored and fuzzed.
 - Not in v1: ASN/GeoIP/WHOIS enrichment, MPLS/ICMP extension parsing, PMTU /
   tracepath, JSON/CSV export, multi-target TUI, active Paris-style ECMP
   probing, daemon/config files, MCP server, Web UI, auto-update, remote probe
-  networks, ping-only mode.
+  networks.
 
 ## Development
 

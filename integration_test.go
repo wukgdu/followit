@@ -111,6 +111,50 @@ func TestIntegrationLoopbackAllProtocols(t *testing.T) {
 	}
 }
 
+func TestIntegrationLoopbackPing(t *testing.T) {
+	families := []string{"127.0.0.1"}
+	if ipv6Loopback() {
+		families = append(families, "::1")
+	}
+	for _, target := range families {
+		t.Run(target, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			replies := 0
+			res, err := followit.Ping(ctx, target, followit.PingOptions{
+				Count:    2,
+				Interval: 10 * time.Millisecond,
+				Timeout:  500 * time.Millisecond,
+				OnReply: func(reply followit.PingReply) {
+					replies++
+					if reply.Status != followit.StatusDestination || reply.Addr == nil || reply.Addr.String() != target {
+						t.Errorf("unexpected ping reply: %+v", reply)
+					}
+				},
+			})
+			if err != nil {
+				if errors.Is(err, followit.ErrPermission) || errors.Is(err, followit.ErrUnsupported) {
+					t.Skipf("raw sockets unavailable: %v", err)
+				}
+				t.Fatalf("Ping error: %v", err)
+			}
+			if res.Err != nil {
+				if errors.Is(res.Err, followit.ErrPermission) || errors.Is(res.Err, followit.ErrUnsupported) {
+					t.Skipf("raw sockets unavailable: %v", res.Err)
+				}
+				t.Fatalf("Ping target error: %v", res.Err)
+			}
+			if res.Sent != 2 || res.Received != 2 || replies != 2 || res.LossPct != 0 {
+				t.Fatalf("Ping result = %+v, replies=%d", res, replies)
+			}
+			if res.Addr == nil || res.Addr.String() != target || res.Min <= 0 ||
+				res.Min > res.Avg || res.Avg > res.Max {
+				t.Fatalf("Ping address/RTT = %+v", res)
+			}
+		})
+	}
+}
+
 func TestIntegrationLoopbackMTR(t *testing.T) {
 	families := []struct {
 		ip   string
