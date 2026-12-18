@@ -15,6 +15,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Removed the raw-socket permission reminder from general CLI usage help
+  (runtime permission errors already print the `sudo`/`setcap` hint), and
+  changed the permission error hint to use `/path/to/followit` instead of
+  `$(which followit)`, which can be empty for a local binary not in `PATH`.
 - CLI help now labels the shared trace/MTR flags as `Trace/MTR common flags`
   and lists the complete ping flag set in general help (with Ping flags last),
   so `ping` no longer appears to accept unsupported trace/MTR flags such as

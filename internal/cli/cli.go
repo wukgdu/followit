@@ -160,8 +160,6 @@ Usage:
   followit help [command]                      show general or command help
 
 Flags must precede targets. Use "--" before a target that starts with "-".
-Raw ICMP sockets require root/administrator privileges or CAP_NET_RAW
-(Linux: sudo setcap cap_net_raw+ep $(which followit)).
 
 `+traceMTRCommonUsage()+`
 Trace flags:

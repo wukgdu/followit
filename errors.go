@@ -27,7 +27,7 @@ func wrapPermission(err error) error {
 	if probe.IsPermissionError(err) {
 		inner := strings.ReplaceAll(err.Error(), "followit: ", "")
 		inner = strings.ReplaceAll(inner, "\n", "; ")
-		return fmt.Errorf("%w: %s (try sudo, or run: sudo setcap cap_net_raw+ep $(which followit))", ErrPermission, inner)
+		return fmt.Errorf("%w: %s (try sudo, or run: sudo setcap cap_net_raw+ep /path/to/followit)", ErrPermission, inner)
 	}
 	return err
 }

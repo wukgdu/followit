@@ -479,6 +479,10 @@ func TestHelpAndUsageContent(t *testing.T) {
 	if strings.Contains(b.String(), "Common flags:") {
 		t.Fatalf("general usage still has ambiguous Common flags heading:\n%s", b.String())
 	}
+	if strings.Contains(b.String(), "Raw ICMP sockets require") || strings.Contains(b.String(), "which followit") ||
+		strings.Contains(b.String(), "setcap") {
+		t.Fatalf("general usage should leave permission guidance to runtime errors:\n%s", b.String())
+	}
 	general := b.String()
 	if mtrIdx, pingIdx := strings.Index(general, "MTR flags:"), strings.Index(general, "Ping flags:"); mtrIdx < 0 || pingIdx < mtrIdx {
 		t.Fatalf("general usage should list Ping flags after MTR flags:\n%s", general)

@@ -19,8 +19,9 @@ func TestPermissionErrorWrapping(t *testing.T) {
 		t.Fatalf("EPERM did not wrap ErrPermission: %v", wrapped)
 	}
 	msg := wrapped.Error()
-	if !strings.Contains(msg, "setcap") || !strings.Contains(msg, "sudo") {
-		t.Fatalf("permission hint missing: %q", msg)
+	if !strings.Contains(msg, "setcap") || !strings.Contains(msg, "sudo") ||
+		!strings.Contains(msg, "/path/to/followit") || strings.Contains(msg, "which followit") {
+		t.Fatalf("permission hint wrong: %q", msg)
 	}
 	if got := wrapPermission(wrapped); got != wrapped {
 		t.Fatal("already wrapped error should be returned unchanged")
