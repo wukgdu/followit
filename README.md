@@ -222,7 +222,9 @@ Non-TTY single-target `mtr` without flags also uses report mode with 10 cycles.
 `SIGINT`/`SIGTERM` cancel the context. Partial trace/MTR results are printed
 where available, `ping` prints its summary so far, and the TUI restores the
 terminal (alternate screen, cursor, raw mode). The TUI also handles
-`Ctrl+C`/`q` itself.
+`Ctrl+C`/`q` itself. After leaving the alternate screen, it reprints the final
+TUI view (the last `viewString`, including its title, table/status and footer)
+to the normal screen so the final result stays in terminal scrollback.
 
 ### TUI keys
 

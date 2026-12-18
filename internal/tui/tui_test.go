@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -282,6 +283,39 @@ func TestModelReportWithoutTitleLine(t *testing.T) {
 	r := &followit.MTRReport{Target: "t", Protocol: followit.ProtocolICMP}
 	if got := reportTable(r, true, 0, -1); got != "" && strings.Contains(got, "\n\n") {
 		t.Fatalf("unexpected table for empty report: %q", got)
+	}
+}
+
+func TestWriteFinalView(t *testing.T) {
+	var out bytes.Buffer
+	writeFinalView(&out, nil)
+	if out.Len() != 0 {
+		t.Fatalf("nil model wrote output: %q", out.String())
+	}
+	m, _, _, _, _ := newTestModel(true)
+	writeFinalView(nil, m)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.Update(snapshotMsg{snap: &followit.MTRSnapshot{Cycle: 2, Report: sampleReport(), Done: true}})
+	wantView := m.viewString()
+	out.Reset()
+	writeFinalView(&out, m)
+	if got := out.String(); got != wantView+"\n" {
+		t.Fatalf("final view mismatch:\ngot:\n%s\nwant:\n%s\n", got, wantView+"\n")
+	}
+	for _, want := range []string{"followit mtr", "Loss%", "router.example", "Completed cycles", "q/ctrl+c quit"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("final view missing %q:\n%s", want, out.String())
+		}
+	}
+	// After reset the final view is the current waiting screen, not an old table.
+	m.Update(keyMsg('r', 0, "r"))
+	out.Reset()
+	writeFinalView(&out, m)
+	if got := out.String(); !strings.Contains(got, "Waiting for first cycle") || strings.Contains(got, "Loss%") {
+		t.Fatalf("reset final view = %q", got)
+	}
+	if strings.Contains(out.String(), "Target:") {
+		t.Fatalf("final view should not use report formatting: %q", out.String())
 	}
 }
 

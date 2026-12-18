@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -483,10 +485,29 @@ func (m *model) viewString() string {
 	return strings.Join(lines, "\n")
 }
 
+func writeFinalView(w io.Writer, m *model) {
+	if w == nil || m == nil {
+		return
+	}
+	view := m.viewString()
+	if view == "" {
+		return
+	}
+	fmt.Fprintln(w, view)
+}
+
 // Run starts an interactive single-target MTR TUI. Engine initialization and
 // target resolution errors are returned synchronously before the terminal is
-// entered; terminal modes are restored by Bubble Tea on every exit path.
+// entered; terminal modes are restored by Bubble Tea on every exit path, and
+// the final TUI view (viewString) is reprinted to stdout after leaving the
+// alternate screen so it remains visible in terminal scrollback.
 func Run(ctx context.Context, target string, opt followit.MTROptions) error {
+	return RunWithOutput(ctx, target, opt, os.Stdout)
+}
+
+// RunWithOutput is Run with the final TUI view written to out after the
+// alternate screen is left. Passing nil discards the final view.
+func RunWithOutput(ctx context.Context, target string, opt followit.MTROptions, out io.Writer) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -504,6 +525,11 @@ func Run(ctx context.Context, target string, opt followit.MTROptions) error {
 	}()
 	prog := tea.NewProgram(m, tea.WithContext(ctx), tea.WithoutSignalHandler())
 	finalModel, runErr := prog.Run()
+	final := m
+	if fm, ok := finalModel.(*model); ok && fm != nil {
+		final = fm
+	}
+	writeFinalView(out, final)
 	if fm, ok := finalModel.(*model); ok && fm != nil && fm.finalErr != nil {
 		return fm.finalErr
 	}

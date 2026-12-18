@@ -8,6 +8,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- MTR TUI now leaves the final result in terminal scrollback: after exiting
+  the alternate screen it reprints the final TUI view (the last `viewString`,
+  including its title, table/status and footer) to the normal screen.
 - `followit ping [flags] <target>` subcommand and public `Ping` /
   `PingOptions` / `PingReply` / `PingResult` API: sends ICMP/ICMPv6 Echo
   requests to one target (continuous by default, or `-c/--count`),

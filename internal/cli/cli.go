@@ -863,7 +863,7 @@ func runMTR(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		return 0
 
 	case "tui":
-		if err := tui.Run(ctx, cfg.targets[0], cfg.opt); err != nil {
+		if err := tui.RunWithOutput(ctx, cfg.targets[0], cfg.opt, stdout); err != nil {
 			printError(stderr, "", err)
 			if errors.Is(err, followit.ErrInvalidArg) {
 				return 2
