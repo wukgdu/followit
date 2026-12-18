@@ -143,6 +143,7 @@ func pingFlagsUsage() string {
   -6, --ipv6              force IPv6 (mutually exclusive with -4/--ipv4)
       --source string     optional local source IP literal
       --payload-size int  ICMP Echo data bytes (default 56, minimum 8)
+      --sequential         wait for each reply/timeout before sending the next request
   -h, --help              show this help
 `
 }
@@ -539,7 +540,7 @@ func parsePingArgs(args []string) (pingConfig, bool, error) {
 	count := 0
 	interval := time.Second
 	timeout := 3 * time.Second
-	var ipv4, ipv6 bool
+	var ipv4, ipv6, sequential bool
 	source := ""
 	payloadSize := 56
 	registerIntAlias(fs, &count, 0, "c", "count")
@@ -549,6 +550,7 @@ func parsePingArgs(args []string) (pingConfig, bool, error) {
 	registerBoolAlias(fs, &ipv6, false, "6", "ipv6")
 	registerStringAlias(fs, &source, "", "source")
 	registerIntAlias(fs, &payloadSize, 56, "payload-size")
+	registerBoolAlias(fs, &sequential, false, "sequential")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return cfg, true, nil
@@ -607,6 +609,7 @@ func parsePingArgs(args []string) (pingConfig, bool, error) {
 		IPVersion:   ipv,
 		PayloadSize: payloadSize,
 		Source:      source,
+		Sequential:  sequential,
 	}
 	return cfg, false, nil
 }

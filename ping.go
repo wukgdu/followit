@@ -18,6 +18,7 @@ type PingOptions struct {
 	IPVersion   IPVersion       // default IPAny
 	PayloadSize int             // ICMP Echo data bytes, default 56 (minimum 8)
 	Source      string          // optional local source IP literal
+	Sequential  bool            // wait for each reply/timeout before scheduling the next request
 	OnResolved  func(net.IP)    // optional; called once after target resolution
 	OnReply     func(PingReply) // optional; called once per completed probe
 }
@@ -236,12 +237,18 @@ func Ping(ctx context.Context, target string, opt PingOptions) (*PingResult, err
 					default:
 					}
 				}
+			} else if norm.Sequential {
+				timerC = nil
 			} else {
 				timer.Reset(norm.Interval)
 			}
 		case out := <-results:
 			inFlight--
 			handle(out)
+			if norm.Sequential && inFlight == 0 && !doneSending && !canceled && ctx.Err() == nil {
+				timer.Reset(norm.Interval)
+				timerC = timer.C
+			}
 		case <-ctxDone:
 			ctxDone = nil
 			canceled = true

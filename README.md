@@ -215,13 +215,16 @@ Non-TTY single-target `mtr` without flags also uses report mode with 10 cycles.
 | `-6, --ipv6` | off | force IPv6 (mutually exclusive with `-4`) |
 | `--source string` | empty | optional local source IP literal; its family must match the target |
 | `--payload-size int` | `56` | ICMP Echo data bytes (minimum 8: 4-byte key + 4-byte per-engine token) |
+| `--sequential` | off | wait for each probe's reply or timeout before waiting the interval and sending the next request |
 | `-h, --help` | | show help |
 
 `followit ping` accepts one target and only the flags in the table above;
-trace/MTR flags such as `-p`, `-m`, `-f`, `-q`, `-P`, `--parallel`,
-`--sequential`, and `--rdns` are not valid for ping. It sends ICMP/ICMPv6 Echo
-requests on the configured interval without waiting for the previous timeout
-before scheduling the next request. Each reply or timeout is printed as it
+trace/MTR flags such as `-p`, `-m`, `-f`, `-q`, `-P`, `--parallel`, and
+`--rdns` are not valid for ping. By default it sends ICMP/ICMPv6 Echo requests
+on the configured interval without waiting for the previous timeout before
+scheduling the next request. With `--sequential`, at most one probe is in
+flight: the next request is sent after the current reply or timeout completes
+and the `-i` interval elapses. Each reply or timeout is printed as it
 completes, followed by a summary with transmitted/received counts, loss
 percentage, and RTT min/avg/max. Like standard ping, it exits with code `1`
 when no reply was received; interruption (`Ctrl+C`) prints the summary so far.

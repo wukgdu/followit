@@ -18,16 +18,16 @@ func TestNormalizePingOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if opt.Count != 0 || opt.Interval != time.Second || opt.Timeout != 3*time.Second ||
-		opt.IPVersion != IPAny || opt.PayloadSize != 56 || opt.Source != "" {
+		opt.IPVersion != IPAny || opt.PayloadSize != 56 || opt.Source != "" || opt.Sequential {
 		t.Fatalf("defaults = %+v", opt)
 	}
 	exp, err := normalizePingOptions(PingOptions{
 		Count: 3, Interval: 250 * time.Millisecond, Timeout: 500 * time.Millisecond,
-		IPVersion: IPv6, PayloadSize: 12, Source: "::1",
+		IPVersion: IPv6, PayloadSize: 12, Source: "::1", Sequential: true,
 	})
 	if err != nil || exp.Count != 3 || exp.Interval != 250*time.Millisecond ||
 		exp.Timeout != 500*time.Millisecond || exp.IPVersion != IPv6 ||
-		exp.PayloadSize != 12 || exp.Source != "::1" {
+		exp.PayloadSize != 12 || exp.Source != "::1" || !exp.Sequential {
 		t.Fatalf("explicit = %+v, %v", exp, err)
 	}
 	for _, bad := range []PingOptions{
@@ -42,6 +42,56 @@ func TestNormalizePingOptions(t *testing.T) {
 		if _, err := normalizePingOptions(bad); !errors.Is(err, ErrInvalidArg) {
 			t.Fatalf("normalizePingOptions(%+v) err = %v", bad, err)
 		}
+	}
+}
+
+func TestPingSequentialWaitsForCompletion(t *testing.T) {
+	var active, maxActive, calls atomic.Int32
+	pr := &fakeProber{fn: func(ctx context.Context, ttl int) probe.Result {
+		calls.Add(1)
+		cur := active.Add(1)
+		for {
+			prev := maxActive.Load()
+			if cur <= prev || maxActive.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+		active.Add(-1)
+		return probe.Result{
+			Outcome: probe.OutcomeDestination,
+			Addr:    net.ParseIP("127.0.0.1"),
+			RTT:     time.Millisecond,
+			Sent:    true,
+		}
+	}}
+	withFakeRuntime(t, pr, nil, nil)
+	var mu sync.Mutex
+	var order []int
+	res, err := Ping(context.Background(), "127.0.0.1", PingOptions{
+		Count:      3,
+		Interval:   time.Millisecond,
+		Timeout:    time.Second,
+		Sequential: true,
+		OnReply: func(reply PingReply) {
+			mu.Lock()
+			order = append(order, reply.Seq)
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Sent != 3 || res.Received != 3 || res.LossPct != 0 {
+		t.Fatalf("sequential result = %+v", res)
+	}
+	if calls.Load() != 3 || maxActive.Load() != 1 {
+		t.Fatalf("sequential calls=%d max active=%d, want 3/1", calls.Load(), maxActive.Load())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(order) != 3 || order[0] != 1 || order[1] != 2 || order[2] != 3 {
+		t.Fatalf("sequential reply order = %v", order)
 	}
 }
 

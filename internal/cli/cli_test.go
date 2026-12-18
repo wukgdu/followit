@@ -113,7 +113,7 @@ func TestParsePingArgsAliasesAndDefaults(t *testing.T) {
 	}
 	if cfg.target != "1.1.1.1" || cfg.opt.Count != 0 || cfg.opt.Interval != time.Second ||
 		cfg.opt.Timeout != 3*time.Second || cfg.opt.IPVersion != followit.IPAny ||
-		cfg.opt.PayloadSize != 56 || cfg.opt.Source != "" {
+		cfg.opt.PayloadSize != 56 || cfg.opt.Source != "" || cfg.opt.Sequential {
 		t.Fatalf("ping defaults = %+v", cfg)
 	}
 	if _, _, err := parsePingArgs([]string{"1.1.1.1", "-c", "1"}); err == nil || !strings.Contains(err.Error(), "flags must precede targets") {
@@ -136,17 +136,18 @@ func TestParsePingArgsAliasesAndDefaults(t *testing.T) {
 		}
 		if c1.opt.Count != c2.opt.Count || c1.opt.Interval != c2.opt.Interval ||
 			c1.opt.Timeout != c2.opt.Timeout || c1.opt.IPVersion != c2.opt.IPVersion ||
-			c1.opt.PayloadSize != c2.opt.PayloadSize || c1.opt.Source != c2.opt.Source {
+			c1.opt.PayloadSize != c2.opt.PayloadSize || c1.opt.Source != c2.opt.Source ||
+			c1.opt.Sequential != c2.opt.Sequential {
 			t.Fatalf("ping alias mismatch %v vs %v: %+v vs %+v", pair[0], pair[1], c1.opt, c2.opt)
 		}
 	}
-	cfg, help, err = parsePingArgs([]string{"-c", "4", "-i", "250ms", "-w", "750ms", "-6", "--source", "::1", "--payload-size", "16", "::1"})
+	cfg, help, err = parsePingArgs([]string{"-c", "4", "-i", "250ms", "-w", "750ms", "-6", "--source", "::1", "--payload-size", "16", "--sequential", "::1"})
 	if help || err != nil {
 		t.Fatalf("explicit ping parse: help=%v err=%v", help, err)
 	}
 	if cfg.target != "::1" || cfg.opt.Count != 4 || cfg.opt.Interval != 250*time.Millisecond ||
 		cfg.opt.Timeout != 750*time.Millisecond || cfg.opt.IPVersion != followit.IPv6 ||
-		cfg.opt.PayloadSize != 16 || cfg.opt.Source != "::1" {
+		cfg.opt.PayloadSize != 16 || cfg.opt.Source != "::1" || !cfg.opt.Sequential {
 		t.Fatalf("explicit ping = %+v", cfg)
 	}
 	if _, help, err := parsePingArgs([]string{"-h"}); !help || err != nil {
@@ -484,12 +485,12 @@ func TestHelpAndUsageContent(t *testing.T) {
 	}
 	b.Reset()
 	usagePing(&b)
-	for _, want := range []string{"followit ping", "-c, --count", "-i, --interval", "-w, --timeout", "-4, --ipv4", "-6, --ipv6", "--source", "--payload-size", "-h, --help", "Only the"} {
+	for _, want := range []string{"followit ping", "-c, --count", "-i, --interval", "-w, --timeout", "-4, --ipv4", "-6, --ipv6", "--source", "--payload-size", "--sequential", "-h, --help", "Only the"} {
 		if !strings.Contains(b.String(), want) {
 			t.Fatalf("ping usage missing %q", want)
 		}
 	}
-	if strings.Contains(b.String(), "--sequential") || strings.Contains(b.String(), "--rdns") {
+	if strings.Contains(b.String(), "--rdns") || strings.Contains(b.String(), "--parallel") {
 		t.Fatalf("ping usage should not list unsupported trace/MTR flags:\n%s", b.String())
 	}
 	b.Reset()
