@@ -278,6 +278,7 @@ func TestTraceStreamReliableDeliversAllProgress(t *testing.T) {
 	// consumer starts draining.
 	time.Sleep(50 * time.Millisecond)
 	var probes, hops, targetDone, done int
+	seenProbe := make(map[[2]int]bool)
 	for ev := range ch {
 		switch ev.Type {
 		case EventProbe:
@@ -285,6 +286,14 @@ func TestTraceStreamReliableDeliversAllProgress(t *testing.T) {
 			if ev.Probe == nil {
 				t.Fatalf("nil probe in %+v", ev)
 			}
+			if ev.Query < 0 || ev.Query >= 3 {
+				t.Fatalf("EventProbe query = %d, want 0..2", ev.Query)
+			}
+			key := [2]int{ev.TTL, ev.Query}
+			if seenProbe[key] {
+				t.Fatalf("duplicate EventProbe for TTL/query %v", key)
+			}
+			seenProbe[key] = true
 		case EventHop:
 			hops++
 			if ev.Hop == nil || ev.Hop.TTL != ev.TTL {
@@ -301,6 +310,9 @@ func TestTraceStreamReliableDeliversAllProgress(t *testing.T) {
 	}
 	if probes != 120 || hops != 40 || targetDone != 1 || done != 1 {
 		t.Fatalf("events probes=%d hops=%d targetDone=%d done=%d", probes, hops, targetDone, done)
+	}
+	if len(seenProbe) != 120 {
+		t.Fatalf("unique TTL/query probes = %d, want 120", len(seenProbe))
 	}
 }
 

@@ -34,7 +34,7 @@ func TestRunMetaCommands(t *testing.T) {
 		{"help help", []string{"help", "help"}, 0, []string{"Usage:"}, nil},
 		{"help unknown", []string{"help", "bogus"}, 2, nil, []string{"unknown command"}},
 		{"ping help", []string{"ping", "-h"}, 0, []string{"followit ping", "-c, --count", "--interval"}, nil},
-		{"trace help", []string{"trace", "-h"}, 0, []string{"Usage:", "-m, --max-hops", "Trace flags:", "--stream"}, nil},
+		{"trace help", []string{"trace", "-h"}, 0, []string{"Usage:", "-m, --max-hops", "Trace flags:", "--stream", "--tui"}, nil},
 		{"default trace help", []string{"--help"}, 0, []string{"followit trace", "--rdns"}, nil},
 		{"mtr help", []string{"mtr", "-h"}, 0, []string{"followit mtr", "--report", "-c, --cycles"}, nil},
 		{"unknown ping flag", []string{"ping", "--nope"}, 2, nil, []string{"flag provided but not defined"}},
@@ -72,6 +72,9 @@ func TestRunMetaCommands(t *testing.T) {
 		{"mtr negative cycles", []string{"mtr", "-c", "-1", "1.1.1.1"}, 2, nil, []string{"cycles must not be negative"}},
 		{"mtr bad duration", []string{"mtr", "-i", "abc", "1.1.1.1"}, 2, nil, []string{"invalid value"}},
 		{"trace stream multi target", []string{"trace", "--stream", "a", "b"}, 2, nil, []string{"--stream supports a single target only"}},
+		{"trace stream+tui", []string{"trace", "--stream", "--tui", "1.1.1.1"}, 2, nil, []string{"--stream and --tui are mutually exclusive"}},
+		{"trace tui multi target", []string{"trace", "--tui", "a", "b"}, 2, nil, []string{"--tui supports a single target only"}},
+		{"trace tui non-tty", []string{"trace", "--tui", "1.1.1.1"}, 2, nil, []string{"requires a terminal (TTY)"}},
 		{"trace dash target via terminator", []string{"trace", "--", "-weird"}, 1, nil, []string{}},
 	}
 	for _, tc := range cases {
@@ -290,11 +293,21 @@ func TestParseTraceArgsAliasesAndDefaults(t *testing.T) {
 		t.Fatalf("trace defaults = %+v", cfg.opt)
 	}
 	cfg, _, err = parseTraceArgs([]string{"--stream", "1.1.1.1"})
-	if err != nil || !cfg.stream || len(cfg.targets) != 1 || cfg.targets[0] != "1.1.1.1" {
+	if err != nil || !cfg.stream || cfg.tui || len(cfg.targets) != 1 || cfg.targets[0] != "1.1.1.1" {
 		t.Fatalf("--stream parse = %+v err=%v", cfg, err)
 	}
 	if _, _, err := parseTraceArgs([]string{"--stream", "a", "b"}); err == nil || !strings.Contains(err.Error(), "single target only") {
 		t.Fatalf("--stream multi-target err = %v", err)
+	}
+	cfg, _, err = parseTraceArgs([]string{"--tui", "1.1.1.1"})
+	if err != nil || cfg.stream || !cfg.tui || len(cfg.targets) != 1 || cfg.targets[0] != "1.1.1.1" {
+		t.Fatalf("--tui parse = %+v err=%v", cfg, err)
+	}
+	if _, _, err := parseTraceArgs([]string{"--stream", "--tui", "1.1.1.1"}); err == nil || !strings.Contains(err.Error(), "mutually exclusive") {
+		t.Fatalf("--stream --tui err = %v", err)
+	}
+	if _, _, err := parseTraceArgs([]string{"--tui", "a", "b"}); err == nil || !strings.Contains(err.Error(), "single target only") {
+		t.Fatalf("--tui multi-target err = %v", err)
 	}
 }
 
@@ -471,7 +484,7 @@ func TestHelpAndUsageContent(t *testing.T) {
 	}
 	b.Reset()
 	usageTrace(&b)
-	for _, want := range []string{"-p, --protocol", "--max-hops", "-m, --max-hops", "--rdns", "--sequential", "Trace flags:", "--stream", "-h, --help"} {
+	for _, want := range []string{"-p, --protocol", "--max-hops", "-m, --max-hops", "--rdns", "--sequential", "Trace flags:", "--stream", "--tui", "-h, --help"} {
 		if !strings.Contains(b.String(), want) {
 			t.Fatalf("trace usage missing %q", want)
 		}

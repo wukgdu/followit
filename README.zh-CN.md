@@ -22,6 +22,12 @@
 - Trace 支持 `--stream`（单目标）：按 TTL 升序，每跳探测完成后输出一行，
   该跳的多次 probe（host/RTT、`*`、`!E`）放在同一行（高 TTL 先返回会等待低
   TTL，不会乱序）；默认仍在全部探测结束后输出经典按跳合并格式。
+- Trace 支持 `--tui`（单目标，需 TTY，不能与 `--stream` 同用）：全屏交互界面，
+  初始只显示第一跳，随着高 TTL probe 完成逐步增加行；probe 到达即填入对应
+  TTL/query 单元格（高 TTL 先到无需等待低 TTL）；到达目标后隐藏高于目标 TTL
+  的行，表格收缩到实际路径长度。支持 `↑`/`↓` 或 `j`/`k` 选择跳、`n` 切换
+  hostname/IP、`q`/`Ctrl+C` 退出；pending 显示 `…`、超时 `*`、错误 `!E`，
+  退出后保留最终界面。
 - 协议：ICMP/ICMPv6、UDP、TCP；IPv4 与 IPv6；多目标、多 TTL 并发（全局
   `Parallel` 限制）以及 `Sequential` 逐跳顺序模式。
 - 精确回包归属：共享 raw ICMP 接收器；ICMP 使用随机 Echo ID + 每 engine 随机
@@ -131,6 +137,7 @@ sudo followit trace -p udp 8.8.8.8 1.1.1.1
 sudo followit trace -p tcp --port 443 example.com
 sudo followit trace -6 2606:4700:4700::1111
 sudo followit trace --stream www.baidu.com   # 按 TTL 顺序每跳输出一行
+sudo followit trace --tui www.baidu.com      # 全屏交互式 trace TUI
 sudo followit mtr 1.1.1.1                    # TTY 单目标默认进入 TUI
 sudo followit mtr --report -c 10 1.1.1.1 8.8.8.8
 sudo followit mtr --stream -c 5 1.1.1.1

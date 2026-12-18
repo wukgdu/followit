@@ -45,7 +45,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	case "ping":
 		return runPing(ctx, args[1:], stdout, stderr)
 	case "trace":
-		return runTrace(ctx, args[1:], stdout, stderr)
+		return runTrace(ctx, args[1:], stdin, stdout, stderr)
 	case "mtr":
 		return runMTR(ctx, args[1:], stdin, stdout, stderr)
 	case "version":
@@ -53,7 +53,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	case "help":
 		return runHelp(args[1:], stdout, stderr)
 	default:
-		return runTrace(ctx, args, stdout, stderr)
+		return runTrace(ctx, args, stdin, stdout, stderr)
 	}
 }
 
@@ -156,6 +156,7 @@ Ping flags:
 
 Trace flags:
       --stream           print one line per hop in TTL order as hops complete (single target only)
+      --tui              force the interactive trace TUI (single target, requires a TTY)
 
 MTR flags:
   -c, --cycles int       cycles to run (TUI/stream default 0 = until canceled; report default 10)
@@ -195,6 +196,7 @@ Trace the network path to each target. Results are printed in target order.
 `+commonUsage()+`
 Trace flags:
       --stream           print one line per hop in TTL order as hops complete (single target only)
+      --tui              force the interactive trace TUI (single target, requires a TTY)
 `)
 }
 
@@ -319,6 +321,7 @@ func buildCommonOptions(cf *commonFlags) (followit.Options, error) {
 
 type traceConfig struct {
 	stream  bool
+	tui     bool
 	targets []string
 	opt     followit.Options
 }
@@ -328,8 +331,9 @@ func parseTraceArgs(args []string) (traceConfig, bool, error) {
 	fs := flag.NewFlagSet("followit trace", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	cf := registerCommon(fs, 3, 3*time.Second)
-	var streamMode bool
+	var streamMode, tuiMode bool
 	registerBoolAlias(fs, &streamMode, false, "stream")
+	registerBoolAlias(fs, &tuiMode, false, "tui")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return cfg, true, nil
@@ -343,14 +347,21 @@ func parseTraceArgs(args []string) (traceConfig, bool, error) {
 	if len(targets) == 0 {
 		return cfg, false, errors.New("missing target")
 	}
+	if streamMode && tuiMode {
+		return cfg, false, errors.New("--stream and --tui are mutually exclusive")
+	}
 	if streamMode && len(targets) > 1 {
 		return cfg, false, errors.New("--stream supports a single target only")
+	}
+	if tuiMode && len(targets) > 1 {
+		return cfg, false, errors.New("--tui supports a single target only")
 	}
 	opt, err := buildCommonOptions(cf)
 	if err != nil {
 		return cfg, false, err
 	}
 	cfg.stream = streamMode
+	cfg.tui = tuiMode
 	cfg.targets = targets
 	cfg.opt = opt
 	return cfg, false, nil
@@ -457,7 +468,7 @@ func runTraceStream(ctx context.Context, target string, opt followit.Options, st
 	return 0
 }
 
-func runTrace(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+func runTrace(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cfg, help, err := parseTraceArgs(args)
 	if help {
 		usageTrace(stdout)
@@ -465,6 +476,19 @@ func runTrace(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	if err != nil {
 		return usageError(stderr, err, usageTrace)
+	}
+	if cfg.tui {
+		if !isTerminal(stdin) || !isTerminal(stdout) {
+			return usageError(stderr, errors.New("--tui requires a terminal (TTY)"), usageTrace)
+		}
+		if err := tui.RunTrace(ctx, cfg.targets[0], cfg.opt, stdout); err != nil {
+			printError(stderr, "", err)
+			if errors.Is(err, followit.ErrInvalidArg) {
+				return 2
+			}
+			return 1
+		}
+		return 0
 	}
 	if cfg.stream {
 		return runTraceStream(ctx, cfg.targets[0], cfg.opt, stdout, stderr)

@@ -95,6 +95,7 @@ type Event struct {
 	Type   EventType
 	Target string
 	TTL    int
+	Query  int // zero-based query index for EventProbe
 	Probe  *Probe
 	Hop    *Hop
 	Result *TraceResult
@@ -485,7 +486,7 @@ func (s *traceState) record(ttl, q int, res probe.Result) {
 	s.mu.Unlock()
 	if s.emit != nil {
 		pCopy := p
-		s.emit(Event{Type: EventProbe, Target: target, TTL: ttl, Probe: &pCopy})
+		s.emit(Event{Type: EventProbe, Target: target, TTL: ttl, Query: q, Probe: &pCopy})
 		if emitHop {
 			hopCopy := hop
 			s.emit(Event{Type: EventHop, Target: target, TTL: ttl, Hop: &hopCopy})

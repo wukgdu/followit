@@ -8,6 +8,17 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `trace --tui` interactive single-target trace TUI (requires a TTY, mutually
+  exclusive with `--stream`, default trace unchanged): the table starts with
+  the first TTL row and grows as higher TTLs produce probe results, and each
+  probe updates its TTL/query cell as it arrives, so high-TTL results appear
+  immediately without waiting for lower TTL output order. Shows pending `…`,
+  timeout `*`, and error `!E`; once a probe reaches the destination, rows above
+  the destination TTL are removed so the table shrinks to the discovered path.
+  Supports `↑`/`↓`/`j`/`k` selection, `n` hostname/IP toggle with `--rdns`,
+  `q`/`Ctrl+C`, viewport scrolling, and reprints the final TUI view after
+  exit. `EventProbe` now includes `Query`, the zero-based query index within
+  the TTL.
 - MTR TUI now leaves the final result in terminal scrollback: after exiting
   the alternate screen it reprints the final TUI view (the last `viewString`,
   including its title, table/status and footer) to the normal screen.

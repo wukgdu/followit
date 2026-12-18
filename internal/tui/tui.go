@@ -1,6 +1,7 @@
-// Package tui implements the Bubble Tea v2 single-target MTR terminal UI. It
-// only consumes the public followit API (MTRMonitor and MTRReport) and never
-// touches raw sockets or internal engine packages.
+// Package tui implements the Bubble Tea v2 single-target MTR and trace
+// terminal UIs. It only consumes the public followit API (MTRMonitor,
+// MTRReport, TraceStreamReliable) and never touches raw sockets or internal
+// engine packages.
 package tui
 
 import (
@@ -527,15 +528,18 @@ func (m *model) viewString() string {
 	return strings.Join(lines, "\n")
 }
 
-func writeFinalView(w io.Writer, m *model) {
-	if w == nil || m == nil {
-		return
-	}
-	view := m.viewString()
-	if view == "" {
+func writeFinalViewString(w io.Writer, view string) {
+	if w == nil || view == "" {
 		return
 	}
 	fmt.Fprintln(w, view)
+}
+
+func writeFinalView(w io.Writer, m *model) {
+	if m == nil {
+		return
+	}
+	writeFinalViewString(w, m.viewString())
 }
 
 // Run starts an interactive single-target MTR TUI. Engine initialization and

@@ -14,8 +14,8 @@ makes third-party HTTP requests.
   receivers and accurate per-probe reply demultiplexing.
 - Protocols: ICMP/ICMPv6 Echo, UDP, TCP; IPv4 and IPv6.
 - Modes: traceroute text (including live per-hop streaming via
-  `trace --stream`), ICMP/ICMPv6 ping, MTR report, MTR streaming snapshots, and
-  an interactive single-target MTR TUI.
+  `trace --stream` and interactive `trace --tui`), ICMP/ICMPv6 ping, MTR
+  report, MTR streaming snapshots, and an interactive single-target MTR TUI.
 - Privacy-first: no ASN/GeoIP/WHOIS enrichment, no telemetry, no update checks.
   Reverse DNS is the only optional lookup and is **off by default**.
 - Platforms: Linux is the primary, fully tested platform; macOS is supported
@@ -107,6 +107,7 @@ sudo followit trace -p tcp --port 443 example.com
 sudo followit trace -6 2606:4700:4700::1111
 sudo followit trace --sequential -m 20 example.com
 sudo followit trace --stream www.baidu.com  # print each hop as it completes
+sudo followit trace --tui www.baidu.com     # interactive full-screen trace TUI
 
 # MTR: on a TTY with a single target, the Bubble Tea v2 TUI starts by default
 sudo followit mtr 1.1.1.1
@@ -184,6 +185,7 @@ received; interruption (`Ctrl+C`) prints the summary so far.
 | Flag | Default | Description |
 |---|---|---|
 | `--stream` | off | print one classic traceroute line per hop in ascending TTL order as each hop finishes (single target only); without it, the same grouped output is printed after all probes finish |
+| `--tui` | off | force the interactive trace TUI (single target, requires a TTY) |
 
 Streaming output prints the trace header and then one line per hop in ascending
 TTL order, with all of that hop's probes on that line using the same formatting
@@ -193,6 +195,18 @@ that complete earlier are buffered until all lower TTLs have been printed, so
 TTLs never appear out of order. If a lower TTL is slow or times out, higher-TTL
 lines wait for it. Multi-target traces keep the default grouped output;
 `trace --stream` rejects multiple targets with exit code `2`.
+
+`trace --tui` is the interactive counterpart: it requires one target and a TTY,
+cannot be combined with `--stream`, and leaves the default trace behavior
+unchanged. The table starts with the first TTL row and grows as higher TTL
+probes finish; each `EventProbe` fills its TTL/query cell as soon as it
+arrives, so high-TTL probes can appear immediately without waiting for lower
+TTLs. Pending cells show `…`, timeouts `*`, and errors `!E`. Once a probe
+reaches the destination, rows above the destination TTL are removed so the
+table shrinks to the discovered path length. Keys are `↑`/`↓` or `j`/`k` to
+select a TTL, `n` to toggle hostname/IP when `--rdns` is enabled, and
+`q`/`Ctrl+C` to quit; the table scrolls as a viewport and the final TUI view
+remains on the normal screen after exit.
 
 ### MTR flags
 
@@ -248,8 +262,14 @@ the title, footer, header and selected-hop detail remain fixed, and the visible
 TTL rows scroll with the selected row so its `>` marker stays on screen as you
 move through hops.
 
+`trace --tui` uses the same navigation keys (`↑`/`↓`/`j`/`k`, `n`,
+`q`/`Ctrl+C`) over TTL rows; it has no pause/reset controls because a trace is
+one-shot. Pending probes show `…`, timeouts `*`, errors `!E`, and rows appear
+as TTLs are discovered and are removed above the destination; selected-hop
+probe details appear below the table.
+
 The TUI supports one target at a time and only consumes the public root-package
-API (`MTRMonitor`, `MTRReport`).
+API (`MTRMonitor`, `MTRReport`, `TraceStreamReliable`).
 
 ## Library usage
 
@@ -277,7 +297,9 @@ validation or engine initialization (for example `ErrPermission`).
 
 `TraceStream` and `TraceStreamReliable` emit the same event types
 (`EventProbe`, `EventHop`, `EventTargetDone`, `EventDone`) and close the
-channel after `EventDone`. Both always deliver critical events
+channel after `EventDone`. `EventProbe.Query` is the zero-based query index
+within `EventProbe.TTL`; `EventHop` carries the completed probes in query
+order. Both always deliver critical events
 (`EventTargetDone`, `EventDone`), so consumers must drain the channel until it
 closes. They differ in how progress events (`EventProbe`, `EventHop`) are sent:
 
