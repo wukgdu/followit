@@ -44,9 +44,10 @@
 - TUI：单目标 MTR 实时界面，按键 `q`/`Ctrl+C` 退出、`p`/空格 暂停恢复、
   `r` 重置统计从 cycle 1 开始、`n` 切换 hostname/IP、`↑`/`↓` 或 `j`/`k`
   选择跳。多响应者 Host 列显示 `primary +N`，所选跳的完整 Host 列表显示在
-  表格下方并按终端宽度换行；窄终端会收缩 Host 列以保留统计列。退出全屏后
-  会在普通屏幕重新打印最后一次 TUI 界面（最后 `viewString`），结果会保留在
-  终端回滚中。
+  表格下方并按终端宽度换行；窄终端会收缩 Host 列以保留统计列。hop 超过终端
+  高度时表格变为视口滚动，选中行始终可见，标题/footer/选中跳详情保留。退出
+  全屏后会在普通屏幕重新打印最后一次 TUI 界面（最后 `viewString`），结果会
+  保留在终端回滚中。
 
 `TraceStream` 与 `TraceStreamReliable`：两者事件类型相同，且都保证
 `EventTargetDone`/`EventDone` 送达。区别在于进度事件（`EventProbe`/`EventHop`）：

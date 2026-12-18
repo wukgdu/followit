@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -385,6 +386,113 @@ func TestModelECMPSelectionAndDetail(t *testing.T) {
 	m.Update(snapshotMsg{snap: &followit.MTRSnapshot{Cycle: 2, Report: sampleReport()}})
 	if m.selected != 0 {
 		t.Fatalf("selection after shorter report = %d, want 0", m.selected)
+	}
+}
+
+func TestTableViewportFollowsSelection(t *testing.T) {
+	report := &followit.MTRReport{
+		Target:   "example.com",
+		Addr:     []byte{1, 1, 1, 1},
+		Protocol: followit.ProtocolICMP,
+		Cycles:   1,
+		Hops:     make([]followit.HopStats, 20),
+	}
+	for i := range report.Hops {
+		report.Hops[i] = followit.HopStats{
+			TTL: i + 1,
+			Hosts: []string{
+				net.IPv4(192, 0, 2, byte(i+1)).String(),
+			},
+			Hostnames: map[string]string{},
+			Sent:      1, Recv: 1,
+		}
+	}
+	m, _, _, _, _ := newTestModel(false)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 12})
+	m.Update(snapshotMsg{snap: &followit.MTRSnapshot{Cycle: 1, Report: report}})
+
+	view := m.viewString()
+	lines := strings.Split(view, "\n")
+	if len(lines) > 12 {
+		t.Fatalf("view lines = %d, exceeds height 12:\n%s", len(lines), view)
+	}
+	if !strings.Contains(view, "followit mtr") || !strings.Contains(view, "quit") ||
+		!strings.Contains(view, "TTL") || !strings.Contains(view, "> 1  ") ||
+		!strings.Contains(view, "TTL 1 hosts: 192.0.2.1") {
+		t.Fatalf("initial viewport missing fixed/selected content:\n%s", view)
+	}
+	if !strings.Contains(view, "192.0.2.8") || strings.Contains(view, "192.0.2.9") {
+		t.Fatalf("initial viewport rows wrong:\n%s", view)
+	}
+
+	// Moving to TTL 15 scrolls the window so that row stays visible.
+	for i := 0; i < 14; i++ {
+		m.Update(keyMsg('j', 0, "j"))
+	}
+	view = m.viewString()
+	if m.selected != 14 {
+		t.Fatalf("selected = %d, want 14", m.selected)
+	}
+	if !strings.Contains(view, ">15") || !strings.Contains(view, "TTL 15 hosts: 192.0.2.15") ||
+		!strings.Contains(view, "192.0.2.11") || !strings.Contains(view, "192.0.2.18") {
+		t.Fatalf("TTL 15 viewport missing selected/context rows:\n%s", view)
+	}
+	if strings.Contains(view, "192.0.2.10") || strings.Contains(view, "192.0.2.19") {
+		t.Fatalf("TTL 15 viewport includes out-of-window rows:\n%s", view)
+	}
+	if !strings.Contains(view, "TTL") || !strings.Contains(view, "followit mtr") ||
+		!strings.Contains(view, "quit") {
+		t.Fatalf("TTL 15 viewport lost fixed content:\n%s", view)
+	}
+
+	// Moving to the last hop anchors the viewport at the bottom.
+	for i := 0; i < 5; i++ {
+		m.Update(keyMsg(tea.KeyDown, 0, ""))
+	}
+	view = m.viewString()
+	if m.selected != 19 {
+		t.Fatalf("selected = %d, want 19", m.selected)
+	}
+	if !strings.Contains(view, ">20") || !strings.Contains(view, "TTL 20 hosts: 192.0.2.20") ||
+		!strings.Contains(view, "192.0.2.13") || !strings.Contains(view, "192.0.2.20") {
+		t.Fatalf("last-hop viewport wrong:\n%s", view)
+	}
+	if strings.Contains(view, "192.0.2.12") {
+		t.Fatalf("last-hop viewport includes row above window:\n%s", view)
+	}
+	if got := strings.Count(view, "192.0.2.20"); got < 2 {
+		t.Fatalf("selected last-hop row/detail not both visible: %q", view)
+	}
+	if len(strings.Split(view, "\n")) > 12 {
+		t.Fatalf("scrolled view exceeds height:\n%s", view)
+	}
+}
+
+func TestWindowTableLinesBounds(t *testing.T) {
+	body := []string{"HEADER", "r0", "r1", "r2", "r3"}
+	if got := windowTableLines(nil, 0, 2); got != nil {
+		t.Fatalf("nil body = %v", got)
+	}
+	if got := windowTableLines(body, 0, 0); got != nil {
+		t.Fatalf("zero max lines = %v", got)
+	}
+	if got := windowTableLines(body, 0, 99); strings.Join(got, ",") != strings.Join(body, ",") {
+		t.Fatalf("unconstrained viewport = %v", got)
+	}
+	if got := windowTableLines(body, 3, 1); len(got) != 1 || got[0] != "r2" {
+		t.Fatalf("single-line viewport = %v", got)
+	}
+	if got := windowTableLines(body, 3, 2); len(got) != 2 || got[0] != "HEADER" || got[1] != "r2" {
+		t.Fatalf("header+selected viewport = %v", got)
+	}
+	if got := windowTableLines(body, 4, 3); len(got) != 3 || got[0] != "HEADER" || got[1] != "r2" || got[2] != "r3" {
+		t.Fatalf("centered bottom viewport = %v", got)
+	}
+	if got := windowTableLines(body, 1, 3); len(got) != 3 || got[0] != "HEADER" || got[1] != "r0" || got[2] != "r1" {
+		t.Fatalf("top viewport = %v", got)
+	}
+	if got := windowTableLines(body, 999, 3); len(got) != 3 || got[0] != "HEADER" || got[1] != "r2" || got[2] != "r3" {
+		t.Fatalf("out-of-range selection viewport = %v", got)
 	}
 }
 

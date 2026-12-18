@@ -243,6 +243,11 @@ list appears below the table, wrapped to the terminal width. On narrow
 terminals the Host column shrinks so the statistics columns remain visible.
 `--report` and `--stream` text tables keep the comma-separated host format.
 
+When the hop table is taller than the terminal, the table becomes a viewport:
+the title, footer, header and selected-hop detail remain fixed, and the visible
+TTL rows scroll with the selected row so its `>` marker stays on screen as you
+move through hops.
+
 The TUI supports one target at a time and only consumes the public root-package
 API (`MTRMonitor`, `MTRReport`).
 

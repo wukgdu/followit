@@ -407,7 +407,49 @@ func truncateLine(line string, width int) string {
 	return string(runes[:width-1]) + "…"
 }
 
-func fitViewLines(title, footer string, body, detail, status []string, height int) []string {
+func windowTableLines(body []string, selectedLine, maxLines int) []string {
+	if len(body) == 0 || maxLines <= 0 {
+		return nil
+	}
+	if len(body) <= maxLines {
+		return body
+	}
+	if maxLines == 1 {
+		if selectedLine < 0 || selectedLine >= len(body) {
+			selectedLine = 0
+		}
+		return []string{body[selectedLine]}
+	}
+	selectedRow := selectedLine - 1
+	rows := len(body) - 1
+	if selectedRow < 0 {
+		selectedRow = 0
+	}
+	if selectedRow >= rows {
+		selectedRow = rows - 1
+	}
+	rowSlots := maxLines - 1
+	start := selectedRow - rowSlots/2
+	if start < 0 {
+		start = 0
+	}
+	if start+rowSlots > rows {
+		start = rows - rowSlots
+	}
+	if start < 0 {
+		start = 0
+	}
+	end := start + rowSlots
+	if end > rows {
+		end = rows
+	}
+	window := make([]string, 0, 1+end-start)
+	window = append(window, body[0])
+	window = append(window, body[1+start:1+end]...)
+	return window
+}
+
+func fitViewLines(title, footer string, body, detail, status []string, selectedLine, height int) []string {
 	if height <= 1 {
 		return []string{footer}
 	}
@@ -422,11 +464,10 @@ func fitViewLines(title, footer string, body, detail, status []string, height in
 	if len(tail) >= slots {
 		middle = append(middle, tail[:slots]...)
 	} else {
-		bodySlots := slots - len(tail)
-		if bodySlots > len(body) {
-			bodySlots = len(body)
+		tableSlots := slots - len(tail)
+		if tableSlots > 0 && len(body) > 0 {
+			middle = append(middle, windowTableLines(body, selectedLine, tableSlots)...)
 		}
-		middle = append(middle, body[:bodySlots]...)
 		middle = append(middle, tail...)
 	}
 	lines := make([]string, 0, height)
@@ -439,6 +480,7 @@ func fitViewLines(title, footer string, body, detail, status []string, height in
 func (m *model) viewString() string {
 	title := m.titleLine()
 	showHostnames := m.rdnsEnabled && m.showHostname
+	selected := 0
 	var body []string
 	if m.report == nil {
 		if m.paused {
@@ -447,13 +489,13 @@ func (m *model) viewString() string {
 			body = []string{"Waiting for first cycle..."}
 		}
 	} else {
-		selected := m.clampSelection()
+		selected = m.clampSelection()
 		table := reportTable(m.report, showHostnames, m.width, selected)
 		body = strings.Split(strings.TrimRight(table, "\n"), "\n")
 	}
 	var detail []string
 	if m.report != nil && len(m.report.Hops) > 0 {
-		detail = hopDetailLines(m.report.Hops[m.clampSelection()], showHostnames, m.width)
+		detail = hopDetailLines(m.report.Hops[selected], showHostnames, m.width)
 	}
 	var status []string
 	if m.doneErr != nil {
@@ -477,7 +519,7 @@ func (m *model) viewString() string {
 	lines = append(lines, "", footer)
 
 	if m.height > 0 && len(lines) > m.height {
-		lines = fitViewLines(title, footer, body, detail, status, m.height)
+		lines = fitViewLines(title, footer, body, detail, status, selected+1, m.height)
 	}
 	for i := range lines {
 		lines[i] = truncateLine(lines[i], m.width)
