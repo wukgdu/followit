@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"runtime"
 	"testing"
 	"time"
@@ -199,6 +200,154 @@ func TestWindowsIntegrationIPv6Loopback(t *testing.T) {
 			windowsCheckTrace(t, "::1", opt)
 		})
 	}
+}
+
+// TestWindowsIntegrationRemotePath verifies multi-hop/full-path probing from a
+// Windows runner to an external IP literal. It skips locally unless
+// FOLLOWIT_WINDOWS_REMOTE_TARGET is set (the GitHub Actions Windows job sets a
+// stable public target); network reachability failures fail with diagnostics
+// rather than being mistaken for code passing.
+func TestWindowsIntegrationRemotePath(t *testing.T) {
+	target := os.Getenv("FOLLOWIT_WINDOWS_REMOTE_TARGET")
+	if target == "" {
+		t.Skip("FOLLOWIT_WINDOWS_REMOTE_TARGET not set; CI enables external full-path Windows validation")
+	}
+	if net.ParseIP(target) == nil {
+		t.Fatalf("FOLLOWIT_WINDOWS_REMOTE_TARGET must be an IP literal, got %q", target)
+	}
+	const (
+		udpPort = 33434 // closed/unassigned UDP port for Port Unreachable destination detection
+		tcpPort = 443   // stable remote TCP service (e.g. 1.1.1.1:443)
+	)
+	cases := []struct {
+		proto followit.Protocol
+		port  int
+	}{
+		{followit.ProtocolICMP, 0},
+		{followit.ProtocolUDP, udpPort},
+		{followit.ProtocolTCP, tcpPort},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.proto.String(), func(t *testing.T) {
+			opt := followit.Options{
+				Protocol:  tc.proto,
+				IPVersion: followit.IPv4,
+				MaxHops:   20,
+				Queries:   1,
+				Timeout:   1500 * time.Millisecond,
+				Parallel:  8,
+				Port:      tc.port,
+			}
+			t.Run("trace", func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+				defer cancel()
+				results, err := followit.Trace(ctx, []string{target}, opt)
+				if err != nil {
+					skipWindowsRawUnavailable(t, err)
+					t.Fatalf("Trace error: %v", err)
+				}
+				if len(results) != 1 {
+					t.Fatalf("results = %d, want 1", len(results))
+				}
+				r := results[0]
+				if r.Err != nil {
+					skipWindowsRawUnavailable(t, r.Err)
+					t.Fatalf("Trace target error: %v", r.Err)
+				}
+				if r.Addr == nil {
+					t.Fatal("Trace resolved address is nil")
+				}
+				destTTL := 0
+				intermediate := 0
+				for _, h := range r.Hops {
+					hopDest := false
+					for _, p := range h.Probes {
+						if p.Status == followit.StatusError {
+							t.Fatalf("TTL %d probe StatusError: %v", h.TTL, p.Err)
+						}
+						if p.Status == followit.StatusHop && p.Addr != nil {
+							intermediate++
+						}
+						if p.Status == followit.StatusDestination && p.Addr != nil && p.Addr.Equal(r.Addr) {
+							hopDest = true
+						}
+					}
+					if hopDest && destTTL == 0 {
+						destTTL = h.TTL
+					}
+				}
+				t.Logf("%s trace to %s (%s): hops=%d destTTL=%d intermediate=%d",
+					tc.proto, target, r.Addr, len(r.Hops), destTTL, intermediate)
+				if destTTL == 0 {
+					t.Fatalf("remote path did not reach %s with %s within %d hops: %+v",
+						target, tc.proto, opt.MaxHops, r.Hops)
+				}
+				if destTTL < 2 {
+					t.Fatalf("remote trace destination at TTL %d; expected a multi-hop path", destTTL)
+				}
+				if intermediate == 0 {
+					t.Fatalf("remote trace saw no intermediate responder hops: %+v", r.Hops)
+				}
+			})
+			t.Run("mtr", func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+				defer cancel()
+				reports, err := followit.MTR(ctx, []string{target}, followit.MTROptions{
+					Options:  opt,
+					Cycles:   2,
+					Interval: 10 * time.Millisecond,
+				})
+				if err != nil {
+					skipWindowsRawUnavailable(t, err)
+					t.Fatalf("MTR error: %v", err)
+				}
+				if len(reports) != 1 {
+					t.Fatalf("reports = %d, want 1", len(reports))
+				}
+				r := reports[0]
+				if r.Err != nil {
+					skipWindowsRawUnavailable(t, r.Err)
+					t.Fatalf("MTR target error: %v", r.Err)
+				}
+				if r.Addr == nil {
+					t.Fatal("MTR resolved address is nil")
+				}
+				if r.Cycles != 2 || len(r.Hops) < 2 {
+					t.Fatalf("MTR report = %+v, want 2 cycles and multi-hop path", r)
+				}
+				const wantSent = 2 // Cycles * Queries
+				intermediate := 0
+				last := r.Hops[len(r.Hops)-1]
+				for i, h := range r.Hops {
+					if h.Sent != wantSent {
+						t.Fatalf("MTR hop %d Sent = %d, want %d (stats=%+v)", i+1, h.Sent, wantSent, h)
+					}
+					if len(h.Hosts) > 0 && !windowsContainsHost(h.Hosts, r.Addr.String()) {
+						intermediate++
+					}
+				}
+				if !windowsContainsHost(last.Hosts, r.Addr.String()) {
+					t.Fatalf("MTR last hop hosts = %v, want target %s (report=%+v)", last.Hosts, r.Addr, r)
+				}
+				if intermediate == 0 {
+					t.Fatalf("MTR saw no intermediate responding hops: %+v", r.Hops)
+				}
+				t.Logf("%s MTR to %s (%s): hops=%d last=%+v",
+					tc.proto, target, r.Addr, len(r.Hops), last)
+			})
+		})
+	}
+}
+
+func windowsContainsHost(hosts []string, want string) bool {
+	wantIP := net.ParseIP(want)
+	for _, h := range hosts {
+		if h == want || (wantIP != nil && net.ParseIP(h).Equal(wantIP)) {
+			return true
+		}
+	}
+	return false
 }
 
 // TestWindowsIntegrationConcurrentSameTarget runs two engines at once on

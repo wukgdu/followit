@@ -6,6 +6,16 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Windows full-path network integration test
+  (`TestWindowsIntegrationRemotePath`) and a dedicated CI Windows step. The
+  test runs multi-hop Trace and two-cycle MTR for ICMP/UDP/TCP against
+  `FOLLOWIT_WINDOWS_REMOTE_TARGET` (workflow default `1.1.1.1`), asserting an
+  intermediate responder and final destination are observed. UDP loopback tests
+  remain explicitly skipped due the known Windows loopback ICMP Port Unreachable
+  delivery limitation.
+
 ### Changed
 
 - `Engine.SendICMP` now builds and marshals the ICMP payload before taking the

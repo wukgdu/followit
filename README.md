@@ -20,10 +20,11 @@ makes third-party HTTP requests.
   Reverse DNS is the only optional lookup and is **off by default**.
 - Platforms: Linux is the primary, fully tested platform; macOS is supported
   and its CI loopback ICMP/UDP/TCP/MTR integration tests pass (needs sudo);
-  Windows 10+ builds and passes unit tests plus CI loopback ICMP/TCP
-  real-socket tests; UDP loopback and full-path probing remain
-  experimental/unverified. Windows 7/8 are not supported by the required Go
-  toolchain.
+  Windows 10+ builds and passes unit tests plus CI real-socket tests for
+  loopback ICMP/TCP and an external full-path network test (ICMP/UDP/TCP
+  Trace/MTR, default target `1.1.1.1`). UDP loopback remains a known Windows
+  loopback skip, and full platform parity is still experimental. Windows 7/8
+  are not supported by the required Go 1.26+ toolchain.
 
 ## Installation
 
@@ -593,7 +594,7 @@ extension headers. Malformed/truncated packets are ignored and fuzzed.
   |---|---|---|---|
   | Library + CLI build | ✅ | ✅ | ✅ |
   | Unit tests | ✅ (CI) | ✅ (CI) | ✅ pure-logic tests (CI) |
-  | Real probing | ✅ full, tested incl. 2-hop netns | ✅ loopback integration passes in CI (needs sudo); full-path/netns probing not run in CI | ⚠️ experimental: CI loopback ICMP/TCP pass; UDP loopback skipped/unverified; full-path probing unverified |
+  | Real probing | ✅ full, tested incl. 2-hop netns | ✅ loopback integration passes in CI (needs sudo); full-path/netns probing not run in CI | ⚠️ experimental: CI loopback ICMP/TCP plus external full-path Trace/MTR (ICMP/UDP/TCP, default target `1.1.1.1`); UDP loopback skip remains |
   | TUI | ✅ | ✅ expected | ✅ builds; behavior best-effort |
 
 - IPv6 quoted packets that are non-first fragments cannot expose transport
@@ -712,18 +713,25 @@ on pushes/PRs and on manual `workflow_dispatch`:
 Actions -> CI -> Run workflow
 ```
 
-It covers IPv4 loopback ICMP/UDP/TCP Trace (concurrent + sequential), MTR,
-optional IPv6 loopback, and two concurrent same-target traces. On a
-non-elevated Windows runner or an environment without raw-socket support the
-tests call `t.Skip` with the OS error; a real probing defect still fails the
-job. On the `windows-latest` runner, ICMP and TCP loopback pass; UDP probes are
-sent but the locally generated ICMP Port Unreachable was not delivered to the
-raw ICMP socket in that loopback setup, so the UDP subtests skip with an
-explicit message (Windows UDP arrives/error handling remains experimental and
-unverified). To reproduce locally from an elevated PowerShell/terminal:
+It runs two steps under `-tags integration`:
+
+1. **Loopback**: IPv4 loopback ICMP/UDP/TCP Trace (concurrent + sequential),
+   MTR, optional IPv6 loopback, and two concurrent same-target traces. On a
+   non-elevated Windows runner or an environment without raw-socket support the
+   tests call `t.Skip` with the OS error; a real probing defect still fails the
+   job. On `windows-latest`, ICMP and TCP loopback pass; UDP loopback probes are
+   sent but the locally generated ICMP Port Unreachable is not delivered to the
+   raw ICMP socket, so those subtests skip with an explicit message.
+2. **Full path**: `TestWindowsIntegrationRemotePath` runs multi-hop Trace and
+   two-cycle MTR for ICMP, UDP and TCP against an external IP literal supplied
+   by `FOLLOWIT_WINDOWS_REMOTE_TARGET` (the workflow sets `1.1.1.1`). It checks
+   that at least one intermediate responder and the destination are observed;
+   locally it skips unless that environment variable is set. To reproduce:
 
 ```powershell
-go test -tags integration -v -count=1 -timeout 180s -run '^TestWindowsIntegration' .
+go test -tags integration -v -count=1 -timeout 180s -run '^TestWindowsIntegration(Loopback|PingTTL|IPv6Loopback|ConcurrentSameTarget)$' .
+$env:FOLLOWIT_WINDOWS_REMOTE_TARGET = "1.1.1.1"
+go test -tags integration -v -count=1 -timeout 300s -run '^TestWindowsIntegrationRemotePath$' .
 ```
 
 CI uses the Go version from `go.mod` (`go-version-file`) across Linux (vet,

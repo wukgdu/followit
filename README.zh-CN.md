@@ -162,7 +162,10 @@ v1 仅使用 raw ICMP socket：
   sudo followit 1.1.1.1
   ```
 - macOS：`sudo`（CI loopback 真实 socket 集成测试已通过）
-- Windows 10 及以上：管理员终端（实验性：CI loopback ICMP/TCP 已通过，UDP loopback 跳过/未验证，完整路径探测未验证；项目要求的 Go 1.26+ 工具链不支持 Windows 7/8）
+- Windows 10 及以上：管理员终端（实验性：CI loopback ICMP/TCP 已通过；Windows
+  job 还包含外部目标 `1.1.1.1` 的完整路径 ICMP/UDP/TCP Trace/MTR 验证。UDP
+  loopback 仍因本地生成的 ICMP Port Unreachable 未投递到 raw ICMP socket 而跳过；
+  项目要求的 Go 1.26+ 工具链不支持 Windows 7/8）
 
 无权限时库返回包装了 `ErrPermission` 的错误，CLI 打印 `sudo`/`setcap`
 提示并以退出码 `1` 结束。
@@ -256,15 +259,21 @@ macOS 的 raw socket 需要 root；这些 loopback 测试已在 macOS CI runner 
 Windows 真实 socket 集成测试位于 `integration_windows_test.go`（构建标签
 `integration && windows`），由 `.github/workflows/ci.yml` 的 `windows` job
 在 `windows-latest` 上自动运行；也可在 GitHub Actions 页面手动触发
-`Actions -> CI -> Run workflow`。覆盖 IPv4 loopback 的
-ICMP/UDP/TCP Trace（并发和顺序）、MTR、可选 IPv6 loopback，以及同目标并发
-两次 Trace。若 runner 未提权或系统不支持 raw socket，测试会带 OS 错误信息
-`t.Skip`；真实探测缺陷仍会失败。实测 `windows-latest` 上 ICMP 和 TCP 的
-loopback 测试通过；UDP 探测包已发送，但该 loopback 场景下本地生成的
-ICMP Port Unreachable 未投递到 raw ICMP socket，因此 UDP 子测试会带明确
-信息 skip（Windows UDP 到达/错误处理仍属实验性、未验证）。本地可用管理员
-终端复现：
+`Actions -> CI -> Run workflow`。分两步：
+
+1. **Loopback**：IPv4 loopback 的 ICMP/UDP/TCP Trace（并发和顺序）、MTR、可选
+   IPv6 loopback，以及同目标并发两次 Trace。若 runner 未提权或系统不支持
+   raw socket，测试会带 OS 错误信息 `t.Skip`；真实探测缺陷仍会失败。实测
+   `windows-latest` 上 ICMP 和 TCP 的 loopback 测试通过；UDP 探测包已发送，
+   但该 loopback 场景下本地生成的 ICMP Port Unreachable 未投递到 raw ICMP
+   socket，因此 UDP loopback 子测试带明确信息 skip。
+2. **完整路径**：`TestWindowsIntegrationRemotePath` 通过环境变量
+   `FOLLOWIT_WINDOWS_REMOTE_TARGET`（workflow 设置为 `1.1.1.1`）指定外部 IP，
+   对 ICMP/UDP/TCP 运行多跳 Trace 和 2-cycle MTR，检查至少一个中间响应跳以及
+   目标可达；本地未设置该环境变量时自动 skip。本地可用管理员终端复现：
 
 ```powershell
-go test -tags integration -v -count=1 -timeout 180s -run '^TestWindowsIntegration' .
+go test -tags integration -v -count=1 -timeout 180s -run '^TestWindowsIntegration(Loopback|PingTTL|IPv6Loopback|ConcurrentSameTarget)$' .
+$env:FOLLOWIT_WINDOWS_REMOTE_TARGET = "1.1.1.1"
+go test -tags integration -v -count=1 -timeout 300s -run '^TestWindowsIntegrationRemotePath$' .
 ```

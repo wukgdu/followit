@@ -60,7 +60,9 @@ before tagging a release.
 - CI reads the Go version solely from `go.mod`.
 - Linux: vet, race tests with coverage, build.
 - macOS: vet, race tests, build.
-- Windows: unit tests, build.
+- Windows: unit tests, build, loopback raw-socket integration, and a full-path
+  external-target integration step (workflow sets
+  `FOLLOWIT_WINDOWS_REMOTE_TARGET=1.1.1.1`).
 - Cross-compilation for Linux, macOS and Windows targets.
 - Coverage targets: core logic >= 80%, repository overall >= 70%.
 
