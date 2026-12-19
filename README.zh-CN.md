@@ -21,7 +21,9 @@
   `--max-in-flight`（默认 32）限制并发在途 probe，达到上限时背压等待已有
   probe 完成，不丢请求也不无限并发；`--sequential` 会等待上一次 probe 回复
   或超时后再等待间隔发送下一次（同时最多 1 个在途 probe）；Linux/macOS/
-  Windows 的回复行包含回包 TTL / IPv6 Hop Limit（`ttl=N`）；仅接受 Ping
+  Windows 的回复行包含回包 TTL / IPv6 Hop Limit（`ttl=N`），TTL 采集为
+  best-effort：若系统/沙箱拒绝 TTL/Hop Limit socket 选项或控制消息读取失败，
+  raw socket 仍可打开并继续工作（TTL=0，省略 `ttl=`）；仅接受 Ping
   flags（不支持 trace/mtr 的 `-p`、`-m`、`--rdns` 等参数）。高危/背压参数
   （间隔 <10ms，或非 sequential 下间隔 <100ms 且 `timeout/interval` 超过
   `--max-in-flight`）在 TTY 下会先警告并要求 `Continue? [y/N]` 二次确认，拒绝

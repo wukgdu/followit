@@ -11,15 +11,20 @@ import (
 	"golang.org/x/net/ipv6"
 )
 
+var (
+	listenICMPPacket       = icmp.ListenPacket
+	enableRawSocketTTLFunc = enableRawSocketTTL
+)
+
 func openPlatformRawSocket(fam Family, network, address string) (packetConn, error) {
-	pc, err := icmp.ListenPacket(network, address)
+	pc, err := listenICMPPacket(network, address)
 	if err != nil {
 		return nil, fmt.Errorf("followit: open raw %s socket on %s: %w", fam, address, err)
 	}
-	if err := enableRawSocketTTL(pc, fam); err != nil {
-		_ = pc.Close()
-		return nil, fmt.Errorf("followit: enable %s TTL reception on %s: %w", fam, address, err)
-	}
+	// Received TTL / Hop Limit is optional display metadata. If the kernel or
+	// sandbox rejects the ancillary-data socket option, keep the raw socket
+	// open and let reads report TTL 0 instead of blocking Trace/MTR/Ping.
+	_ = enableRawSocketTTLFunc(pc, fam)
 	return &icmpRawConn{pc: pc, family: fam}, nil
 }
 

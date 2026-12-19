@@ -238,9 +238,11 @@ timeout completes and the `-i` interval elapses. Each reply or timeout is
 printed as it completes, followed by a summary with transmitted/received
 counts, loss percentage, and RTT min/avg/max. On Linux, macOS and Windows,
 reply lines also include the received packet TTL / IPv6 Hop Limit
-(`ttl=<n>`); platforms without reply TTL support omit the field. Like
-standard ping, it exits with code `1` when no reply was received; interruption
-(`Ctrl+C`) prints the summary so far.
+(`ttl=<n>`); platforms without reply TTL support omit the field. TTL capture
+is best-effort: if the OS or sandbox rejects the TTL/Hop Limit socket option
+or control-message read, raw sockets still open and work with TTL `0` (the
+`ttl=` field is omitted). Like standard ping, it exits with code `1` when no
+reply was received; interruption (`Ctrl+C`) prints the summary so far.
 
 High-rate ping settings require confirmation before any probe is sent:
 an interval below `10ms`, or (outside `--sequential`) an interval below

@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net"
+	"os"
 	"unsafe"
 )
 
@@ -28,6 +30,23 @@ func stripWindowsIPv4Header(b []byte, n int) (int, int, error) {
 	ttl := int(b[8])
 	copy(b, b[hdrLen:n])
 	return n - hdrLen, ttl, nil
+}
+
+// windowsReadFallbackAllowed reports whether a failed ReadMsgIP/WSARecvMsg
+// attempt should be retried through plain ReadFrom. Timeouts, deadline expiry
+// and closed-socket errors are normal read-loop controls and must propagate.
+func windowsReadFallbackAllowed(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, net.ErrClosed) || errors.Is(err, os.ErrDeadlineExceeded) {
+		return false
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return false
+	}
+	return true
 }
 
 // parseWindowsIPv6HopLimit parses Winsock WSACMSGHDR control data returned by

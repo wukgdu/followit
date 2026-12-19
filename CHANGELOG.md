@@ -15,6 +15,15 @@ project adheres to [Semantic Versioning](https://semver.org/).
   `--max-in-flight 1`) no longer trigger a high-rate prompt; the warning text
   now says "high-rate or backpressured".
 
+### Fixed
+
+- TTL reception is now best-effort so restricted environments do not lose
+  Trace/MTR/Ping: Linux/macOS raw sockets stay open with TTL `0` if
+  `IP_RECVTTL` / `IPV6_RECVHOPLIMIT` cannot be enabled, Windows IPv6 Hop Limit
+  socket-option failures are ignored, and Windows `ReadMsgIP`/`WSARecvMsg`
+  failures fall back to plain `ReadFrom` with TTL `0` instead of stopping the
+  shared read loop.
+
 ## [0.4.0] - 2026-12-19
 
 ### Added

@@ -2,9 +2,18 @@ package engine
 
 import (
 	"encoding/binary"
+	"errors"
+	"net"
+	"os"
 	"testing"
 	"unsafe"
 )
+
+type windowsTestTimeoutError struct{}
+
+func (windowsTestTimeoutError) Error() string   { return "timeout" }
+func (windowsTestTimeoutError) Timeout() bool   { return true }
+func (windowsTestTimeoutError) Temporary() bool { return true }
 
 func testWindowsCMSG(level, typ int32, data []byte) []byte {
 	ptrSize := int(unsafe.Sizeof(uintptr(0)))
@@ -21,6 +30,25 @@ func testWindowsCMSG(level, typ int32, data []byte) []byte {
 	binary.NativeEndian.PutUint32(buf[ptrSize+4:ptrSize+8], uint32(typ))
 	copy(buf[headerSize:], data)
 	return buf
+}
+
+func TestWindowsReadFallbackAllowed(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, false},
+		{"closed", net.ErrClosed, false},
+		{"deadline", os.ErrDeadlineExceeded, false},
+		{"timeout", windowsTestTimeoutError{}, false},
+		{"wrapped timeout", &net.OpError{Op: "read", Net: "ip", Err: windowsTestTimeoutError{}}, false},
+		{"wsarecvmsg failure", errors.New("wsarecvmsg unsupported"), true},
+	} {
+		if got := windowsReadFallbackAllowed(tc.err); got != tc.want {
+			t.Fatalf("%s: windowsReadFallbackAllowed(%v) = %v, want %v", tc.name, tc.err, got, tc.want)
+		}
+	}
 }
 
 func TestParseWindowsIPv6HopLimit(t *testing.T) {

@@ -5,15 +5,17 @@ package engine
 import (
 	"fmt"
 	"net"
+	"sync/atomic"
 	"syscall"
 
 	"golang.org/x/sys/windows"
 )
 
 type windowsRawConn struct {
-	conn   *net.IPConn
-	family Family
-	oob    [256]byte
+	conn      *net.IPConn
+	family    Family
+	oob       [256]byte
+	plainRead atomic.Bool
 }
 
 func openPlatformRawSocket(fam Family, network, address string) (packetConn, error) {
@@ -28,10 +30,9 @@ func openPlatformRawSocket(fam Family, network, address string) (packetConn, err
 	}
 	c := &windowsRawConn{conn: ipc, family: fam}
 	if fam == FamilyV6 {
-		if err := setWindowsSockoptInt(ipc, windows.IPPROTO_IPV6, windowsIPv6HopLimitOpt, 1); err != nil {
-			_ = ipc.Close()
-			return nil, fmt.Errorf("followit: enable %s TTL reception on %s: %w", fam, address, err)
-		}
+		// Hop Limit reception is best-effort metadata; if IPV6_HOPLIMIT cannot
+		// be enabled, keep the raw socket usable with TTL 0.
+		_ = setWindowsSockoptInt(ipc, windows.IPPROTO_IPV6, windowsIPv6HopLimitOpt, 1)
 	}
 	return c, nil
 }
@@ -59,9 +60,23 @@ func (c *windowsRawConn) ReadFromWithTTL(b []byte) (int, net.Addr, int, error) {
 	if c == nil || c.conn == nil {
 		return 0, nil, 0, errNoSocket
 	}
+	if c.plainRead.Load() {
+		n, addr, err := c.readPlain(b)
+		return n, addr, 0, err
+	}
 	n, oobn, _, addr, err := c.conn.ReadMsgIP(b, c.oob[:])
 	if err != nil {
-		return 0, nil, 0, err
+		if !windowsReadFallbackAllowed(err) {
+			return 0, nil, 0, err
+		}
+		n, addr, err := c.readPlain(b)
+		if err != nil {
+			return 0, addr, 0, err
+		}
+		// WSARecvMsg is unavailable or rejected the control buffer; avoid
+		// retrying it on every packet and continue with TTL 0.
+		c.plainRead.Store(true)
+		return n, addr, 0, nil
 	}
 	ttl := 0
 	if c.family == FamilyV4 {
@@ -71,13 +86,19 @@ func (c *windowsRawConn) ReadFromWithTTL(b []byte) (int, net.Addr, int, error) {
 			// shared read loop.
 			return 0, addr, 0, nil
 		}
-	} else if oobn > 0 {
+	} else if c.family == FamilyV6 && oobn > 0 {
 		if oobn > len(c.oob) {
 			oobn = len(c.oob)
 		}
 		ttl = parseWindowsIPv6HopLimit(c.oob[:oobn])
 	}
 	return n, addr, ttl, nil
+}
+
+// readPlain uses net.IPConn.ReadFrom, which already trims any IPv4 header, and
+// yields no TTL metadata. It is the degraded path when WSARecvMsg fails.
+func (c *windowsRawConn) readPlain(b []byte) (int, net.Addr, error) {
+	return c.conn.ReadFrom(b)
 }
 
 func (c *windowsRawConn) WriteTo(b []byte, dst net.Addr) (int, error) {
