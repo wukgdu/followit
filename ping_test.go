@@ -36,6 +36,7 @@ func TestNormalizePingOptions(t *testing.T) {
 		{Interval: time.Microsecond},
 		{MaxInFlight: -1},
 		{Timeout: -time.Second},
+		{PayloadSize: -1},
 		{PayloadSize: 7},
 		{IPVersion: IPVersion(9)},
 		{Source: "not-an-ip"},

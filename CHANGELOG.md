@@ -20,6 +20,14 @@ project adheres to [Semantic Versioning](https://semver.org/).
   `ErrReadFailed`, wakes active pending probes, rejects future probes/sends,
   and closes the socket; MTR propagates it via `MTRReport.Err` / final snapshot
   `Err` and aborts instead of reporting silent all-hop timeouts/loss.
+- Explicit invalid numeric flags no longer fall back silently to defaults:
+  negative values (`-m -5`, `-q -1`, `--parallel -1`, `-P -1`, `-f -1`, etc.),
+  explicit zero for positive-range flags (`-f 0`, `-m 0`, `-q 0`, `-i 0`,
+  `-w 0`, `-P 0`, `--parallel 0`, `--payload-size 0`) and out-of-range values
+  now return usage errors with exit code `2`. Library option normalization
+  rejects negative `FirstHop`, `MaxHops`, `Queries`, `Timeout`, `Parallel`,
+  `PayloadSize`, `Port` and negative MTR `Interval` with `ErrInvalidArg`;
+  zero-valued struct fields still select defaults.
 
 ## [0.4.1] - 2026-12-19
 

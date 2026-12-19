@@ -67,6 +67,11 @@
   缓存合并（singleflight），不阻塞探测主路径。
 - CLI 基于标准库 `flag`：`ping`、`trace`（默认）、`mtr`（`--report`/`--stream`/`--tui`）、
   `version`、`help`；退出码 0/1/2；明确报错 `flags must precede targets`。
+- 参数严格校验：库层 `Options`/`MTROptions` 零值字段选默认，负值/越界值返回
+  `ErrInvalidArg`；CLI 显式传入负数、0 或越界值（如 `-m -5`、`-q -1`、
+  `--parallel -1`、`-P -1`、`-f 0`、`-i 0`、`-w 0`、`--payload-size 0`）为用法错误
+  （退出码 2），不再静默回落默认值；`ping -c 0` 与 `mtr -c 0` 仍按文档表示持续
+  运行。
 - TUI：单目标 MTR 实时界面，按键 `q`/`Ctrl+C` 退出、`p`/空格 暂停恢复、
   `r` 重置统计从 cycle 1 开始、`n` 切换 hostname/IP、`↑`/`↓` 或 `j`/`k`
   选择跳。多响应者 Host 列显示 `primary +N`，所选跳的完整 Host 列表显示在

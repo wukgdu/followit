@@ -79,7 +79,8 @@ func (v IPVersion) String() string {
 }
 
 // Options controls traceroute and MTR probing. The zero value is usable:
-// defaults are filled in by Trace, MTR and MTRStream.
+// zero-valued fields select defaults, while negative or out-of-range explicit
+// values are rejected with ErrInvalidArg by Trace, MTR and MTRStream.
 type Options struct {
 	Protocol    Protocol      // default ProtocolICMP
 	IPVersion   IPVersion     // default IPAny (prefers IPv4)
@@ -113,44 +114,59 @@ func normalizeOptions(opt Options, forMTR bool) (Options, error) {
 	default:
 		return opt, fmt.Errorf("%w: unknown IP version %d", ErrInvalidArg, opt.IPVersion)
 	}
-	if opt.FirstHop <= 0 {
+	if opt.FirstHop < 0 {
+		return opt, fmt.Errorf("%w: first hop must be at least 1", ErrInvalidArg)
+	}
+	if opt.FirstHop == 0 {
 		opt.FirstHop = 1
 	}
-	if opt.MaxHops <= 0 {
-		opt.MaxHops = 30
-	}
-	if opt.MaxHops > 255 {
+	if opt.MaxHops < 0 || opt.MaxHops > 255 {
 		return opt, fmt.Errorf("%w: max hops must be between 1 and 255", ErrInvalidArg)
+	}
+	if opt.MaxHops == 0 {
+		opt.MaxHops = 30
 	}
 	if opt.FirstHop > opt.MaxHops {
 		opt.FirstHop = opt.MaxHops
 	}
-	if opt.Queries <= 0 {
+	if opt.Queries < 0 {
+		return opt, fmt.Errorf("%w: queries must not be negative", ErrInvalidArg)
+	}
+	if opt.Queries == 0 {
 		if forMTR {
 			opt.Queries = 1
 		} else {
 			opt.Queries = 3
 		}
 	}
-	if opt.Timeout <= 0 {
+	if opt.Timeout < 0 {
+		return opt, fmt.Errorf("%w: timeout must not be negative", ErrInvalidArg)
+	}
+	if opt.Timeout == 0 {
 		if forMTR {
 			opt.Timeout = time.Second
 		} else {
 			opt.Timeout = 3 * time.Second
 		}
 	}
-	if opt.Parallel <= 0 {
+	if opt.Parallel < 0 {
+		return opt, fmt.Errorf("%w: parallel must not be negative", ErrInvalidArg)
+	}
+	if opt.Parallel == 0 {
 		opt.Parallel = 32
 	}
-	if opt.PayloadSize <= 0 {
+	if opt.PayloadSize < 0 {
+		return opt, fmt.Errorf("%w: payload size must be at least 8 bytes", ErrInvalidArg)
+	}
+	if opt.PayloadSize == 0 {
 		opt.PayloadSize = 56
 	} else if opt.PayloadSize < 8 {
 		return opt, fmt.Errorf("%w: payload size must be at least 8 bytes", ErrInvalidArg)
 	}
-	if opt.Port > 65535 {
+	if opt.Port < 0 || opt.Port > 65535 {
 		return opt, fmt.Errorf("%w: port must be between 1 and 65535", ErrInvalidArg)
 	}
-	if opt.Port <= 0 {
+	if opt.Port == 0 {
 		switch opt.Protocol {
 		case ProtocolUDP:
 			opt.Port = 33434
@@ -189,7 +205,10 @@ func normalizeMTROptions(opt MTROptions) (MTROptions, error) {
 	if opt.Cycles < 0 {
 		return opt, fmt.Errorf("%w: cycles must not be negative", ErrInvalidArg)
 	}
-	if opt.Interval <= 0 {
+	if opt.Interval < 0 {
+		return opt, fmt.Errorf("%w: interval must not be negative", ErrInvalidArg)
+	}
+	if opt.Interval == 0 {
 		opt.Interval = time.Second
 	}
 	o, err := normalizeOptions(opt.Options, true)

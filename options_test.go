@@ -51,8 +51,8 @@ func TestNormalizeTraceOptionsDefaults(t *testing.T) {
 	if tcp.Port != 80 {
 		t.Fatalf("TCP default port = %d", tcp.Port)
 	}
-	// FirstHop > MaxHops converges to MaxHops.
-	conv, err := normalizeTraceOptions(Options{FirstHop: 50, MaxHops: 10, Queries: -1, Timeout: -1, Parallel: -5, PayloadSize: -1, Port: -1})
+	// FirstHop > MaxHops converges to MaxHops while zero fields keep defaults.
+	conv, err := normalizeTraceOptions(Options{FirstHop: 50, MaxHops: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,15 +97,25 @@ func TestNormalizeMTROptionsDefaults(t *testing.T) {
 	if _, err := normalizeMTROptions(MTROptions{Cycles: -1}); !errors.Is(err, ErrInvalidArg) {
 		t.Fatalf("negative cycles err = %v", err)
 	}
+	if _, err := normalizeMTROptions(MTROptions{Interval: -time.Second}); !errors.Is(err, ErrInvalidArg) {
+		t.Fatalf("negative interval err = %v", err)
+	}
 }
 
 func TestNormalizeOptionErrors(t *testing.T) {
 	cases := []Options{
 		{Protocol: Protocol(42)},
 		{IPVersion: IPVersion(3)},
-		{PayloadSize: 7},
-		{Port: 70000},
+		{FirstHop: -1},
+		{MaxHops: -1},
 		{MaxHops: 256},
+		{Queries: -1},
+		{Timeout: -time.Second},
+		{Parallel: -1},
+		{PayloadSize: -1},
+		{PayloadSize: 7},
+		{Port: -1},
+		{Port: 70000},
 		{Source: "not-an-ip"},
 		{Source: "::1", IPVersion: IPv4},
 		{Source: "127.0.0.1", IPVersion: IPv6},

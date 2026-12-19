@@ -47,10 +47,13 @@ func TestRunMetaCommands(t *testing.T) {
 		{"ping negative count", []string{"ping", "-c", "-1", "1.1.1.1"}, 2, nil, []string{"count must not be negative"}},
 		{"ping negative interval", []string{"ping", "-i", "-1s", "1.1.1.1"}, 2, nil, []string{"interval must not be negative"}},
 		{"ping interval too small", []string{"ping", "-i", "500us", "1.1.1.1"}, 2, nil, []string{"interval must be at least 1ms"}},
+		{"ping interval zero", []string{"ping", "-i", "0s", "1.1.1.1"}, 2, nil, []string{"interval must be at least 1ms"}},
 		{"ping negative timeout", []string{"ping", "-w", "-1s", "1.1.1.1"}, 2, nil, []string{"timeout must not be negative"}},
+		{"ping timeout zero", []string{"ping", "-w", "0s", "1.1.1.1"}, 2, nil, []string{"timeout must be greater than 0"}},
 		{"ping max in flight zero", []string{"ping", "--max-in-flight", "0", "1.1.1.1"}, 2, nil, []string{"max in-flight must be at least 1"}},
 		{"ping high rate needs yes non-interactive", []string{"ping", "-i", "1ms", "1.1.1.1"}, 2, nil, []string{"require --yes"}},
 		{"ping invalid payload", []string{"ping", "--payload-size", "4", "1.1.1.1"}, 2, nil, []string{"payload size"}},
+		{"ping zero payload", []string{"ping", "--payload-size", "0", "1.1.1.1"}, 2, nil, []string{"payload size"}},
 		{"ping bad source", []string{"ping", "--source", "not-ip", "1.1.1.1"}, 2, nil, []string{"invalid source"}},
 		{"ping source mismatch", []string{"ping", "-6", "--source", "127.0.0.1", "::1"}, 2, nil, []string{"IPv4 source"}},
 		{"trace missing target", []string{"trace", "--rdns"}, 2, nil, []string{"missing target"}},
@@ -62,8 +65,21 @@ func TestRunMetaCommands(t *testing.T) {
 		{"trace invalid ipv4+ipv6", []string{"trace", "-4", "-6", "1.1.1.1"}, 2, nil, []string{"mutually exclusive"}},
 		{"mtr invalid ipv4+ipv6", []string{"mtr", "-4", "-6", "1.1.1.1"}, 2, nil, []string{"mutually exclusive"}},
 		{"trace invalid payload", []string{"trace", "--payload-size", "4", "1.1.1.1"}, 2, nil, []string{"payload size"}},
+		{"trace zero payload", []string{"trace", "--payload-size", "0", "1.1.1.1"}, 2, nil, []string{"payload size"}},
 		{"trace port too large", []string{"trace", "-P", "70000", "1.1.1.1"}, 2, nil, []string{"port must be"}},
+		{"trace port negative", []string{"trace", "-P", "-1", "1.1.1.1"}, 2, nil, []string{"port must be between 1 and 65535"}},
+		{"trace port zero", []string{"trace", "-P", "0", "1.1.1.1"}, 2, nil, []string{"port must be between 1 and 65535"}},
+		{"trace first hop zero", []string{"trace", "-f", "0", "1.1.1.1"}, 2, nil, []string{"first hop must be at least 1"}},
+		{"trace first hop negative", []string{"trace", "-f", "-1", "1.1.1.1"}, 2, nil, []string{"first hop must be at least 1"}},
+		{"trace max hops negative", []string{"trace", "-m", "-5", "1.1.1.1"}, 2, nil, []string{"max hops must be between 1 and 255"}},
+		{"trace max hops zero", []string{"trace", "-m", "0", "1.1.1.1"}, 2, nil, []string{"max hops must be between 1 and 255"}},
 		{"trace max hops too large", []string{"trace", "-m", "300", "1.1.1.1"}, 2, nil, []string{"max hops"}},
+		{"trace queries negative", []string{"trace", "-q", "-1", "1.1.1.1"}, 2, nil, []string{"queries must be at least 1"}},
+		{"trace queries zero", []string{"trace", "-q", "0", "1.1.1.1"}, 2, nil, []string{"queries must be at least 1"}},
+		{"trace parallel negative", []string{"trace", "--parallel", "-1", "1.1.1.1"}, 2, nil, []string{"parallel must be at least 1"}},
+		{"trace parallel zero", []string{"trace", "--parallel", "0", "1.1.1.1"}, 2, nil, []string{"parallel must be at least 1"}},
+		{"trace timeout negative", []string{"trace", "-w", "-1s", "1.1.1.1"}, 2, nil, []string{"timeout must be greater than 0"}},
+		{"trace timeout zero", []string{"trace", "-w", "0s", "1.1.1.1"}, 2, nil, []string{"timeout must be greater than 0"}},
 		{"trace bad source", []string{"trace", "--source", "not-ip", "1.1.1.1"}, 2, nil, []string{"invalid source"}},
 		{"trace source mismatch", []string{"trace", "-6", "--source", "127.0.0.1", "::1"}, 2, nil, []string{"IPv4 source"}},
 		{"mtr report+stream", []string{"mtr", "--report", "--stream", "1.1.1.1"}, 2, nil, []string{"mutually exclusive"}},
@@ -74,6 +90,11 @@ func TestRunMetaCommands(t *testing.T) {
 		{"mtr tui multi target", []string{"mtr", "--tui", "a", "b"}, 2, nil, []string{"single target only"}},
 		{"mtr negative cycles", []string{"mtr", "-c", "-1", "1.1.1.1"}, 2, nil, []string{"cycles must not be negative"}},
 		{"mtr bad duration", []string{"mtr", "-i", "abc", "1.1.1.1"}, 2, nil, []string{"invalid value"}},
+		{"mtr interval zero", []string{"mtr", "-i", "0s", "1.1.1.1"}, 2, nil, []string{"interval must be greater than 0"}},
+		{"mtr interval negative", []string{"mtr", "-i", "-1s", "1.1.1.1"}, 2, nil, []string{"interval must be greater than 0"}},
+		{"mtr first hop zero", []string{"mtr", "-f", "0", "1.1.1.1"}, 2, nil, []string{"first hop must be at least 1"}},
+		{"mtr max hops negative", []string{"mtr", "-m", "-5", "1.1.1.1"}, 2, nil, []string{"max hops must be between 1 and 255"}},
+		{"mtr port zero", []string{"mtr", "-P", "0", "1.1.1.1"}, 2, nil, []string{"port must be between 1 and 65535"}},
 		{"trace stream multi target", []string{"trace", "--stream", "a", "b"}, 2, nil, []string{"--stream supports a single target only"}},
 		{"trace stream+tui", []string{"trace", "--stream", "--tui", "1.1.1.1"}, 2, nil, []string{"--stream and --tui are mutually exclusive"}},
 		{"trace tui multi target", []string{"trace", "--tui", "a", "b"}, 2, nil, []string{"--tui supports a single target only"}},
@@ -690,28 +711,49 @@ func TestHelpAndUsageContent(t *testing.T) {
 }
 
 func TestBuildCommonOptionsAndVisitedHelpers(t *testing.T) {
-	// Source validation for IPv4/IPv6 combinations.
+	valid := commonFlags{
+		protocol: "icmp", firstHop: 1, maxHops: 30, queries: 3,
+		timeout: 3 * time.Second, parallel: 32, payloadSize: 56,
+	}
+	// Source validation for IPv4/IPv6 combinations and explicit flag ranges.
 	for _, tc := range []struct {
-		cf  commonFlags
-		err bool
+		name string
+		mod  func(*commonFlags)
+		err  bool
 	}{
-		{commonFlags{protocol: "icmp", source: "127.0.0.1"}, false},
-		{commonFlags{protocol: "icmp", source: "::1"}, false},
-		{commonFlags{protocol: "icmp", source: "bad"}, true},
-		{commonFlags{protocol: "icmp", ipv4: true, source: "::1"}, true},
-		{commonFlags{protocol: "icmp", ipv6: true, source: "127.0.0.1"}, true},
-		{commonFlags{protocol: "icmp", ipv4: true, ipv6: true}, true},
-		{commonFlags{protocol: "bad"}, true},
-		{commonFlags{protocol: "icmp", port: 70000}, true},
-		{commonFlags{protocol: "icmp", payloadSize: 4}, true},
-		{commonFlags{protocol: "icmp", maxHops: 300}, true},
+		{"source v4", func(cf *commonFlags) { cf.source = "127.0.0.1" }, false},
+		{"source v6", func(cf *commonFlags) { cf.source = "::1" }, false},
+		{"bad source", func(cf *commonFlags) { cf.source = "bad" }, true},
+		{"v4 with v6 source", func(cf *commonFlags) { cf.ipv4 = true; cf.source = "::1" }, true},
+		{"v6 with v4 source", func(cf *commonFlags) { cf.ipv6 = true; cf.source = "127.0.0.1" }, true},
+		{"ipv4 and ipv6", func(cf *commonFlags) { cf.ipv4 = true; cf.ipv6 = true }, true},
+		{"bad protocol", func(cf *commonFlags) { cf.protocol = "bad" }, true},
+		{"port default zero", func(cf *commonFlags) { cf.port = 0 }, false},
+		{"port too large", func(cf *commonFlags) { cf.port = 70000 }, true},
+		{"port negative", func(cf *commonFlags) { cf.port = -1 }, true},
+		{"payload small", func(cf *commonFlags) { cf.payloadSize = 4 }, true},
+		{"payload zero", func(cf *commonFlags) { cf.payloadSize = 0 }, true},
+		{"payload negative", func(cf *commonFlags) { cf.payloadSize = -1 }, true},
+		{"max hops too large", func(cf *commonFlags) { cf.maxHops = 300 }, true},
+		{"max hops negative", func(cf *commonFlags) { cf.maxHops = -1 }, true},
+		{"max hops zero", func(cf *commonFlags) { cf.maxHops = 0 }, true},
+		{"first hop zero", func(cf *commonFlags) { cf.firstHop = 0 }, true},
+		{"first hop negative", func(cf *commonFlags) { cf.firstHop = -1 }, true},
+		{"queries zero", func(cf *commonFlags) { cf.queries = 0 }, true},
+		{"queries negative", func(cf *commonFlags) { cf.queries = -1 }, true},
+		{"timeout zero", func(cf *commonFlags) { cf.timeout = 0 }, true},
+		{"timeout negative", func(cf *commonFlags) { cf.timeout = -time.Second }, true},
+		{"parallel zero", func(cf *commonFlags) { cf.parallel = 0 }, true},
+		{"parallel negative", func(cf *commonFlags) { cf.parallel = -1 }, true},
 	} {
-		_, err := buildCommonOptions(&tc.cf)
+		cf := valid
+		tc.mod(&cf)
+		_, err := buildCommonOptions(&cf)
 		if (err != nil) != tc.err {
-			t.Fatalf("buildCommonOptions(%+v) err=%v wantErr=%v", tc.cf, err, tc.err)
+			t.Fatalf("%s: buildCommonOptions(%+v) err=%v wantErr=%v", tc.name, cf, err, tc.err)
 		}
 		if err != nil && !errors.Is(err, followit.ErrInvalidArg) {
-			t.Fatalf("error should wrap ErrInvalidArg: %v", err)
+			t.Fatalf("%s: error should wrap ErrInvalidArg: %v", tc.name, err)
 		}
 	}
 	if isTerminal(nil) || isTerminal(bytes.NewBuffer(nil)) || isTerminal((*bytes.Buffer)(nil)) {

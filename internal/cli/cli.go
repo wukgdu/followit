@@ -283,14 +283,26 @@ func buildCommonOptions(cf *commonFlags) (followit.Options, error) {
 	if cf.ipv4 && cf.ipv6 {
 		return followit.Options{}, fmt.Errorf("%w: -4/--ipv4 and -6/--ipv6 are mutually exclusive", followit.ErrInvalidArg)
 	}
-	if cf.port > 65535 {
+	if cf.port < 0 || cf.port > 65535 {
 		return followit.Options{}, fmt.Errorf("%w: port must be between 1 and 65535", followit.ErrInvalidArg)
 	}
-	if cf.payloadSize > 0 && cf.payloadSize < 8 {
-		return followit.Options{}, fmt.Errorf("%w: payload size must be at least 8 bytes", followit.ErrInvalidArg)
+	if cf.firstHop < 1 {
+		return followit.Options{}, fmt.Errorf("%w: first hop must be at least 1", followit.ErrInvalidArg)
 	}
-	if cf.maxHops > 255 {
+	if cf.maxHops < 1 || cf.maxHops > 255 {
 		return followit.Options{}, fmt.Errorf("%w: max hops must be between 1 and 255", followit.ErrInvalidArg)
+	}
+	if cf.queries < 1 {
+		return followit.Options{}, fmt.Errorf("%w: queries must be at least 1", followit.ErrInvalidArg)
+	}
+	if cf.timeout <= 0 {
+		return followit.Options{}, fmt.Errorf("%w: timeout must be greater than 0", followit.ErrInvalidArg)
+	}
+	if cf.parallel < 1 {
+		return followit.Options{}, fmt.Errorf("%w: parallel must be at least 1", followit.ErrInvalidArg)
+	}
+	if cf.payloadSize < 8 {
+		return followit.Options{}, fmt.Errorf("%w: payload size must be at least 8 bytes", followit.ErrInvalidArg)
 	}
 	ipv := followit.IPAny
 	if cf.ipv4 {
@@ -363,6 +375,9 @@ func parseTraceArgs(args []string) (traceConfig, bool, error) {
 	}
 	if tuiMode && len(targets) > 1 {
 		return cfg, false, errors.New("--tui supports a single target only")
+	}
+	if visitedAny(fs, "P", "port") && cf.port < 1 {
+		return cfg, false, fmt.Errorf("%w: port must be between 1 and 65535", followit.ErrInvalidArg)
 	}
 	opt, err := buildCommonOptions(cf)
 	if err != nil {
@@ -629,16 +644,19 @@ func parsePingArgs(args []string) (pingConfig, bool, error) {
 	if interval < 0 {
 		return cfg, false, fmt.Errorf("%w: interval must not be negative", followit.ErrInvalidArg)
 	}
-	if interval > 0 && interval < time.Millisecond {
+	if interval < time.Millisecond {
 		return cfg, false, fmt.Errorf("%w: interval must be at least 1ms", followit.ErrInvalidArg)
 	}
 	if timeout < 0 {
 		return cfg, false, fmt.Errorf("%w: timeout must not be negative", followit.ErrInvalidArg)
 	}
+	if timeout == 0 {
+		return cfg, false, fmt.Errorf("%w: timeout must be greater than 0", followit.ErrInvalidArg)
+	}
 	if maxInFlight < 1 {
 		return cfg, false, fmt.Errorf("%w: max in-flight must be at least 1", followit.ErrInvalidArg)
 	}
-	if payloadSize > 0 && payloadSize < 8 {
+	if payloadSize < 8 {
 		return cfg, false, fmt.Errorf("%w: payload size must be at least 8 bytes", followit.ErrInvalidArg)
 	}
 	ipv := followit.IPAny
@@ -900,6 +918,12 @@ func parseMTRArgs(args []string, stdin io.Reader, stdout io.Writer) (mtrConfig, 
 	}
 	if cycles < 0 {
 		return cfg, false, fmt.Errorf("%w: cycles must not be negative", followit.ErrInvalidArg)
+	}
+	if interval <= 0 {
+		return cfg, false, fmt.Errorf("%w: interval must be greater than 0", followit.ErrInvalidArg)
+	}
+	if visitedAny(fs, "P", "port") && cf.port < 1 {
+		return cfg, false, fmt.Errorf("%w: port must be between 1 and 65535", followit.ErrInvalidArg)
 	}
 	baseOpt, err := buildCommonOptions(cf)
 	if err != nil {

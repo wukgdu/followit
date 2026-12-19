@@ -160,6 +160,14 @@ followit help [command]
 Only `-flag` / `--flag` / `-flag=value` forms are supported for booleans (no
 `-flag true`), per Go's standard `flag` package.
 
+Omitting a flag uses its documented default. Explicit invalid values are usage
+errors (exit code `2`): negative values, explicit zero for flags whose valid
+range starts at 1 (`-f`, `-m`, `-q`, `-w`, `-P`, `--parallel`, `--payload-size`,
+`-i`, ping `--max-in-flight`), and out-of-range values (`-m` above `255`, `-P`
+above `65535`, `--payload-size` below `8`). Ping `-c/--count` and MTR
+`-c/--cycles` still accept `0` with their documented continuous/until-interrupted
+meanings.
+
 ### Trace flags
 
 | Flag | Default | Description |
@@ -328,7 +336,9 @@ results, err := followit.Trace(ctx, []string{"1.1.1.1", "example.com"}, followit
 `Trace` probes all targets concurrently through one shared engine and returns
 results in input order. A failed target is reported in `TraceResult.Err`
 without canceling other targets; the top-level error is reserved for option
-validation or engine initialization (for example `ErrPermission`).
+validation or engine initialization (for example `ErrPermission`). Zero-valued
+`Options`/`MTROptions` fields select defaults; negative or out-of-range fields
+return an error wrapping `ErrInvalidArg`.
 
 `TraceStream` and `TraceStreamReliable` emit the same event types
 (`EventTargetResolved`, `EventProbe`, `EventHop`, `EventTargetDone`,
