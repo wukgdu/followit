@@ -98,4 +98,7 @@ jobs:
       - name: Linux full-path network integration (skips on GitHub-hosted runners)
         env:
           FOLLOWIT_LINUX_REMOTE_TARGET: 1.1.1.1
-        run: sudo env "PATH=$PATH" FOLLOWIT_LINUX_REMOTE_TARGET="$FOLLOWIT_LINUX_REMOTE_TARGET" go test -tags integration -v -count=1 -timeout 300s -run '^TestLinuxIntegrationRemotePath$' .
+        run: |
+          # sudo resets the environment; forward runner detection variables so
+          # the test can skip on GitHub-hosted runners.
+          sudo env "PATH=$PATH" GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" FOLLOWIT_LINUX_REMOTE_TARGET="$FOLLOWIT_LINUX_REMOTE_TARGET" go test -tags integration -v -count=1 -timeout 300s -run '^TestLinuxIntegrationRemotePath$' .
