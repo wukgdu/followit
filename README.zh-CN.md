@@ -29,7 +29,9 @@
   `examples/ping/main.go`。
 - Trace 支持 `--stream`（单目标）：按 TTL 升序，每跳探测完成后输出一行，
   该跳的多次 probe（host/RTT、`*`、`!E`）放在同一行（高 TTL 先返回会等待低
-  TTL，不会乱序）；默认仍在全部探测结束后输出经典按跳合并格式。
+  TTL，不会乱序）；头部在目标解析后输出并包含解析后的 `(IP)`（与
+  `FormatTrace` 一致），`Ctrl+C` 中断时优雅停止、不打印取消错误（退出码 0）；
+  默认仍在全部探测结束后输出经典按跳合并格式。
 - Trace 支持 `--tui`（单目标，需 TTY，不能与 `--stream` 同用）：全屏交互界面，
   初始只显示第一跳，随着高 TTL probe 完成逐步增加行；probe 到达即填入对应
   TTL/query 单元格（高 TTL 先到无需等待低 TTL）；到达目标后隐藏高于目标 TTL
@@ -63,8 +65,11 @@
   全屏后会在普通屏幕重新打印最后一次 TUI 界面（最后 `viewString`），结果会
   保留在终端回滚中。
 
-`TraceStream` 与 `TraceStreamReliable`：两者事件类型相同，且都保证
-`EventTargetDone`/`EventDone` 送达。区别在于进度事件（`EventProbe`/`EventHop`）：
+`TraceStream` 与 `TraceStreamReliable`：两者事件类型相同（
+`EventTargetResolved`/`EventProbe`/`EventHop`/`EventTargetDone`/`EventDone`），
+且都保证关键事件 `EventTargetResolved`/`EventTargetDone`/`EventDone` 送达
+（`EventTargetResolved` 在该目标的 probe 之前发送并携带解析后的 `Addr`；
+解析失败时不发送）。区别在于进度事件（`EventProbe`/`EventHop`）：
 `TraceStream` 非阻塞发送，channel 满时可能丢弃；`TraceStreamReliable` 阻塞
 发送直到被消费，保证不丢（`trace --stream` 使用，调用方需持续读取直到
 channel 关闭）。完整示例见 `examples/stream/main.go`。

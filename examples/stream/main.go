@@ -40,6 +40,12 @@ func main() {
 	failed := false
 	for ev := range ch {
 		switch ev.Type {
+		case followit.EventTargetResolved:
+			if ev.Addr != nil {
+				fmt.Printf("followit to %s (%s)\n", ev.Target, ev.Addr)
+			} else {
+				fmt.Printf("followit to %s\n", ev.Target)
+			}
 		case followit.EventHop:
 			// EventHop carries all probes for one TTL in query order. Hops are
 			// delivered in completion order; `followit trace --stream`
@@ -48,7 +54,7 @@ func main() {
 				followit.FormatTraceHop(os.Stdout, *ev.Hop)
 			}
 		case followit.EventTargetDone:
-			if ev.Err != nil {
+			if ev.Err != nil && !errors.Is(ev.Err, context.Canceled) && !errors.Is(ev.Err, context.DeadlineExceeded) {
 				fmt.Fprintf(os.Stderr, "%s: %v\n", target, ev.Err)
 				failed = true
 			}

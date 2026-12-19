@@ -170,11 +170,15 @@ Only `-flag` / `--flag` / `-flag=value` forms are supported for booleans (no
 Streaming output prints the trace header and then one line per hop in ascending
 TTL order, with all of that hop's probes on that line using the same formatting
 rules as `FormatTrace` (`TTL  host  RTT  RTT ...`, `*` for timeout, `!E` for
-error). A hop line is printed once that hop's probes finish; higher-TTL hops
-that complete earlier are buffered until all lower TTLs have been printed, so
-TTLs never appear out of order. If a lower TTL is slow or times out, higher-TTL
-lines wait for it. Multi-target traces keep the default grouped output;
-`trace --stream` rejects multiple targets with exit code `2`.
+error). The header is emitted after target resolution and includes the resolved
+target IP (`followit to host (ip), ...`) just like `FormatTrace`. A hop line is
+printed once that hop's probes finish; higher-TTL hops that complete earlier
+are buffered until all lower TTLs have been printed, so TTLs never appear out of
+order. If a lower TTL is slow or times out, higher-TTL lines wait for it.
+Multi-target traces keep the default grouped output; `trace --stream` rejects
+multiple targets with exit code `2`. Interrupting with `Ctrl+C` stops the
+stream gracefully without printing a cancellation error (exit code `0`); any
+lines already printed remain on stdout.
 
 `trace --tui` is the interactive counterpart: it requires one target and a TTY,
 cannot be combined with `--stream`, and leaves the default trace behavior
@@ -320,12 +324,15 @@ without canceling other targets; the top-level error is reserved for option
 validation or engine initialization (for example `ErrPermission`).
 
 `TraceStream` and `TraceStreamReliable` emit the same event types
-(`EventProbe`, `EventHop`, `EventTargetDone`, `EventDone`) and close the
-channel after `EventDone`. `EventProbe.Query` is the zero-based query index
-within `EventProbe.TTL`; `EventHop` carries the completed probes in query
-order. Both always deliver critical events
-(`EventTargetDone`, `EventDone`), so consumers must drain the channel until it
-closes. They differ in how progress events (`EventProbe`, `EventHop`) are sent:
+(`EventTargetResolved`, `EventProbe`, `EventHop`, `EventTargetDone`,
+`EventDone`) and close the channel after `EventDone`. `EventTargetResolved`
+carries `Target` and the resolved `Addr` and is emitted before that target's
+probes (it is omitted when target resolution fails); `EventProbe.Query` is the
+zero-based query index within `EventProbe.TTL`; `EventHop` carries the
+completed probes in query order. Both always deliver critical events
+(`EventTargetResolved`, `EventTargetDone`, `EventDone`), so consumers must
+drain the channel until it closes. They differ in how progress events
+(`EventProbe`, `EventHop`) are sent:
 
 | | `TraceStream` | `TraceStreamReliable` |
 |---|---|---|

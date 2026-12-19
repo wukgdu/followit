@@ -169,9 +169,15 @@ func TestTraceStreamWithFakeRuntime(t *testing.T) {
 	}
 	var probes, hops int
 	targetDone := make(map[string]*TraceResult)
+	resolved := make(map[string]string)
 	doneCount := 0
 	for _, ev := range events {
 		switch ev.Type {
+		case EventTargetResolved:
+			if ev.Target == "" || ev.Addr == nil {
+				t.Fatalf("bad EventTargetResolved: %+v", ev)
+			}
+			resolved[ev.Target] = ev.Addr.String()
 		case EventProbe:
 			probes++
 			if ev.Probe == nil || ev.Target == "" || ev.TTL == 0 {
@@ -194,14 +200,34 @@ func TestTraceStreamWithFakeRuntime(t *testing.T) {
 			doneCount++
 		}
 	}
-	if probes == 0 || hops == 0 || doneCount != 1 || len(targetDone) != 2 {
-		t.Fatalf("event summary probes=%d hops=%d done=%d targets=%d", probes, hops, doneCount, len(targetDone))
+	if probes == 0 || hops == 0 || doneCount != 1 || len(targetDone) != 2 || len(resolved) != 2 {
+		t.Fatalf("event summary probes=%d hops=%d done=%d targets=%d resolved=%d", probes, hops, doneCount, len(targetDone), len(resolved))
 	}
 	for _, target := range []string{"127.0.0.1", "127.0.0.2"} {
 		r := targetDone[target]
 		if r.Err != nil || r.Target != target || len(r.Hops) != 2 || len(r.Hops[0].Probes) != 2 {
 			t.Fatalf("target %s result = %+v", target, r)
 		}
+		if resolved[target] != target {
+			t.Fatalf("target %s resolved addr = %q", target, resolved[target])
+		}
+	}
+}
+
+func TestTraceStreamResolvedEventPrecedesProbes(t *testing.T) {
+	withFakeRuntime(t, hopDestProber(1), nil, nil)
+	ch, err := TraceStreamReliable(context.Background(), []string{"127.0.0.1"}, Options{
+		MaxHops: 2, Queries: 2, Parallel: 2, Timeout: 20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := <-ch
+	if first.Type != EventTargetResolved || first.Target != "127.0.0.1" ||
+		first.Addr == nil || first.Addr.String() != "127.0.0.1" {
+		t.Fatalf("first event = %+v, want resolved 127.0.0.1", first)
+	}
+	for range ch {
 	}
 }
 
@@ -212,8 +238,11 @@ func TestTraceStreamTargetErrorAndProgressDrop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var gotTargetDone, gotDone bool
+	var gotTargetDone, gotDone, gotResolved bool
 	for ev := range ch {
+		if ev.Type == EventTargetResolved {
+			gotResolved = true
+		}
 		if ev.Type == EventTargetDone {
 			gotTargetDone = true
 			if ev.Result == nil || !errors.Is(ev.Result.Err, ErrNoAddress) {
@@ -224,8 +253,8 @@ func TestTraceStreamTargetErrorAndProgressDrop(t *testing.T) {
 			gotDone = true
 		}
 	}
-	if !gotTargetDone || !gotDone {
-		t.Fatal("critical events missing for target error")
+	if !gotTargetDone || !gotDone || gotResolved {
+		t.Fatalf("critical events for target error: targetDone=%v done=%v resolved=%v", gotTargetDone, gotDone, gotResolved)
 	}
 
 	// Flood of progress events: non-blocking progress sends drop when the

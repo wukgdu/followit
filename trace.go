@@ -88,6 +88,8 @@ const (
 	EventTargetDone
 	// EventDone reports that all targets finished; the stream closes next.
 	EventDone
+	// EventTargetResolved reports that a target resolved to Addr before probing.
+	EventTargetResolved
 )
 
 // Event is one item from a TraceStream or TraceStreamReliable.
@@ -99,6 +101,7 @@ type Event struct {
 	Probe  *Probe
 	Hop    *Hop
 	Result *TraceResult
+	Addr   net.IP // resolved target address for EventTargetResolved
 	Err    error
 }
 
@@ -241,11 +244,13 @@ func Trace(ctx context.Context, targets []string, opt Options) ([]*TraceResult, 
 // TraceStream runs Trace and emits events on the returned channel, which is
 // closed after EventDone. Progress events (EventProbe, EventHop) are sent
 // non-blockingly and may be dropped if the channel buffer is full; critical
-// events (EventTargetDone, EventDone) are always sent, so callers must drain
-// the channel until it closes. Initialization and option errors are returned
-// synchronously before the channel is created; target-level errors are
-// delivered in EventTargetDone.Result.Err. With an empty targets slice no
-// sockets are opened and the returned channel yields only EventDone.
+// events (EventTargetResolved, EventTargetDone, EventDone) are always sent, so
+// callers must drain the channel until it closes. EventTargetResolved carries
+// the resolved target address and is emitted before a target's probes.
+// Initialization and option errors are returned synchronously before the
+// channel is created; target-level errors are delivered in
+// EventTargetDone.Result.Err. With an empty targets slice no sockets are
+// opened and the returned channel yields only EventDone.
 func TraceStream(ctx context.Context, targets []string, opt Options) (<-chan Event, error) {
 	return traceStream(ctx, targets, opt, false)
 }
@@ -253,10 +258,11 @@ func TraceStream(ctx context.Context, targets []string, opt Options) (<-chan Eve
 // TraceStreamReliable is like TraceStream, but it delivers every EventProbe
 // and EventHop instead of dropping progress events when the channel buffer is
 // full. Progress sends block until consumed, so callers must drain the channel
-// until EventDone. Initialization and option errors are returned synchronously
-// before the channel is created; target-level errors are delivered in
-// EventTargetDone.Result.Err. With an empty targets slice no sockets are opened
-// and the returned channel yields only EventDone.
+// until EventDone. EventTargetResolved carries the resolved target address and
+// is emitted before a target's probes. Initialization and option errors are
+// returned synchronously before the channel is created; target-level errors
+// are delivered in EventTargetDone.Result.Err. With an empty targets slice no
+// sockets are opened and the returned channel yields only EventDone.
 func TraceStreamReliable(ctx context.Context, targets []string, opt Options) (<-chan Event, error) {
 	return traceStream(ctx, targets, opt, true)
 }
@@ -307,6 +313,7 @@ func traceStream(ctx context.Context, targets []string, opt Options, reliablePro
 				if perr != nil {
 					res = traceErrorResult(target, norm, started, perr)
 				} else {
+					ch <- Event{Type: EventTargetResolved, Target: target, Addr: cloneIP(addr)}
 					res = traceOneTarget(ctx, target, addr, fam, norm, rt.pr, sem, nr, emitProgress, started)
 				}
 				ch <- Event{

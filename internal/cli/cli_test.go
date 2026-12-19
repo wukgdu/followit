@@ -401,11 +401,74 @@ func TestParseTraceArgsAliasesAndDefaults(t *testing.T) {
 }
 
 func TestTraceStreamHeader(t *testing.T) {
-	if got := traceStreamHeader("1.1.1.1", followit.Options{}); got != "followit to 1.1.1.1, 30 hops max, 3 probes, icmp\n" {
+	if got := traceStreamHeader("1.1.1.1", nil, followit.Options{}); got != "followit to 1.1.1.1, 30 hops max, 3 probes, icmp\n" {
 		t.Fatalf("default stream header = %q", got)
 	}
-	if got := traceStreamHeader("1.1.1.1", followit.Options{Protocol: followit.ProtocolTCP, MaxHops: 12, Queries: 2}); got != "followit to 1.1.1.1, 12 hops max, 2 probes, tcp\n" {
-		t.Fatalf("custom stream header = %q", got)
+	if got := traceStreamHeader("example.com", net.ParseIP("192.0.2.10"), followit.Options{Protocol: followit.ProtocolTCP, MaxHops: 12, Queries: 2}); got != "followit to example.com (192.0.2.10), 12 hops max, 2 probes, tcp\n" {
+		t.Fatalf("resolved stream header = %q", got)
+	}
+}
+
+func TestTraceStreamOutput(t *testing.T) {
+	addr := net.ParseIP("192.0.2.1")
+	opt := followit.Options{FirstHop: 1, MaxHops: 2, Queries: 1}
+	hop := func(ttl int, probes ...followit.Probe) followit.Event {
+		return followit.Event{
+			Type:   followit.EventHop,
+			TTL:    ttl,
+			Hop:    &followit.Hop{TTL: ttl, Probes: probes},
+			Target: "example.com",
+		}
+	}
+
+	var out bytes.Buffer
+	renderer := newTraceStreamOutput(&out, "example.com", opt)
+	if err := renderer.handle(followit.Event{
+		Type: followit.EventTargetResolved, Target: "example.com", Addr: net.ParseIP("203.0.113.5"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := out.String(), "followit to example.com (203.0.113.5), 2 hops max, 1 probes, icmp\n"; got != want {
+		t.Fatalf("resolved header = %q, want %q", got, want)
+	}
+	if err := renderer.handle(hop(1, followit.Probe{Status: followit.StatusHop, Addr: addr, RTT: time.Millisecond})); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := out.String(), "followit to example.com (203.0.113.5), 2 hops max, 1 probes, icmp\n 1  192.0.2.1  1.000 ms\n"; got != want {
+		t.Fatalf("stream output = %q, want %q", got, want)
+	}
+	// Cancellation and deadline expiry are graceful and never duplicate the header.
+	for _, err := range []error{context.Canceled, context.DeadlineExceeded} {
+		if gotErr := renderer.handle(followit.Event{Type: followit.EventTargetDone, Target: "example.com", Err: err}); gotErr != nil {
+			t.Fatalf("TargetDone(%v) error = %v", err, gotErr)
+		}
+		renderer.printHeader(net.ParseIP("198.51.100.1"))
+		if strings.Count(out.String(), "followit to ") != 1 {
+			t.Fatalf("header printed more than once:\n%s", out.String())
+		}
+	}
+	boom := errors.New("boom")
+	if gotErr := renderer.handle(followit.Event{Type: followit.EventTargetDone, Target: "example.com", Err: boom}); gotErr != boom {
+		t.Fatalf("TargetDone(boom) error = %v", gotErr)
+	}
+
+	// Fallback without a resolved event keeps the header IP-less, and a
+	// resolution error prints no header.
+	var fallback bytes.Buffer
+	fallbackOut := newTraceStreamOutput(&fallback, "example.com", opt)
+	if err := fallbackOut.handle(hop(1, followit.Probe{Status: followit.StatusTimeout})); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fallback.String(), "followit to example.com, 2 hops max, 1 probes, icmp\n 1  *\n"; got != want {
+		t.Fatalf("fallback output = %q, want %q", got, want)
+	}
+	var failedOut bytes.Buffer
+	failedRenderer := newTraceStreamOutput(&failedOut, "example.com", opt)
+	if err := failedRenderer.handle(followit.Event{Type: followit.EventTargetDone, Target: "example.com", Err: boom}); err != boom {
+		t.Fatalf("resolution failure error = %v", err)
+	}
+	if failedOut.Len() != 0 {
+		t.Fatalf("resolution failure wrote header: %q", failedOut.String())
 	}
 }
 
@@ -674,7 +737,7 @@ func TestRunCLIOptionalLoopbackModes(t *testing.T) {
 	code, out, errOut = run(append([]string{"trace", "--stream"}, baseArgs...)...)
 	if code == 1 && strings.Contains(errOut, "permission denied") {
 		// Non-root runners return the same permission failure as regular trace.
-	} else if code != 0 || !strings.Contains(out, "followit to 127.0.0.1, 1 hops max, 1 probes, icmp") ||
+	} else if code != 0 || !strings.Contains(out, "followit to 127.0.0.1 (127.0.0.1), 1 hops max, 1 probes, icmp") ||
 		!strings.Contains(out, " 1  ") || !strings.Contains(out, " ms") {
 		t.Fatalf("trace stream code=%d stdout=%q stderr=%q", code, out, errOut)
 	}

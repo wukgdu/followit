@@ -28,6 +28,12 @@ project adheres to [Semantic Versioning](https://semver.org/).
   confirmation on a TTY before sending any probe; declining exits with code
   `1`. Non-interactive runs reject the same settings with exit code `2`
   unless `--yes` is passed.
+- `EventTargetResolved` trace stream event carrying `Target` and resolved
+  `Addr` before a target's probes (always delivered as a critical event, omitted
+  on resolution failure). `trace --stream` now waits for resolution before
+  printing its header and includes `(IP)` like `FormatTrace`; `Ctrl+C`/deadline
+  interruption stops gracefully without printing a cancellation error or
+  exiting `1`.
 
 ### Fixed
 

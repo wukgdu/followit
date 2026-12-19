@@ -374,7 +374,7 @@ func parseTraceArgs(args []string) (traceConfig, bool, error) {
 	return cfg, false, nil
 }
 
-func traceStreamHeader(target string, opt followit.Options) string {
+func traceStreamHeader(target string, addr net.IP, opt followit.Options) string {
 	maxHops := opt.MaxHops
 	if maxHops <= 0 {
 		maxHops = 30
@@ -382,6 +382,10 @@ func traceStreamHeader(target string, opt followit.Options) string {
 	queries := opt.Queries
 	if queries <= 0 {
 		queries = 3
+	}
+	if addr != nil {
+		return fmt.Sprintf("followit to %s (%s), %d hops max, %d probes, %s\n",
+			target, addr.String(), maxHops, queries, opt.Protocol.String())
 	}
 	return fmt.Sprintf("followit to %s, %d hops max, %d probes, %s\n",
 		target, maxHops, queries, opt.Protocol.String())
@@ -446,6 +450,52 @@ func (p *traceStreamPrinter) handle(ev followit.Event) {
 	}
 }
 
+type traceStreamOutput struct {
+	out           io.Writer
+	target        string
+	opt           followit.Options
+	printer       *traceStreamPrinter
+	headerWritten bool
+}
+
+func newTraceStreamOutput(out io.Writer, target string, opt followit.Options) *traceStreamOutput {
+	return &traceStreamOutput{
+		out:     out,
+		target:  target,
+		opt:     opt,
+		printer: newTraceStreamPrinter(out, opt),
+	}
+}
+
+func (o *traceStreamOutput) printHeader(addr net.IP) {
+	if o.headerWritten {
+		return
+	}
+	fmt.Fprint(o.out, traceStreamHeader(o.target, addr, o.opt))
+	o.headerWritten = true
+}
+
+func (o *traceStreamOutput) handle(ev followit.Event) error {
+	switch ev.Type {
+	case followit.EventTargetResolved:
+		if ev.Target == o.target {
+			o.printHeader(ev.Addr)
+		}
+	case followit.EventHop:
+		if !o.headerWritten {
+			o.printHeader(nil)
+		}
+		o.printer.handle(ev)
+	case followit.EventTargetDone:
+		if ev.Err != nil &&
+			!errors.Is(ev.Err, context.Canceled) &&
+			!errors.Is(ev.Err, context.DeadlineExceeded) {
+			return ev.Err
+		}
+	}
+	return nil
+}
+
 func runTraceStream(ctx context.Context, target string, opt followit.Options, stdout, stderr io.Writer) int {
 	ch, err := followit.TraceStreamReliable(ctx, []string{target}, opt)
 	if err != nil {
@@ -455,18 +505,12 @@ func runTraceStream(ctx context.Context, target string, opt followit.Options, st
 		}
 		return 1
 	}
-	fmt.Fprint(stdout, traceStreamHeader(target, opt))
-	printer := newTraceStreamPrinter(stdout, opt)
+	out := newTraceStreamOutput(stdout, target, opt)
 	failed := false
 	for ev := range ch {
-		switch ev.Type {
-		case followit.EventHop:
-			printer.handle(ev)
-		case followit.EventTargetDone:
-			if ev.Err != nil {
-				failed = true
-				printError(stderr, target, ev.Err)
-			}
+		if err := out.handle(ev); err != nil {
+			failed = true
+			printError(stderr, target, err)
 		}
 	}
 	if failed {
