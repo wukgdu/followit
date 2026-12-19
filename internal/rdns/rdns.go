@@ -18,8 +18,11 @@ type cacheEntry struct {
 }
 
 type call struct {
-	done chan struct{}
-	name string
+	done     chan struct{}
+	name     string
+	cancel   context.CancelFunc
+	refs     int // active waiters; guarded by Resolver.mu
+	finished bool
 }
 
 // Options configures a Resolver. Zero values select sensible defaults.
@@ -76,8 +79,11 @@ func New(opt Options) *Resolver {
 
 // Lookup returns the first PTR name for addr, or "" when resolution fails,
 // times out or ctx is canceled. Concurrent lookups for the same address share
-// a single underlying query. A canceling waiter does not cancel the shared
-// query for other waiters unless the context that started it is canceled.
+// a single underlying query bounded by the resolver Timeout. A waiter's context
+// only controls how long that waiter waits: canceling one waiter, including the
+// caller that started the query, neither cancels nor shortens the shared query
+// while another waiter is still active. If all waiters leave, the underlying
+// query is canceled and its result is not cached.
 func (r *Resolver) Lookup(ctx context.Context, addr string) string {
 	if addr == "" {
 		return ""
@@ -99,45 +105,70 @@ func (r *Resolver) Lookup(ctx context.Context, addr string) string {
 		delete(r.cache, addr)
 	}
 	if c, ok := r.inflight[addr]; ok {
+		c.refs++
 		r.mu.Unlock()
-		select {
-		case <-c.done:
-			return c.name
-		case <-ctx.Done():
-			return ""
-		}
+		return r.wait(ctx, addr, c)
 	}
-	qctx, cancel := context.WithTimeout(ctx, r.timeout)
-	c := &call{done: make(chan struct{})}
+	qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.timeout)
+	c := &call{done: make(chan struct{}), cancel: cancel, refs: 1}
 	r.inflight[addr] = c
 	r.mu.Unlock()
 
-	go func() {
-		defer cancel()
-		names, err := r.lookup(qctx, addr)
-		name := ""
-		if err == nil && len(names) > 0 {
-			name = strings.TrimSuffix(names[0], ".")
-		}
-		canceled := qctx.Err() != nil
-		r.mu.Lock()
-		c.name = name
-		if !canceled {
-			ttl := r.ttl
-			if name == "" {
-				ttl = r.negativeTTL
-			}
-			r.cache[addr] = cacheEntry{name: name, until: r.now().Add(ttl)}
-		}
-		delete(r.inflight, addr)
-		r.mu.Unlock()
-		close(c.done)
-	}()
+	go r.runLookup(qctx, addr, c)
+	return r.wait(ctx, addr, c)
+}
 
+func (r *Resolver) wait(ctx context.Context, addr string, c *call) string {
 	select {
 	case <-c.done:
 		return c.name
 	case <-ctx.Done():
+		r.releaseWaiter(addr, c)
 		return ""
 	}
+}
+
+func (r *Resolver) releaseWaiter(addr string, c *call) {
+	r.mu.Lock()
+	if c.finished {
+		r.mu.Unlock()
+		return
+	}
+	c.refs--
+	var cancel context.CancelFunc
+	if c.refs <= 0 {
+		if r.inflight[addr] == c {
+			delete(r.inflight, addr)
+		}
+		cancel = c.cancel
+	}
+	r.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (r *Resolver) runLookup(qctx context.Context, addr string, c *call) {
+	names, err := r.lookup(qctx, addr)
+	name := ""
+	if err == nil && len(names) > 0 {
+		name = strings.TrimSuffix(names[0], ".")
+	}
+	canceled := qctx.Err() != nil
+	r.mu.Lock()
+	c.name = name
+	c.finished = true
+	if !canceled {
+		ttl := r.ttl
+		if name == "" {
+			ttl = r.negativeTTL
+		}
+		r.cache[addr] = cacheEntry{name: name, until: r.now().Add(ttl)}
+	}
+	if r.inflight[addr] == c {
+		delete(r.inflight, addr)
+	}
+	r.mu.Unlock()
+	c.cancel()
+	close(c.done)
 }

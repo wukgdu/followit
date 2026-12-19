@@ -116,6 +116,179 @@ func TestLookupSingleflight(t *testing.T) {
 	}
 }
 
+func TestLookupCanceledStarterKeepsSharedQueryForWaiters(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan struct{}, 1)
+	var calls atomic.Int32
+	r := New(Options{
+		Timeout: time.Second,
+		Lookup: func(ctx context.Context, addr string) ([]string, error) {
+			calls.Add(1)
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			select {
+			case <-release:
+				return []string{"shared.example."}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		},
+	})
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	firstDone := make(chan string, 1)
+	go func() { firstDone <- r.Lookup(ctx1, "7.7.7.7") }()
+	<-started
+	secondDone := make(chan string, 1)
+	go func() { secondDone <- r.Lookup(context.Background(), "7.7.7.7") }()
+	deadline := time.Now().Add(time.Second)
+	for {
+		r.mu.Lock()
+		c := r.inflight["7.7.7.7"]
+		joined := c != nil && c.refs >= 2
+		r.mu.Unlock()
+		if joined {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("second waiter did not join shared query")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel1()
+	select {
+	case got := <-firstDone:
+		if got != "" {
+			t.Fatalf("canceled starter = %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("canceled starter blocked")
+	}
+	close(release)
+	select {
+	case got := <-secondDone:
+		if got != "shared.example" {
+			t.Fatalf("remaining waiter = %q, want shared.example", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("remaining waiter blocked")
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("lookup calls = %d, want 1", calls.Load())
+	}
+	if got := r.Lookup(context.Background(), "7.7.7.7"); got != "shared.example" {
+		t.Fatalf("cached lookup after starter cancel = %q", got)
+	}
+}
+
+func TestLookupFirstCallerDeadlineDoesNotShortenSharedQuery(t *testing.T) {
+	started := make(chan struct{}, 1)
+	var calls atomic.Int32
+	r := New(Options{
+		Timeout: time.Second,
+		Lookup: func(ctx context.Context, addr string) ([]string, error) {
+			calls.Add(1)
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			timer := time.NewTimer(150 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+				return []string{"deadline-ok.example."}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		},
+	})
+	ctx1, cancel1 := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel1()
+	firstDone := make(chan string, 1)
+	go func() { firstDone <- r.Lookup(ctx1, "8.8.8.8") }()
+	<-started
+	secondDone := make(chan string, 1)
+	go func() { secondDone <- r.Lookup(context.Background(), "8.8.8.8") }()
+	deadline := time.Now().Add(time.Second)
+	for {
+		r.mu.Lock()
+		c := r.inflight["8.8.8.8"]
+		joined := c != nil && c.refs >= 2
+		r.mu.Unlock()
+		if joined {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("second waiter did not join shared query")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	select {
+	case got := <-firstDone:
+		if got != "" {
+			t.Fatalf("first caller with short deadline = %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("first caller did not return at its deadline")
+	}
+	select {
+	case got := <-secondDone:
+		if got != "deadline-ok.example" {
+			t.Fatalf("waiter with background ctx = %q, want deadline-ok.example", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("waiter blocked; first caller deadline likely shortened shared query")
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("lookup calls = %d, want 1", calls.Load())
+	}
+}
+
+func TestLookupAllWaitersCanceledCancelsQuery(t *testing.T) {
+	started := make(chan struct{}, 1)
+	queryCanceled := make(chan struct{}, 1)
+	r := New(Options{
+		Timeout: 5 * time.Second,
+		Lookup: func(ctx context.Context, addr string) ([]string, error) {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			<-ctx.Done()
+			select {
+			case queryCanceled <- struct{}{}:
+			default:
+			}
+			return nil, ctx.Err()
+		},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan string, 1)
+	go func() { done <- r.Lookup(ctx, "9.9.9.9") }()
+	<-started
+	cancel()
+	select {
+	case got := <-done:
+		if got != "" {
+			t.Fatalf("canceled waiter = %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("waiter did not return")
+	}
+	select {
+	case <-queryCanceled:
+	case <-time.After(time.Second):
+		t.Fatal("underlying lookup was not canceled after all waiters left")
+	}
+	r.mu.Lock()
+	inflight := len(r.inflight)
+	r.mu.Unlock()
+	if inflight != 0 {
+		t.Fatalf("inflight entries = %d, want 0", inflight)
+	}
+}
+
 func TestLookupTimeoutAndCancel(t *testing.T) {
 	blocking := func(ctx context.Context, addr string) ([]string, error) {
 		<-ctx.Done()

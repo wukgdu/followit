@@ -4,6 +4,16 @@ All notable changes to followit are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Reverse-DNS singleflight queries are no longer tied to the first caller's
+  context: a canceled or shorter-deadline starter waiter does not abort or
+  shorten the shared lookup for other active waiters. The shared query has its
+  own resolver timeout, is canceled only after all waiters leave, and still
+  skips caching canceled results.
+
 ## [0.4.2] - 2026-12-19
 
 ### Added
