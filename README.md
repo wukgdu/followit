@@ -8,6 +8,11 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-success)](README.md#limitations-and-notes)
 
+![followit terminal demo: default trace, trace --stream, MTR report, ping and MTR TUI](assets/demo.gif)
+
+*Illustrative terminal output: default trace, `trace --stream`, `mtr --report`,
+`ping`, and interactive MTR TUI.*
+
 `followit` is a pure-Go traceroute, MTR and ICMP ping tool, provided both as an
 embeddable Go library and as a CLI with a terminal UI (Bubble Tea v2). It sends
 and receives ICMP, UDP and TCP probes directly through raw sockets — it never

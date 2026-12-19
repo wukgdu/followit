@@ -10,6 +10,11 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-success)](README.md#limitations-and-notes)
 
+![followit 终端演示：默认 trace、trace --stream、MTR report、ping 与 MTR TUI](assets/demo.gif)
+
+*示意图：默认 trace、`trace --stream`、`mtr --report`、`ping` 与 MTR TUI 交互
+（终端输出为示意）。*
+
 `followit` 既是可嵌入的 Go 库，也是带终端 TUI（Bubble Tea v2）的 CLI。
 它直接通过 raw socket 发送和接收 ICMP、UDP、TCP 探测包，不调用系统
 `ping`/`traceroute`/`mtr`，默认也不发起任何第三方网络请求。
