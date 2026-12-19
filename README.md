@@ -490,9 +490,12 @@ are matched through protocol-specific indexes rather than linear scans:
   and only then begins `connect`. Source ports therefore come from the same
   kernel ephemeral allocator as normal outbound sockets instead of a fixed
   40000–60000 pool. On Unix/macOS this happens inside `net.Dialer.Control`
-  before Go's non-blocking connect/poll; on Windows a manually created winsock
-  socket uses a blocking connect per attempt (Go's ConnectEx path rebinds
-  sockets already bound in Control), with cancellation closing the socket.
+  before Go's non-blocking connect/poll; on Windows a manually created
+  overlapped winsock socket binds port 0 and uses overlapped `ConnectEx` (Go's
+  ConnectEx path rebinds sockets already bound in `Control`). Cancellation
+  calls `CancelIoEx` and waits for the connect operation to finish before the
+  owning goroutine closes the socket, instead of calling `closesocket` from
+  another goroutine during a blocking connect.
   Retryable bind failures (`EADDRINUSE`, Windows `WSAEACCES` from
   excluded/reserved ranges) or an engine port/tuple collision
   (`ErrTCPPortInUse`) open a fresh socket for the next attempt (up to 32
@@ -526,7 +529,9 @@ extension headers. Malformed/truncated packets are ignored and fuzzed.
   draw conclusions from it.
 - **TCP is best-effort**: it relies on the host kernel's `connect` behavior,
   cannot bypass local firewalls, and filtered ports simply wait for the probe
-  timeout. Windows TCP behavior may be more limited.
+  timeout. Windows TCP behavior remains experimental, including the overlapped
+  `ConnectEx`/`CancelIoEx` path and its real-hardware verification beyond the
+  CI loopback suite.
 - **Multiple concurrent engines/processes**: each `Trace`/`MTR` call owns an
   independent engine, UDP port allocator and raw ICMP receiver; there is no
   cross-process shared port pool or coordinator. Concurrent calls in one

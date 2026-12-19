@@ -7,7 +7,7 @@ import (
 	"errors"
 	"net"
 	"os"
-	"sync"
+	"runtime"
 	"time"
 	"unsafe"
 
@@ -86,11 +86,56 @@ func tuneWindowsLoopbackConnect(h windows.Handle) {
 	)
 }
 
+const windowsConnectPollMillis = 20
+
+// waitWindowsConnect waits for an overlapped ConnectEx operation to finish,
+// cancelling it with CancelIoEx when ctx ends. It always waits for the
+// canceled operation to complete and retrieves its final result before
+// returning so the caller can safely close the socket and unpin overlapped.
+func waitWindowsConnect(ctx context.Context, h, event windows.Handle, overlapped *windows.Overlapped) error {
+	for {
+		res, err := windows.WaitForSingleObject(event, windowsConnectPollMillis)
+		if err != nil {
+			_ = windows.CancelIoEx(h, overlapped)
+			_, _ = windows.WaitForSingleObject(event, windows.INFINITE)
+			return os.NewSyscallError("WaitForSingleObject", err)
+		}
+		if res == windows.WAIT_OBJECT_0 {
+			break
+		}
+		if ctx.Err() == nil {
+			continue
+		}
+		// CancelIoEx may report ERROR_NOT_FOUND if connect completed just
+		// before cancellation; in both cases wait for the completion event
+		// before reading the result or closing the socket.
+		if err := windows.CancelIoEx(h, overlapped); err != nil && !errors.Is(err, windows.ERROR_NOT_FOUND) {
+			// Keep waiting for the operation to finish before cleanup; the
+			// operation may already have completed or will time out in Winsock.
+		}
+		if _, err := windows.WaitForSingleObject(event, windows.INFINITE); err != nil {
+			return os.NewSyscallError("WaitForSingleObject", err)
+		}
+		break
+	}
+	var qty, flags uint32
+	err := windows.WSAGetOverlappedResult(h, overlapped, &qty, false, &flags)
+	if ctxErr := ctx.Err(); ctxErr != nil && err != nil {
+		return ctxErr
+	}
+	if err != nil {
+		return os.NewSyscallError("connectex", err)
+	}
+	return nil
+}
+
 // startTCPAttempt implements the port-0 bind + getsockname + pre-connect
 // pending registration on Windows with a manually created winsock socket.
 // Go's Windows connect path rejects a socket already bound inside the dialer
-// Control callback (ConnectEx/rebind), so this platform uses a blocking
-// winsock connect per attempt; cancel closes the socket to abort it promptly.
+// Control callback (ConnectEx/rebind), so this platform binds and connects
+// itself. ConnectEx runs as an overlapped operation; cancellation uses
+// CancelIoEx and waits for completion before the owning goroutine closes the
+// socket, avoiding Closesocket during a blocking connect from another thread.
 func startTCPAttempt(
 	ctx context.Context,
 	fam engine.Family,
@@ -105,23 +150,8 @@ func startTCPAttempt(
 	resultCh := make(chan error, 1)
 
 	_ = timeout // the shared probe timer cancels this attempt via cancel
-	var mu sync.Mutex
-	var sock windows.Handle
-	var closeOnce sync.Once
-	closeSock := func() {
-		closeOnce.Do(func() {
-			mu.Lock()
-			h := sock
-			sock = 0
-			mu.Unlock()
-			if h != 0 && h != windows.InvalidHandle {
-				_ = windows.Closesocket(h)
-			}
-		})
-	}
 	cancel := func() {
 		cancelCtx()
-		closeSock()
 	}
 
 	go func() {
@@ -133,21 +163,19 @@ func startTCPAttempt(
 		if fam == engine.FamilyV6 {
 			domain = windows.AF_INET6
 		}
-		h, err := windows.Socket(domain, windows.SOCK_STREAM, windows.IPPROTO_TCP)
+		h, err := windows.WSASocket(
+			int32(domain), int32(windows.SOCK_STREAM), int32(windows.IPPROTO_TCP),
+			nil, 0, uint32(windows.WSA_FLAG_OVERLAPPED|windows.WSA_FLAG_NO_HANDLE_INHERIT),
+		)
 		if err != nil {
 			resultCh <- os.NewSyscallError("socket", err)
 			return
 		}
-		mu.Lock()
-		if probeCtx.Err() != nil {
-			mu.Unlock()
-			_ = windows.Closesocket(h)
-			resultCh <- probeCtx.Err()
+		defer func() { _ = windows.Closesocket(h) }()
+		if err := probeCtx.Err(); err != nil {
+			resultCh <- err
 			return
 		}
-		sock = h
-		mu.Unlock()
-		defer closeSock()
 
 		raw := &windowsSocketRawConn{handle: h}
 		if err := applyTTL(fam, ttl, raw); err != nil {
@@ -178,13 +206,31 @@ func startTCPAttempt(
 		if target.IsLoopback() {
 			tuneWindowsLoopbackConnect(h)
 		}
-		if err := windows.Connect(h, sa); err != nil {
-			if ctxErr := probeCtx.Err(); ctxErr != nil {
-				resultCh <- ctxErr
-			} else {
-				resultCh <- os.NewSyscallError("connect", err)
-			}
+
+		event, err := windows.CreateEvent(nil, 0, 0, nil)
+		if err != nil {
+			resultCh <- os.NewSyscallError("CreateEvent", err)
 			return
+		}
+		defer windows.CloseHandle(event)
+		overlapped := &windows.Overlapped{HEvent: event}
+		var pinner runtime.Pinner
+		pinner.Pin(overlapped)
+		defer pinner.Unpin()
+
+		if err := windows.ConnectEx(h, sa, nil, 0, nil, overlapped); err != nil {
+			if !errors.Is(err, windows.ERROR_IO_PENDING) {
+				if ctxErr := probeCtx.Err(); ctxErr != nil {
+					resultCh <- ctxErr
+				} else {
+					resultCh <- os.NewSyscallError("connectex", err)
+				}
+				return
+			}
+			if err := waitWindowsConnect(probeCtx, h, event, overlapped); err != nil {
+				resultCh <- err
+				return
+			}
 		}
 		resultCh <- nil
 	}()

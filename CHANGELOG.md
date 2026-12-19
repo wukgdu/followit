@@ -31,6 +31,11 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - Fixed `CONTRIBUTING.md` referencing an ignored local design document;
   contribution scope guidance now points to `README.md` and the existing public
   API/tests.
+- Windows TCP probes now use an overlapped `ConnectEx` socket and cancel with
+  `CancelIoEx`, waiting for the operation to complete before the owning
+  goroutine closes the socket instead of calling `closesocket` from another
+  goroutine during a blocking connect. Windows TCP remains experimental pending
+  real-machine verification.
 
 ## [0.4.1] - 2026-12-19
 
