@@ -16,6 +16,12 @@ type packetConn interface {
 	SetTTL(ttl int) error
 }
 
+// ttlPacketConn is optionally implemented by platform raw sockets that can
+// report the received IP TTL / IPv6 Hop Limit alongside each packet.
+type ttlPacketConn interface {
+	ReadFromWithTTL(b []byte) (int, net.Addr, int, error)
+}
+
 type icmpRawConn struct {
 	pc     *icmp.PacketConn
 	family Family
@@ -68,6 +74,10 @@ func openRawSocket(fam Family, src net.IP) (packetConn, error) {
 	pc, err := icmp.ListenPacket(network, address)
 	if err != nil {
 		return nil, fmt.Errorf("followit: open raw %s socket on %s: %w", fam, address, err)
+	}
+	if err := enableRawSocketTTL(pc, fam); err != nil {
+		_ = pc.Close()
+		return nil, fmt.Errorf("followit: enable %s TTL reception on %s: %w", fam, address, err)
 	}
 	return &icmpRawConn{pc: pc, family: fam}, nil
 }

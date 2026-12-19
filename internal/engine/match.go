@@ -13,6 +13,12 @@ import (
 // socket and delivers it to the matching pending probe, if any. It is safe for
 // concurrent use and ignores unrelated or malformed traffic.
 func (e *Engine) HandleICMP(fam Family, data []byte, peer net.IP) {
+	e.HandleICMPWithTTL(fam, data, peer, 0)
+}
+
+// HandleICMPWithTTL is HandleICMP with the received IP TTL / IPv6 Hop Limit
+// that the platform read path extracted from the packet; 0 means unavailable.
+func (e *Engine) HandleICMPWithTTL(fam Family, data []byte, peer net.IP, ttl int) {
 	if len(data) < 8 {
 		return
 	}
@@ -34,13 +40,13 @@ func (e *Engine) HandleICMP(fam Family, data []byte, peer net.IP) {
 		case ipv4.ICMPType:
 			switch t {
 			case ipv4.ICMPTypeEchoReply:
-				e.handleEchoReply(fam, msg, peer)
+				e.handleEchoReply(fam, msg, peer, ttl)
 			case ipv4.ICMPTypeTimeExceeded:
 				if msg.Code == 0 || msg.Code == 1 {
-					e.handleError(fam, msg, peer, true, msg.Code)
+					e.handleError(fam, msg, peer, ttl, true, msg.Code)
 				}
 			case ipv4.ICMPTypeDestinationUnreachable:
-				e.handleError(fam, msg, peer, false, msg.Code)
+				e.handleError(fam, msg, peer, ttl, false, msg.Code)
 			}
 		}
 	case FamilyV6:
@@ -48,19 +54,19 @@ func (e *Engine) HandleICMP(fam Family, data []byte, peer net.IP) {
 		case ipv6.ICMPType:
 			switch t {
 			case ipv6.ICMPTypeEchoReply:
-				e.handleEchoReply(fam, msg, peer)
+				e.handleEchoReply(fam, msg, peer, ttl)
 			case ipv6.ICMPTypeTimeExceeded:
 				if msg.Code == 0 || msg.Code == 1 {
-					e.handleError(fam, msg, peer, true, msg.Code)
+					e.handleError(fam, msg, peer, ttl, true, msg.Code)
 				}
 			case ipv6.ICMPTypeDestinationUnreachable:
-				e.handleError(fam, msg, peer, false, msg.Code)
+				e.handleError(fam, msg, peer, ttl, false, msg.Code)
 			}
 		}
 	}
 }
 
-func (e *Engine) handleEchoReply(fam Family, msg *icmp.Message, peer net.IP) {
+func (e *Engine) handleEchoReply(fam Family, msg *icmp.Message, peer net.IP, ttl int) {
 	if msg.Code != 0 {
 		return
 	}
@@ -89,10 +95,10 @@ func (e *Engine) handleEchoReply(fam Family, msg *icmp.Message, peer net.IP) {
 	if int(p.seq) != echo.Seq || !peer.Equal(p.target) {
 		return
 	}
-	_, _ = e.completeLocked(p, OutcomeDestination, peer, nil)
+	_, _ = e.completeLocked(p, OutcomeDestination, peer, ttl, nil)
 }
 
-func (e *Engine) handleError(fam Family, msg *icmp.Message, peer net.IP, timeExceeded bool, code int) {
+func (e *Engine) handleError(fam Family, msg *icmp.Message, peer net.IP, ttl int, timeExceeded bool, code int) {
 	var raw []byte
 	switch body := msg.Body.(type) {
 	case *icmp.TimeExceeded:
@@ -162,7 +168,7 @@ func (e *Engine) handleError(fam Family, msg *icmp.Message, peer net.IP, timeExc
 			outcome = OutcomeUnreachable
 		}
 	}
-	_, _ = e.completeLocked(p, outcome, peer, nil)
+	_, _ = e.completeLocked(p, outcome, peer, ttl, nil)
 }
 
 func isPortUnreachableCode(fam Family, code int) bool {

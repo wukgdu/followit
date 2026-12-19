@@ -50,6 +50,7 @@ type Notification struct {
 	Outcome Outcome
 	Peer    net.IP
 	RTT     time.Duration
+	TTL     int // received IP TTL / IPv6 Hop Limit when available; 0 if unknown
 	Err     error
 }
 
@@ -341,7 +342,7 @@ func (e *Engine) Close() {
 		e.wg.Wait()
 		e.mu.Lock()
 		for p := range e.active {
-			_, _ = e.completeLocked(p, OutcomeError, nil, errEngineClosed)
+			_, _ = e.completeLocked(p, OutcomeError, nil, 0, errEngineClosed)
 		}
 		e.mu.Unlock()
 	})
@@ -350,7 +351,17 @@ func (e *Engine) Close() {
 func (e *Engine) readLoop(s *rawSocket) {
 	buf := make([]byte, 65535)
 	for {
-		n, addr, err := s.conn.ReadFrom(buf)
+		var (
+			n    int
+			addr net.Addr
+			ttl  int
+			err  error
+		)
+		if tc, ok := s.conn.(ttlPacketConn); ok {
+			n, addr, ttl, err = tc.ReadFromWithTTL(buf)
+		} else {
+			n, addr, err = s.conn.ReadFrom(buf)
+		}
 		if err != nil {
 			if e.isClosed() || errors.Is(err, net.ErrClosed) {
 				return
@@ -369,7 +380,7 @@ func (e *Engine) readLoop(s *rawSocket) {
 		}
 		packet := make([]byte, n)
 		copy(packet, buf[:n])
-		e.HandleICMP(s.family, packet, peer)
+		e.HandleICMPWithTTL(s.family, packet, peer, ttl)
 	}
 }
 
@@ -582,12 +593,12 @@ func (e *Engine) removePendingLocked(p *Pending) {
 	p.active = false
 }
 
-func (e *Engine) completeLocked(p *Pending, outcome Outcome, peer net.IP, err error) (Notification, bool) {
+func (e *Engine) completeLocked(p *Pending, outcome Outcome, peer net.IP, ttl int, err error) (Notification, bool) {
 	if !p.active {
 		return Notification{}, false
 	}
 	e.removePendingLocked(p)
-	n := Notification{Outcome: outcome, Peer: cloneIP(NormalizeIP(peer)), Err: err}
+	n := Notification{Outcome: outcome, Peer: cloneIP(NormalizeIP(peer)), TTL: ttl, Err: err}
 	if outcome != OutcomeError && p.sentValid.Load() {
 		diff := e.now().UnixNano() - p.sentAt.Load()
 		if diff > 0 {
@@ -606,7 +617,7 @@ func (e *Engine) completeLocked(p *Pending, outcome Outcome, peer net.IP, err er
 func (e *Engine) Complete(p *Pending, outcome Outcome, peer net.IP) (Notification, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.completeLocked(p, outcome, peer, nil)
+	return e.completeLocked(p, outcome, peer, 0, nil)
 }
 
 // Unregister removes a pending probe and releases its identifiers. Late

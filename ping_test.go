@@ -108,6 +108,7 @@ func TestPingFakeRuntimeCountStatsAndCallbacks(t *testing.T) {
 			Outcome: probe.OutcomeDestination,
 			Addr:    net.ParseIP("127.0.0.1"),
 			RTT:     2 * time.Millisecond,
+			TTL:     58,
 			Sent:    true,
 		}
 	}}
@@ -165,7 +166,7 @@ func TestPingFakeRuntimeCountStatsAndCallbacks(t *testing.T) {
 		seqs[reply.Seq] = true
 		if reply.Status == StatusTimeout {
 			timeouts++
-		} else if reply.Status != StatusDestination || reply.Addr == nil || reply.Addr.String() != "127.0.0.1" {
+		} else if reply.Status != StatusDestination || reply.Addr == nil || reply.Addr.String() != "127.0.0.1" || reply.TTL != 58 {
 			t.Fatalf("reply = %+v", reply)
 		}
 	}

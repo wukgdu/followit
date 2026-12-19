@@ -32,8 +32,12 @@ func main() {
 			switch reply.Status {
 			case followit.StatusDestination:
 				ms := float64(reply.RTT) / float64(time.Millisecond)
-				fmt.Printf("64 bytes from %s: icmp_seq=%d time=%.3f ms\n",
-					reply.Addr.String(), reply.Seq, ms)
+				ttl := ""
+				if reply.TTL > 0 {
+					ttl = fmt.Sprintf(" ttl=%d", reply.TTL)
+				}
+				fmt.Printf("64 bytes from %s: icmp_seq=%d%s time=%.3f ms\n",
+					reply.Addr.String(), reply.Seq, ttl, ms)
 			case followit.StatusTimeout:
 				fmt.Printf("Request timeout for icmp_seq %d\n", reply.Seq)
 			default:

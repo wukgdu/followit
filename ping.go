@@ -28,6 +28,7 @@ type PingReply struct {
 	Seq    int
 	Addr   net.IP
 	RTT    time.Duration
+	TTL    int // received IP TTL / IPv6 Hop Limit; 0 when unavailable
 	Status ProbeStatus
 	Err    error
 }
@@ -79,7 +80,7 @@ func normalizePingOptions(opt PingOptions) (PingOptions, error) {
 }
 
 func pingReplyFromProbe(seq int, res probe.Result) PingReply {
-	reply := PingReply{Seq: seq}
+	reply := PingReply{Seq: seq, TTL: res.TTL}
 	switch res.Outcome {
 	case probe.OutcomeDestination:
 		reply.Status = StatusDestination

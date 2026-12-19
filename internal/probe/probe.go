@@ -38,6 +38,7 @@ type Result struct {
 	Outcome Outcome
 	Addr    net.IP
 	RTT     time.Duration
+	TTL     int // received IP TTL / IPv6 Hop Limit when available
 	Err     error
 	Sent    bool // true when the probe was actually put on the wire
 }
@@ -422,7 +423,7 @@ func notificationToResult(n engine.Notification, sent bool) Result {
 	if n.Outcome == engine.OutcomeError {
 		return Result{Outcome: OutcomeError, Err: n.Err, Sent: sent}
 	}
-	res := Result{Sent: sent, Addr: n.Peer, RTT: n.RTT}
+	res := Result{Sent: sent, Addr: n.Peer, RTT: n.RTT, TTL: n.TTL}
 	switch n.Outcome {
 	case engine.OutcomeHop:
 		res.Outcome = OutcomeHop

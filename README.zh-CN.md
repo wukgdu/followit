@@ -19,8 +19,9 @@
   持续发送直到中断，`-c` 指定次数、`-i` 设置间隔、`-w` 设置单次超时，输出
   每次回复/超时和最终统计（丢包率、min/avg/max RTT）；`--sequential` 会等待
   上一次 probe 回复或超时后再等待间隔发送下一次（同时最多 1 个在途 probe）；
-  仅接受 Ping flags（不支持 trace/mtr 的 `-p`、`-m`、`--rdns` 等参数）；库示例
-  见 `examples/ping/main.go`。
+  Linux/macOS 的回复行包含回包 TTL / IPv6 Hop Limit（`ttl=N`）；仅接受 Ping
+  flags（不支持 trace/mtr 的 `-p`、`-m`、`--rdns` 等参数）；库示例见
+  `examples/ping/main.go`。
 - Trace 支持 `--stream`（单目标）：按 TTL 升序，每跳探测完成后输出一行，
   该跳的多次 probe（host/RTT、`*`、`!E`）放在同一行（高 TTL 先返回会等待低
   TTL，不会乱序）；默认仍在全部探测结束后输出经典按跳合并格式。

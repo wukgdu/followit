@@ -781,13 +781,13 @@ func TestNotificationToResultDirect(t *testing.T) {
 		n    engine.Notification
 		want Outcome
 	}{
-		{engine.Notification{Outcome: engine.OutcomeHop, Peer: target, RTT: time.Millisecond}, OutcomeHop},
-		{engine.Notification{Outcome: engine.OutcomeDestination, Peer: target}, OutcomeDestination},
-		{engine.Notification{Outcome: engine.OutcomeUnreachable, Peer: target}, OutcomeUnreachable},
+		{engine.Notification{Outcome: engine.OutcomeHop, Peer: target, RTT: time.Millisecond, TTL: 63}, OutcomeHop},
+		{engine.Notification{Outcome: engine.OutcomeDestination, Peer: target, TTL: 64}, OutcomeDestination},
+		{engine.Notification{Outcome: engine.OutcomeUnreachable, Peer: target, TTL: 55}, OutcomeUnreachable},
 		{engine.Notification{Outcome: engine.OutcomeError, Err: context.Canceled}, OutcomeError},
 	} {
 		res := notificationToResult(tc.n, true)
-		if res.Outcome != tc.want || !res.Sent {
+		if res.Outcome != tc.want || !res.Sent || res.TTL != tc.n.TTL {
 			t.Fatalf("notificationToResult(%+v) = %+v", tc.n, res)
 		}
 		if tc.want == OutcomeError && res.Err == nil {

@@ -623,8 +623,13 @@ func writePingReply(w io.Writer, reply followit.PingReply, payloadSize int) {
 		if reply.Addr != nil {
 			addr = reply.Addr.String()
 		}
-		fmt.Fprintf(w, "%d bytes from %s: icmp_seq=%d time=%.3f ms\n",
-			payloadSize+8, addr, reply.Seq, pingMillis(reply.RTT))
+		if reply.TTL > 0 {
+			fmt.Fprintf(w, "%d bytes from %s: icmp_seq=%d ttl=%d time=%.3f ms\n",
+				payloadSize+8, addr, reply.Seq, reply.TTL, pingMillis(reply.RTT))
+		} else {
+			fmt.Fprintf(w, "%d bytes from %s: icmp_seq=%d time=%.3f ms\n",
+				payloadSize+8, addr, reply.Seq, pingMillis(reply.RTT))
+		}
 	case followit.StatusTimeout:
 		fmt.Fprintf(w, "Request timeout for icmp_seq %d\n", reply.Seq)
 	case followit.StatusHop:

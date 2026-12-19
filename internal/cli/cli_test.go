@@ -163,10 +163,17 @@ func TestPingReplyAndSummaryOutput(t *testing.T) {
 	var out bytes.Buffer
 	addr := net.ParseIP("192.0.2.1")
 	writePingReply(&out, followit.PingReply{
-		Seq: 1, Addr: addr, RTT: 1500 * time.Microsecond, Status: followit.StatusDestination,
+		Seq: 1, Addr: addr, RTT: 1500 * time.Microsecond, TTL: 64, Status: followit.StatusDestination,
 	}, 56)
-	if got, want := out.String(), "64 bytes from 192.0.2.1: icmp_seq=1 time=1.500 ms\n"; got != want {
+	if got, want := out.String(), "64 bytes from 192.0.2.1: icmp_seq=1 ttl=64 time=1.500 ms\n"; got != want {
 		t.Fatalf("destination reply = %q, want %q", got, want)
+	}
+	out.Reset()
+	writePingReply(&out, followit.PingReply{
+		Seq: 11, Addr: addr, RTT: 2 * time.Millisecond, TTL: 0, Status: followit.StatusDestination,
+	}, 56)
+	if got, want := out.String(), "64 bytes from 192.0.2.1: icmp_seq=11 time=2.000 ms\n"; got != want {
+		t.Fatalf("destination reply without TTL = %q, want %q", got, want)
 	}
 	out.Reset()
 	writePingReply(&out, followit.PingReply{Seq: 2, Status: followit.StatusTimeout}, 56)

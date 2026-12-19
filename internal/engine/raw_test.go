@@ -14,6 +14,7 @@ import (
 type readEvent struct {
 	data []byte
 	peer net.Addr
+	ttl  int
 	err  error
 }
 
@@ -42,17 +43,26 @@ func newFakeRawConn(fam Family) *fakeRawConn {
 	}
 }
 
-func (c *fakeRawConn) ReadFrom(b []byte) (int, net.Addr, error) {
+func (c *fakeRawConn) read(b []byte) (int, net.Addr, int, error) {
 	select {
 	case ev := <-c.readCh:
 		if ev.err != nil {
-			return 0, nil, ev.err
+			return 0, nil, 0, ev.err
 		}
 		n := copy(b, ev.data)
-		return n, ev.peer, nil
+		return n, ev.peer, ev.ttl, nil
 	case <-c.closed:
-		return 0, nil, net.ErrClosed
+		return 0, nil, 0, net.ErrClosed
 	}
+}
+
+func (c *fakeRawConn) ReadFrom(b []byte) (int, net.Addr, error) {
+	n, addr, _, err := c.read(b)
+	return n, addr, err
+}
+
+func (c *fakeRawConn) ReadFromWithTTL(b []byte) (int, net.Addr, int, error) {
+	return c.read(b)
 }
 
 func (c *fakeRawConn) WriteTo(b []byte, dst net.Addr) (int, error) {

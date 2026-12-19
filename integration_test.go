@@ -130,6 +130,9 @@ func TestIntegrationLoopbackPing(t *testing.T) {
 					if reply.Status != followit.StatusDestination || reply.Addr == nil || reply.Addr.String() != target {
 						t.Errorf("unexpected ping reply: %+v", reply)
 					}
+					if (runtime.GOOS == "linux" || runtime.GOOS == "darwin") && reply.TTL <= 0 {
+						t.Errorf("missing reply TTL on %s: %+v", runtime.GOOS, reply)
+					}
 				},
 			})
 			if err != nil {
