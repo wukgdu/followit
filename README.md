@@ -83,11 +83,7 @@ go build -o followit ./cmd/followit
   ```
 - **macOS**: run with `sudo`.
 - **Windows 10+**: run from an elevated (Administrator) terminal (Windows 7/8
-  are not supported by the Go 1.26+ toolchain). For remote Trace/MTR/Ping on
-  Windows, Windows Defender Firewall must allow inbound ICMPv4/ICMPv6
-  (including Echo Reply, Time Exceeded and Destination Unreachable); otherwise
-  remote ICMP replies and errors may be dropped while TCP connect still works.
-  See the Windows integration notes below for the `netsh` firewall commands.
+  are not supported by the Go 1.26+ toolchain).
 
 Without permission the library returns an error wrapping
 `followit.ErrPermission` and the CLI prints a readable message with the
@@ -728,18 +724,11 @@ It runs two steps under `-tags integration`:
    raw ICMP socket, so those subtests skip with an explicit message.
 2. **Full path**: `TestWindowsIntegrationRemotePath` runs multi-hop Trace and
    two-cycle MTR for ICMP, UDP and TCP against an external IP literal supplied
-   by `FOLLOWIT_WINDOWS_REMOTE_TARGET` (the workflow sets `1.1.1.1`). Before
-   this step the workflow adds inbound Windows Firewall rules allowing all
-   ICMPv4/ICMPv6 types, because Windows Defender Firewall otherwise drops
-   remote Echo Replies/Time Exceeded/Destination Unreachable even though TCP
-   connect can still reach the target. The test checks that at least one
-   intermediate responder and the destination are observed; locally it skips
-   unless that environment variable is set. To reproduce on Windows, run from
-   an elevated PowerShell (the firewall rules are needed for remote probes):
+   by `FOLLOWIT_WINDOWS_REMOTE_TARGET` (the workflow sets `1.1.1.1`). It checks
+   that at least one intermediate responder and the destination are observed;
+   locally it skips unless that environment variable is set. To reproduce:
 
 ```powershell
-netsh advfirewall firewall add rule name="followit Allow All ICMPv4" protocol=icmpv4:any,any dir=in action=allow
-netsh advfirewall firewall add rule name="followit Allow All ICMPv6" protocol=icmpv6:any,any dir=in action=allow
 go test -tags integration -v -count=1 -timeout 180s -run '^TestWindowsIntegration(Loopback|PingTTL|IPv6Loopback|ConcurrentSameTarget)$' .
 $env:FOLLOWIT_WINDOWS_REMOTE_TARGET = "1.1.1.1"
 go test -tags integration -v -count=1 -timeout 300s -run '^TestWindowsIntegrationRemotePath$' .
