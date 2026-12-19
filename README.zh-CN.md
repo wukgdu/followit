@@ -49,12 +49,15 @@
   打开，并按 `(引用源端口, 引用目的端口, 引用目标 IP)` 匹配；TCP 先对 socket
   做 `bind(port=0)`，通过 `getsockname` 读取内核分配的实际本地源端口，按
   `(源端口, 目的端口, 目标 IP)` 注册 pending 后再开始 connect。Unix/macOS 在
-  `net.Dialer.Control` 中完成绑定并使用 Go 的非阻塞 connect/poll；Windows 因
-  Go ConnectEx 路径会重新 bind 已绑定 socket，改用自行创建的 overlapped
-  winsock socket，在 `bind(port=0)` 后调用 overlapped `ConnectEx`；取消时使用
-  `CancelIoEx` 并等待操作完成后再由所属 goroutine 关闭 socket，避免另一协程在
-  阻塞 connect 期间调用 `closesocket`。`EADDRINUSE`、Windows
-  `WSAEACCES`/保留端口范围或 engine 端口冲突会换新 socket 重试（最多 32 次）。
+  `net.Dialer.Control` 中完成绑定并使用 Go 的非阻塞 connect/poll；Go Dialer 在
+  Control 返回与实际 connect 之间没有可用 hook，因此 TCP 发送时间戳在 Control
+  末尾记录（尽力贴近实际 connect）；Windows 因 Go ConnectEx 路径会重新 bind 已
+  绑定 socket，改用自建 overlapped winsock socket，在 `bind(port=0)` 后调用
+  overlapped `ConnectEx`，并在调用前一刻记录时间戳；取消时使用 `CancelIoEx`
+  并等待操作完成后再由所属 goroutine 关闭 socket，避免另一协程在 connect 期间
+  调用 `closesocket`。ICMP/UDP 均在 `WriteTo`/`Write` 前一刻 `MarkSent`，避免
+  把额外准备时间计入 RTT。`EADDRINUSE`、Windows `WSAEACCES`/保留端口范围或
+  engine 端口冲突会换新 socket 重试（最多 32 次）。
 - raw ICMP 读循环：timeout 忽略；临时/可重试读错误（`Temporary`、`EINTR`、
   `EAGAIN`、`ENOBUFS`、`ENOMEM`、`EMSGSIZE` 等）做有界指数退避重试，不因一次
   抖动永久退出。致命错误或重试耗尽时标记该地址族失败，唤醒在途 probe 并拒绝

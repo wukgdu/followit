@@ -193,7 +193,6 @@ func startTCPAttempt(
 			return
 		}
 		setupCh <- pend
-		onSent(pend)
 		if err := probeCtx.Err(); err != nil {
 			resultCh <- err
 			return
@@ -218,6 +217,13 @@ func startTCPAttempt(
 		pinner.Pin(overlapped)
 		defer pinner.Unpin()
 
+		if err := probeCtx.Err(); err != nil {
+			resultCh <- err
+			return
+		}
+		// Mark the send timestamp immediately before ConnectEx so RTT does not
+		// include socket tuning, event creation or pinning setup.
+		onSent(pend)
 		if err := windows.ConnectEx(h, sa, nil, 0, nil, overlapped); err != nil {
 			if !errors.Is(err, windows.ERROR_IO_PENDING) {
 				if ctxErr := probeCtx.Err(); ctxErr != nil {

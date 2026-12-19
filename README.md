@@ -495,7 +495,10 @@ are matched through protocol-specific indexes rather than linear scans:
   ConnectEx path rebinds sockets already bound in `Control`). Cancellation
   calls `CancelIoEx` and waits for the connect operation to finish before the
   owning goroutine closes the socket, instead of calling `closesocket` from
-  another goroutine during a blocking connect.
+  another goroutine during a blocking connect. TCP send timestamps are
+  recorded at the latest available point (Windows immediately before
+  `ConnectEx`, Unix at the end of `Dialer.Control`), while ICMP/UDP mark
+  immediately before `WriteTo`/`Write`.
   Retryable bind failures (`EADDRINUSE`, Windows `WSAEACCES` from
   excluded/reserved ranges) or an engine port/tuple collision
   (`ErrTCPPortInUse`) open a fresh socket for the next attempt (up to 32

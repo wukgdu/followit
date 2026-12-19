@@ -47,6 +47,8 @@ func startTCPAttempt(
 				return err
 			}
 			setupCh <- pend
+			// Go's net.Dialer offers no hook between Control returning and the
+			// connect syscall; marking here is the closest available point.
 			onSent(pend)
 			return nil
 		},
