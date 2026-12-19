@@ -4,8 +4,8 @@
 # Usage: scripts/release-notes.sh <tag-or-version> <output-file>
 #
 # Examples:
-#   scripts/release-notes.sh v0.4.0 /tmp/followit-notes.md
-#   CHANGELOG_FILE=CHANGELOG.md scripts/release-notes.sh 0.4.0 notes.md
+#   scripts/release-notes.sh v0.4.1 /tmp/followit-notes.md
+#   CHANGELOG_FILE=CHANGELOG.md scripts/release-notes.sh 0.4.1 notes.md
 set -euo pipefail
 
 if [[ $# -ne 2 ]]; then
