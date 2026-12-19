@@ -18,21 +18,23 @@ func TestNormalizePingOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if opt.Count != 0 || opt.Interval != time.Second || opt.Timeout != 3*time.Second ||
-		opt.IPVersion != IPAny || opt.PayloadSize != 56 || opt.Source != "" || opt.Sequential {
+		opt.MaxInFlight != 32 || opt.IPVersion != IPAny || opt.PayloadSize != 56 || opt.Source != "" || opt.Sequential {
 		t.Fatalf("defaults = %+v", opt)
 	}
 	exp, err := normalizePingOptions(PingOptions{
 		Count: 3, Interval: 250 * time.Millisecond, Timeout: 500 * time.Millisecond,
-		IPVersion: IPv6, PayloadSize: 12, Source: "::1", Sequential: true,
+		MaxInFlight: 7, IPVersion: IPv6, PayloadSize: 12, Source: "::1", Sequential: true,
 	})
 	if err != nil || exp.Count != 3 || exp.Interval != 250*time.Millisecond ||
-		exp.Timeout != 500*time.Millisecond || exp.IPVersion != IPv6 ||
+		exp.Timeout != 500*time.Millisecond || exp.MaxInFlight != 7 || exp.IPVersion != IPv6 ||
 		exp.PayloadSize != 12 || exp.Source != "::1" || !exp.Sequential {
 		t.Fatalf("explicit = %+v, %v", exp, err)
 	}
 	for _, bad := range []PingOptions{
 		{Count: -1},
 		{Interval: -time.Second},
+		{Interval: time.Microsecond},
+		{MaxInFlight: -1},
 		{Timeout: -time.Second},
 		{PayloadSize: 7},
 		{IPVersion: IPVersion(9)},
@@ -41,6 +43,61 @@ func TestNormalizePingOptions(t *testing.T) {
 	} {
 		if _, err := normalizePingOptions(bad); !errors.Is(err, ErrInvalidArg) {
 			t.Fatalf("normalizePingOptions(%+v) err = %v", bad, err)
+		}
+	}
+}
+
+func TestPingMaxInFlightBackpressure(t *testing.T) {
+	const count = 6
+	var active, maxActive atomic.Int32
+	pr := &fakeProber{fn: func(ctx context.Context, ttl int) probe.Result {
+		cur := active.Add(1)
+		for {
+			prev := maxActive.Load()
+			if cur <= prev || maxActive.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+		active.Add(-1)
+		return probe.Result{
+			Outcome: probe.OutcomeDestination,
+			Addr:    net.ParseIP("127.0.0.1"),
+			RTT:     time.Millisecond,
+			Sent:    true,
+		}
+	}}
+	withFakeRuntime(t, pr, nil, nil)
+	var mu sync.Mutex
+	seqs := make(map[int]bool)
+	res, err := Ping(context.Background(), "127.0.0.1", PingOptions{
+		Count:       count,
+		Interval:    time.Millisecond,
+		Timeout:     time.Second,
+		MaxInFlight: 2,
+		OnReply: func(reply PingReply) {
+			mu.Lock()
+			seqs[reply.Seq] = true
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Err != nil || res.Sent != count || res.Received != count || res.LossPct != 0 {
+		t.Fatalf("backpressure result = %+v", res)
+	}
+	if got := maxActive.Load(); got > 2 || got < 2 {
+		t.Fatalf("max active probes = %d, want cap 2 reached without exceeding it", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seqs) != count {
+		t.Fatalf("reply sequences = %v, want %d unique", seqs, count)
+	}
+	for seq := 1; seq <= count; seq++ {
+		if !seqs[seq] {
+			t.Fatalf("missing reply seq %d in %v", seq, seqs)
 		}
 	}
 }

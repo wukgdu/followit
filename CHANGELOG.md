@@ -18,6 +18,16 @@ project adheres to [Semantic Versioning](https://semver.org/).
   at a time, waiting for its reply or timeout before waiting the `-i` interval
   and scheduling the next request. The default remains interval-scheduled
   concurrent probes.
+- Ping in-flight/backpressure and high-rate protection:
+  `PingOptions.MaxInFlight` (default `32`, and `--max-in-flight`) caps
+  concurrent echo probes; when all slots are busy a due send waits for a
+  completion instead of launching unbounded probes or dropping requests.
+  `-i/--interval` now has a `1ms` minimum. CLI runs with high-rate settings
+  (interval below `10ms`, or non-sequential `timeout/interval` above
+  `--max-in-flight`) print a warning and require `Continue? [y/N]`
+  confirmation on a TTY before sending any probe; declining exits with code
+  `1`. Non-interactive runs reject the same settings with exit code `2`
+  unless `--yes` is passed.
 
 ### Fixed
 

@@ -46,7 +46,10 @@ func TestRunMetaCommands(t *testing.T) {
 		{"ping invalid ipv4+ipv6", []string{"ping", "-4", "-6", "1.1.1.1"}, 2, nil, []string{"mutually exclusive"}},
 		{"ping negative count", []string{"ping", "-c", "-1", "1.1.1.1"}, 2, nil, []string{"count must not be negative"}},
 		{"ping negative interval", []string{"ping", "-i", "-1s", "1.1.1.1"}, 2, nil, []string{"interval must not be negative"}},
+		{"ping interval too small", []string{"ping", "-i", "500us", "1.1.1.1"}, 2, nil, []string{"interval must be at least 1ms"}},
 		{"ping negative timeout", []string{"ping", "-w", "-1s", "1.1.1.1"}, 2, nil, []string{"timeout must not be negative"}},
+		{"ping max in flight zero", []string{"ping", "--max-in-flight", "0", "1.1.1.1"}, 2, nil, []string{"max in-flight must be at least 1"}},
+		{"ping high rate needs yes non-interactive", []string{"ping", "-i", "1ms", "1.1.1.1"}, 2, nil, []string{"require --yes"}},
 		{"ping invalid payload", []string{"ping", "--payload-size", "4", "1.1.1.1"}, 2, nil, []string{"payload size"}},
 		{"ping bad source", []string{"ping", "--source", "not-ip", "1.1.1.1"}, 2, nil, []string{"invalid source"}},
 		{"ping source mismatch", []string{"ping", "-6", "--source", "127.0.0.1", "::1"}, 2, nil, []string{"IPv4 source"}},
@@ -111,8 +114,8 @@ func TestParsePingArgsAliasesAndDefaults(t *testing.T) {
 	if help || err != nil {
 		t.Fatalf("parse ping: help=%v err=%v", help, err)
 	}
-	if cfg.target != "1.1.1.1" || cfg.opt.Count != 0 || cfg.opt.Interval != time.Second ||
-		cfg.opt.Timeout != 3*time.Second || cfg.opt.IPVersion != followit.IPAny ||
+	if cfg.target != "1.1.1.1" || cfg.yes || cfg.opt.Count != 0 || cfg.opt.Interval != time.Second ||
+		cfg.opt.Timeout != 3*time.Second || cfg.opt.MaxInFlight != 32 || cfg.opt.IPVersion != followit.IPAny ||
 		cfg.opt.PayloadSize != 56 || cfg.opt.Source != "" || cfg.opt.Sequential {
 		t.Fatalf("ping defaults = %+v", cfg)
 	}
@@ -135,7 +138,8 @@ func TestParsePingArgsAliasesAndDefaults(t *testing.T) {
 			t.Fatalf("ping alias %v/%v errors: %v / %v", pair[0], pair[1], e1, e2)
 		}
 		if c1.opt.Count != c2.opt.Count || c1.opt.Interval != c2.opt.Interval ||
-			c1.opt.Timeout != c2.opt.Timeout || c1.opt.IPVersion != c2.opt.IPVersion ||
+			c1.opt.Timeout != c2.opt.Timeout || c1.opt.MaxInFlight != c2.opt.MaxInFlight ||
+			c1.opt.IPVersion != c2.opt.IPVersion ||
 			c1.opt.PayloadSize != c2.opt.PayloadSize || c1.opt.Source != c2.opt.Source ||
 			c1.opt.Sequential != c2.opt.Sequential {
 			t.Fatalf("ping alias mismatch %v vs %v: %+v vs %+v", pair[0], pair[1], c1.opt, c2.opt)
@@ -150,12 +154,89 @@ func TestParsePingArgsAliasesAndDefaults(t *testing.T) {
 		cfg.opt.PayloadSize != 16 || cfg.opt.Source != "::1" || !cfg.opt.Sequential {
 		t.Fatalf("explicit ping = %+v", cfg)
 	}
+	cfg, help, err = parsePingArgs([]string{"--max-in-flight", "4", "--yes", "1.1.1.1"})
+	if help || err != nil {
+		t.Fatalf("ping risk flags parse: help=%v err=%v", help, err)
+	}
+	if !cfg.yes || cfg.opt.MaxInFlight != 4 {
+		t.Fatalf("ping risk flags = %+v", cfg)
+	}
+	for _, args := range [][]string{
+		{"-i", "500us", "1.1.1.1"},
+		{"--max-in-flight", "0", "1.1.1.1"},
+	} {
+		if _, help, err := parsePingArgs(args); help || err == nil || !errors.Is(err, followit.ErrInvalidArg) {
+			t.Fatalf("parsePingArgs(%v) help=%v err=%v, want invalid arg", args, help, err)
+		}
+	}
 	if _, help, err := parsePingArgs([]string{"-h"}); !help || err != nil {
 		t.Fatalf("ping -h = help %v err %v", help, err)
 	}
 	cfg, help, err = parsePingArgs([]string{"--", "-weird"})
 	if help || err != nil || cfg.target != "-weird" {
 		t.Fatalf("ping terminator = %+v help=%v err=%v", cfg, help, err)
+	}
+}
+
+func TestConfirmPingRisk(t *testing.T) {
+	safe := followit.PingOptions{Interval: time.Second, Timeout: 3 * time.Second, MaxInFlight: 32}
+	if pingNeedsConfirmation(safe) {
+		t.Fatal("default ping parameters should not need confirmation")
+	}
+	if pingNeedsConfirmation(followit.PingOptions{
+		Interval: 100 * time.Millisecond, Timeout: time.Hour, MaxInFlight: 32, Sequential: true,
+	}) {
+		t.Fatal("sequential ping with a >=10ms interval should not need confirmation")
+	}
+	if !pingNeedsConfirmation(followit.PingOptions{
+		Interval: 5 * time.Millisecond, Timeout: time.Millisecond, MaxInFlight: 1000, Sequential: true,
+	}) {
+		t.Fatal("interval below 10ms should need confirmation")
+	}
+	if !pingNeedsConfirmation(followit.PingOptions{
+		Interval: 10 * time.Millisecond, Timeout: 400 * time.Millisecond, MaxInFlight: 32,
+	}) {
+		t.Fatal("timeout/interval above max-in-flight should need confirmation")
+	}
+
+	high := followit.PingOptions{Interval: time.Millisecond, Timeout: time.Second, MaxInFlight: 2}
+	var out bytes.Buffer
+	ok, err := confirmPingRisk(high, true, false, strings.NewReader(""), &out)
+	if err != nil || !ok || out.Len() != 0 {
+		t.Fatalf("--yes non-interactive = ok:%v err:%v out:%q", ok, err, out.String())
+	}
+	ok, err = confirmPingRisk(high, false, false, strings.NewReader(""), &out)
+	if err == nil || ok || !strings.Contains(err.Error(), "--yes") || out.Len() != 0 {
+		t.Fatalf("non-interactive without --yes = ok:%v err:%v out:%q", ok, err, out.String())
+	}
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  bool
+	}{
+		{"y", "y\n", true},
+		{"yes", "YES\n", true},
+		{"n", "n\n", false},
+		{"empty", "\n", false},
+		{"eof", "", false},
+	} {
+		out.Reset()
+		ok, err := confirmPingRisk(high, false, true, strings.NewReader(tc.input), &out)
+		if err != nil {
+			t.Fatalf("interactive %s err = %v", tc.name, err)
+		}
+		if ok != tc.want {
+			t.Fatalf("interactive %s = %v, want %v", tc.name, ok, tc.want)
+		}
+		if !strings.Contains(out.String(), "warning: high-rate ping parameters") ||
+			!strings.Contains(out.String(), "Continue? [y/N]") {
+			t.Fatalf("interactive %s prompt = %q", tc.name, out.String())
+		}
+	}
+	out.Reset()
+	ok, err = confirmPingRisk(safe, false, true, strings.NewReader(""), &out)
+	if err != nil || !ok || out.Len() != 0 {
+		t.Fatalf("safe interactive = ok:%v err:%v out:%q", ok, err, out.String())
 	}
 }
 
@@ -496,7 +577,7 @@ func TestHelpAndUsageContent(t *testing.T) {
 	}
 	b.Reset()
 	usagePing(&b)
-	for _, want := range []string{"followit ping", "-c, --count", "-i, --interval", "-w, --timeout", "-4, --ipv4", "-6, --ipv6", "--source", "--payload-size", "--sequential", "-h, --help", "Only the"} {
+	for _, want := range []string{"followit ping", "-c, --count", "-i, --interval", "minimum 1ms", "--max-in-flight int", "--yes", "-w, --timeout", "-4, --ipv4", "-6, --ipv6", "--source", "--payload-size", "--sequential", "-h, --help", "Only the", "prompt for confirmation"} {
 		if !strings.Contains(b.String(), want) {
 			t.Fatalf("ping usage missing %q", want)
 		}
@@ -579,7 +660,7 @@ func TestRunCLIOptionalLoopbackModes(t *testing.T) {
 	}
 
 	// Ping sends one ICMP echo request and prints reply + summary.
-	code, out, errOut = run("ping", "-c", "1", "-i", "1ms", "-w", "200ms", "127.0.0.1")
+	code, out, errOut = run("ping", "-c", "1", "-i", "1ms", "-w", "200ms", "--yes", "127.0.0.1")
 	if code == 1 && strings.Contains(errOut, "permission denied") {
 		// Non-root runners return the same permission failure as trace.
 	} else if code != 0 || !strings.Contains(out, "PING 127.0.0.1 (127.0.0.1): 56 data bytes") ||

@@ -13,8 +13,9 @@ import (
 // PingOptions controls ICMP echo probing.
 type PingOptions struct {
 	Count       int             // number of echo requests; 0 = run until ctx is canceled
-	Interval    time.Duration   // wait between request sends; default 1s
+	Interval    time.Duration   // wait between request sends; default 1s, minimum 1ms
 	Timeout     time.Duration   // per-reply timeout; default 3s
+	MaxInFlight int             // maximum concurrent probes; default 32
 	IPVersion   IPVersion       // default IPAny
 	PayloadSize int             // ICMP Echo data bytes, default 56 (minimum 8)
 	Source      string          // optional local source IP literal
@@ -22,6 +23,11 @@ type PingOptions struct {
 	OnResolved  func(net.IP)    // optional; called once after target resolution
 	OnReply     func(PingReply) // optional; called once per completed probe
 }
+
+const (
+	defaultPingMaxInFlight = 32
+	minPingInterval        = time.Millisecond
+)
 
 // PingReply is the result of one ICMP echo request.
 type PingReply struct {
@@ -58,6 +64,15 @@ func normalizePingOptions(opt PingOptions) (PingOptions, error) {
 	}
 	if opt.Interval == 0 {
 		opt.Interval = time.Second
+	}
+	if opt.Interval < minPingInterval {
+		return opt, fmt.Errorf("%w: interval must be at least %s", ErrInvalidArg, minPingInterval)
+	}
+	if opt.MaxInFlight < 0 {
+		return opt, fmt.Errorf("%w: max in-flight must not be negative", ErrInvalidArg)
+	}
+	if opt.MaxInFlight == 0 {
+		opt.MaxInFlight = defaultPingMaxInFlight
 	}
 	if opt.Timeout < 0 {
 		return opt, fmt.Errorf("%w: timeout must not be negative", ErrInvalidArg)
@@ -109,8 +124,11 @@ func pingReplyFromProbe(seq int, res probe.Result) PingReply {
 const pingTTL = 64
 
 // Ping sends ICMP Echo requests to one target and returns cumulative
-// statistics. Count 0 runs until ctx is canceled. Individual echo failures
-// (timeouts, unreachable responses, and local probe errors) are delivered via
+// statistics. Count 0 runs until ctx is canceled. Interval defaults to 1s and
+// must be at least 1ms. MaxInFlight defaults to 32; when all slots are busy,
+// due sends wait for a completion (backpressure) instead of launching
+// unbounded probes or dropping requests. Individual echo failures (timeouts,
+// unreachable responses, and local probe errors) are delivered via
 // PingOptions.OnReply and counted as losses; target resolution or engine
 // failures are returned in PingResult.Err, while initialization and option
 // validation errors are returned directly. Callers must drain replies promptly
@@ -177,6 +195,16 @@ func Ping(ctx context.Context, target string, opt PingOptions) (*PingResult, err
 	doneSending := false
 	canceled := false
 	sawCanceled := false
+	sendDue := false
+
+	stopTimer := func() {
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+	}
 
 	handle := func(out pingOutcome) {
 		reply := pingReplyFromProbe(out.seq, out.res)
@@ -200,53 +228,64 @@ func Ping(ctx context.Context, target string, opt PingOptions) (*PingResult, err
 		}
 	}
 
+	sendOne := func() {
+		if !sendDue || doneSending || canceled {
+			return
+		}
+		if ctx.Err() != nil {
+			canceled = true
+			doneSending = true
+			sendDue = false
+			timerC = nil
+			stopTimer()
+			return
+		}
+		if norm.Sequential && inFlight > 0 {
+			return
+		}
+		if inFlight >= norm.MaxInFlight {
+			return
+		}
+		sendDue = false
+		sent++
+		seq := sent
+		inFlight++
+		go func(seq int) {
+			res := rt.pr.Probe(ctx, pingTTL, addr, fam)
+			results <- pingOutcome{seq: seq, res: res}
+		}(seq)
+		if norm.Count > 0 && sent >= norm.Count {
+			doneSending = true
+			timerC = nil
+			stopTimer()
+		} else if norm.Sequential {
+			timerC = nil
+		} else {
+			timer.Reset(norm.Interval)
+			timerC = timer.C
+		}
+	}
+
 	for {
 		if doneSending && inFlight == 0 {
 			break
 		}
+		sendOne()
+		if doneSending && inFlight == 0 {
+			break
+		}
 		var sendC <-chan time.Time
-		if !doneSending {
+		if !doneSending && !sendDue && timerC != nil {
 			sendC = timerC
 		}
 		select {
 		case <-sendC:
-			if ctx.Err() != nil {
-				canceled = true
-				doneSending = true
-				timerC = nil
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
-				continue
-			}
-			sent++
-			seq := sent
-			inFlight++
-			go func(seq int) {
-				res := rt.pr.Probe(ctx, pingTTL, addr, fam)
-				results <- pingOutcome{seq: seq, res: res}
-			}(seq)
-			if norm.Count > 0 && sent >= norm.Count {
-				doneSending = true
-				timerC = nil
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
-			} else if norm.Sequential {
-				timerC = nil
-			} else {
-				timer.Reset(norm.Interval)
-			}
+			timerC = nil
+			sendDue = true
 		case out := <-results:
 			inFlight--
 			handle(out)
-			if norm.Sequential && inFlight == 0 && !doneSending && !canceled && ctx.Err() == nil {
+			if norm.Sequential && inFlight == 0 && !doneSending && !canceled && ctx.Err() == nil && !sendDue {
 				timer.Reset(norm.Interval)
 				timerC = timer.C
 			}
@@ -254,13 +293,9 @@ func Ping(ctx context.Context, target string, opt PingOptions) (*PingResult, err
 			ctxDone = nil
 			canceled = true
 			doneSending = true
+			sendDue = false
 			timerC = nil
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
+			stopTimer()
 		}
 	}
 

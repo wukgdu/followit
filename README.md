@@ -209,7 +209,9 @@ Non-TTY single-target `mtr` without flags also uses report mode with 10 cycles.
 | Flag | Default | Description |
 |---|---|---|
 | `-c, --count int` | `0` (until interrupted) | number of ICMP Echo requests; `0` runs until `SIGINT`/`SIGTERM` |
-| `-i, --interval duration` | `1s` | wait between request sends |
+| `-i, --interval duration` | `1s` | wait between request sends (minimum `1ms`) |
+| `--max-in-flight int` | `32` | maximum concurrent ICMP Echo probes (minimum `1`) |
+| `--yes` | off | skip the high-rate confirmation prompt (required in non-interactive runs) |
 | `-w, --timeout duration` | `3s` | per-reply timeout |
 | `-4, --ipv4` | off | force IPv4 |
 | `-6, --ipv6` | off | force IPv6 (mutually exclusive with `-4`) |
@@ -222,24 +224,38 @@ Non-TTY single-target `mtr` without flags also uses report mode with 10 cycles.
 trace/MTR flags such as `-p`, `-m`, `-f`, `-q`, `-P`, `--parallel`, and
 `--rdns` are not valid for ping. By default it sends ICMP/ICMPv6 Echo requests
 on the configured interval without waiting for the previous timeout before
-scheduling the next request. With `--sequential`, at most one probe is in
-flight: the next request is sent after the current reply or timeout completes
-and the `-i` interval elapses. Each reply or timeout is printed as it
-completes, followed by a summary with transmitted/received counts, loss
-percentage, and RTT min/avg/max. On Linux, macOS and Windows, reply lines also
-include the received packet TTL / IPv6 Hop Limit (`ttl=<n>`); platforms
-without reply TTL support omit the field. Like standard ping, it exits with
-code `1` when no reply was received; interruption (`Ctrl+C`) prints the
-summary so far.
+scheduling the next request. At most `--max-in-flight` probes (default `32`)
+are in flight at once; when every slot is busy, a due send waits for a
+completion before proceeding (backpressure) instead of launching unbounded
+probes or dropping requests. `-i/--interval` accepts values down to `1ms`;
+smaller positive values fail with a usage error. With `--sequential`, at most
+one probe is in flight: the next request is sent after the current reply or
+timeout completes and the `-i` interval elapses. Each reply or timeout is
+printed as it completes, followed by a summary with transmitted/received
+counts, loss percentage, and RTT min/avg/max. On Linux, macOS and Windows,
+reply lines also include the received packet TTL / IPv6 Hop Limit
+(`ttl=<n>`); platforms without reply TTL support omit the field. Like
+standard ping, it exits with code `1` when no reply was received; interruption
+(`Ctrl+C`) prints the summary so far.
+
+High-rate ping settings require confirmation before any probe is sent:
+an interval below `10ms`, or (outside `--sequential`) a
+`timeout/interval` ratio above `--max-in-flight`. On a TTY (stdin and stdout),
+`followit ping` prints a warning and asks `Continue? [y/N]`; answering no
+exits with code `1` without probing. In non-interactive runs the same settings
+are a usage error (exit code `2`) unless `--yes` is passed; `--yes` confirms
+the parameters without prompting. Normal-rate settings never prompt.
 
 ### Exit codes
 
 - `0`: no engine-level or target-level error; for `ping`, at least one echo
   reply was received.
 - `1`: engine initialization error (for example permission denied), any
-  target-level error, or `ping` received no replies.
+  target-level error, `ping` received no replies, or the ping confirmation
+  prompt was declined.
 - `2`: usage/argument error (including flags after targets, `-4` with `-6`,
-  invalid protocol, missing target).
+  invalid protocol, missing target, interval below `1ms`, or high-rate ping
+  settings without `--yes` in a non-interactive run).
 
 `SIGINT`/`SIGTERM` cancel the context. Partial trace/MTR results are printed
 where available, `ping` prints its summary so far, and the TUI restores the
@@ -344,9 +360,10 @@ for ev := range ch {
 
 ```go
 res, err := followit.Ping(ctx, "1.1.1.1", followit.PingOptions{
-    Count:    4,                // 0 = run until ctx is canceled
-    Interval: time.Second,
-    Timeout:  3 * time.Second,
+    Count:       4,                // 0 = run until ctx is canceled
+    Interval:    time.Second,      // default 1s; minimum 1ms
+    Timeout:     3 * time.Second,
+    MaxInFlight: 32,               // optional; default 32, minimum 1 when set
     OnReply: func(reply followit.PingReply) {
         if reply.Status == followit.StatusDestination {
             fmt.Println(reply.Seq, reply.Addr, reply.RTT)
@@ -356,14 +373,18 @@ res, err := followit.Ping(ctx, "1.1.1.1", followit.PingOptions{
 ```
 
 `Ping` sends ICMP/ICMPv6 Echo requests and returns cumulative `PingResult`
-statistics (`Sent`, `Received`, `LossPct`, `Min`, `Avg`, `Max`). Optional
-`OnResolved` is called once after target resolution and `OnReply` is called
-once per probe (reply or timeout). `PingReply.TTL` carries the received packet
-TTL / IPv6 Hop Limit on Linux, macOS and Windows and is `0` when unavailable.
-With
+statistics (`Sent`, `Received`, `LossPct`, `Min`, `Avg`, `Max`). `Interval`
+must be at least `1ms`; `MaxInFlight` defaults to `32` and caps concurrent
+probes, waiting for a slot when the cap is reached instead of dropping
+requests. Optional `OnResolved` is called once after target resolution and
+`OnReply` is called once per probe (reply or timeout). `PingReply.TTL` carries
+the received packet TTL / IPv6 Hop Limit on Linux, macOS and Windows and is
+`0` when unavailable. With
 `Count == 0` it runs until `ctx` is canceled; initialization and option errors
 are returned directly, while target resolution/family errors are reported in
-`PingResult.Err`. A complete runnable example is in `examples/ping/main.go`.
+`PingResult.Err`. The high-rate warning and `--yes` confirmation behavior lives
+in the CLI; the library always enforces the interval minimum and in-flight
+cap. A complete runnable example is in `examples/ping/main.go`.
 
 ### MTR
 

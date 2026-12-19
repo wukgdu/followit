@@ -16,12 +16,17 @@
   `TraceStreamReliable`、`Ping`、`MTR`、`MTRStream`、`MTRMonitor`、
   `FormatTrace`、`FormatTraceHop`、`FormatMTR`、`FormatMTRString`。
 - CLI 新增 `followit ping [flags] <target>`：ICMP/ICMPv6 Echo，单目标，默认
-  持续发送直到中断，`-c` 指定次数、`-i` 设置间隔、`-w` 设置单次超时，输出
-  每次回复/超时和最终统计（丢包率、min/avg/max RTT）；`--sequential` 会等待
-  上一次 probe 回复或超时后再等待间隔发送下一次（同时最多 1 个在途 probe）；
-  Linux/macOS/Windows 的回复行包含回包 TTL / IPv6 Hop Limit（`ttl=N`）；仅
-  接受 Ping flags（不支持 trace/mtr 的 `-p`、`-m`、`--rdns` 等参数）；库示例
-  见 `examples/ping/main.go`。
+  持续发送直到中断，`-c` 指定次数、`-i` 设置间隔（最小 1ms）、`-w` 设置单次
+  超时，输出每次回复/超时和最终统计（丢包率、min/avg/max RTT）；
+  `--max-in-flight`（默认 32）限制并发在途 probe，达到上限时背压等待已有
+  probe 完成，不丢请求也不无限并发；`--sequential` 会等待上一次 probe 回复
+  或超时后再等待间隔发送下一次（同时最多 1 个在途 probe）；Linux/macOS/
+  Windows 的回复行包含回包 TTL / IPv6 Hop Limit（`ttl=N`）；仅接受 Ping
+  flags（不支持 trace/mtr 的 `-p`、`-m`、`--rdns` 等参数）。高危参数
+  （间隔 <10ms，或并发模式下 `timeout/interval` 超过 `--max-in-flight`）在
+  TTY 下会先警告并要求 `Continue? [y/N]` 二次确认，拒绝则不发包并以退出码 1
+  结束；非 TTY 运行必须显式传 `--yes`，否则退出码 2；库示例见
+  `examples/ping/main.go`。
 - Trace 支持 `--stream`（单目标）：按 TTL 升序，每跳探测完成后输出一行，
   该跳的多次 probe（host/RTT、`*`、`!E`）放在同一行（高 TTL 先返回会等待低
   TTL，不会乱序）；默认仍在全部探测结束后输出经典按跳合并格式。
@@ -135,6 +140,8 @@ v1 仅使用 raw ICMP socket：
 
 ```bash
 sudo followit ping -c 4 www.baidu.com       # ICMP ping，4 次
+sudo followit ping -c 4 -i 1s 1.1.1.1
+sudo followit ping -c 4 --max-in-flight 8 1.1.1.1
 sudo followit 1.1.1.1
 sudo followit trace -p udp 8.8.8.8 1.1.1.1
 sudo followit trace -p tcp --port 443 example.com

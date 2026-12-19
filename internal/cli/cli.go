@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -43,7 +44,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	switch args[0] {
 	case "ping":
-		return runPing(ctx, args[1:], stdout, stderr)
+		return runPing(ctx, args[1:], stdin, stdout, stderr)
 	case "trace":
 		return runTrace(ctx, args[1:], stdin, stdout, stderr)
 	case "mtr":
@@ -136,15 +137,17 @@ func traceMTRCommonUsage() string {
 
 func pingFlagsUsage() string {
 	return `Ping flags:
-  -c, --count int         echo requests to send (default 0 = until interrupted)
-  -i, --interval duration wait between echo requests (default 1s)
-  -w, --timeout duration  per-reply timeout (default 3s)
-  -4, --ipv4              force IPv4
-  -6, --ipv6              force IPv6 (mutually exclusive with -4/--ipv4)
-      --source string     optional local source IP literal
-      --payload-size int  ICMP Echo data bytes (default 56, minimum 8)
-      --sequential         wait for each reply/timeout before sending the next request
-  -h, --help              show this help
+  -c, --count int           echo requests to send (default 0 = until interrupted)
+  -i, --interval duration   wait between echo requests (default 1s, minimum 1ms)
+      --max-in-flight int   maximum concurrent probes (default 32)
+      --yes                 confirm high-rate ping parameters without prompting
+  -w, --timeout duration    per-reply timeout (default 3s)
+  -4, --ipv4                force IPv4
+  -6, --ipv6                force IPv6 (mutually exclusive with -4/--ipv4)
+      --source string       optional local source IP literal
+      --payload-size int    ICMP Echo data bytes (default 56, minimum 8)
+      --sequential          wait for each reply/timeout before sending the next request
+  -h, --help                show this help
 `
 }
 
@@ -183,6 +186,9 @@ func usagePing(w io.Writer) {
 Send ICMP/ICMPv6 Echo requests to one target. By default it runs until
 interrupted; use -c/--count to send a fixed number of requests. Only the
 Ping flags below are accepted; trace/MTR flags are not valid for ping.
+High-rate settings (interval below 10ms, or non-sequential timeout/interval
+above --max-in-flight) prompt for confirmation on a TTY before probing;
+non-interactive runs need --yes.
 
 `+pingFlagsUsage())
 }
@@ -528,6 +534,7 @@ func runTrace(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 
 type pingConfig struct {
 	target string
+	yes    bool
 	opt    followit.PingOptions
 }
 
@@ -538,7 +545,8 @@ func parsePingArgs(args []string) (pingConfig, bool, error) {
 	count := 0
 	interval := time.Second
 	timeout := 3 * time.Second
-	var ipv4, ipv6, sequential bool
+	maxInFlight := 32
+	var ipv4, ipv6, sequential, yes bool
 	source := ""
 	payloadSize := 56
 	registerIntAlias(fs, &count, 0, "c", "count")
@@ -549,6 +557,8 @@ func parsePingArgs(args []string) (pingConfig, bool, error) {
 	registerStringAlias(fs, &source, "", "source")
 	registerIntAlias(fs, &payloadSize, 56, "payload-size")
 	registerBoolAlias(fs, &sequential, false, "sequential")
+	registerIntAlias(fs, &maxInFlight, 32, "max-in-flight")
+	registerBoolAlias(fs, &yes, false, "yes")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return cfg, true, nil
@@ -574,8 +584,14 @@ func parsePingArgs(args []string) (pingConfig, bool, error) {
 	if interval < 0 {
 		return cfg, false, fmt.Errorf("%w: interval must not be negative", followit.ErrInvalidArg)
 	}
+	if interval > 0 && interval < time.Millisecond {
+		return cfg, false, fmt.Errorf("%w: interval must be at least 1ms", followit.ErrInvalidArg)
+	}
 	if timeout < 0 {
 		return cfg, false, fmt.Errorf("%w: timeout must not be negative", followit.ErrInvalidArg)
+	}
+	if maxInFlight < 1 {
+		return cfg, false, fmt.Errorf("%w: max in-flight must be at least 1", followit.ErrInvalidArg)
 	}
 	if payloadSize > 0 && payloadSize < 8 {
 		return cfg, false, fmt.Errorf("%w: payload size must be at least 8 bytes", followit.ErrInvalidArg)
@@ -600,16 +616,63 @@ func parsePingArgs(args []string) (pingConfig, bool, error) {
 		}
 	}
 	cfg.target = targets[0]
+	cfg.yes = yes
 	cfg.opt = followit.PingOptions{
 		Count:       count,
 		Interval:    interval,
 		Timeout:     timeout,
+		MaxInFlight: maxInFlight,
 		IPVersion:   ipv,
 		PayloadSize: payloadSize,
 		Source:      source,
 		Sequential:  sequential,
 	}
 	return cfg, false, nil
+}
+
+func effectivePingGuard(opt followit.PingOptions) (interval, timeout time.Duration, maxInFlight int) {
+	interval = opt.Interval
+	if interval <= 0 {
+		interval = time.Second
+	}
+	timeout = opt.Timeout
+	if timeout <= 0 {
+		timeout = 3 * time.Second
+	}
+	maxInFlight = opt.MaxInFlight
+	if maxInFlight <= 0 {
+		maxInFlight = 32
+	}
+	return interval, timeout, maxInFlight
+}
+
+func pingNeedsConfirmation(opt followit.PingOptions) bool {
+	interval, timeout, maxInFlight := effectivePingGuard(opt)
+	if interval < 10*time.Millisecond {
+		return true
+	}
+	if opt.Sequential {
+		return false
+	}
+	return float64(timeout)/float64(interval) > float64(maxInFlight)
+}
+
+func confirmPingRisk(opt followit.PingOptions, yes, interactive bool, in io.Reader, out io.Writer) (bool, error) {
+	if !pingNeedsConfirmation(opt) || yes {
+		return true, nil
+	}
+	interval, timeout, maxInFlight := effectivePingGuard(opt)
+	if !interactive {
+		return false, errors.New("high-rate ping parameters require --yes in non-interactive mode (or use a larger interval/timeout)")
+	}
+	fmt.Fprintf(out, "warning: high-rate ping parameters (interval=%s, timeout=%s, max-in-flight=%d); in-flight probes will be capped and excess sends delayed.\n", interval, timeout, maxInFlight)
+	fmt.Fprint(out, "Continue? [y/N]: ")
+	line, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	answer := strings.ToLower(strings.TrimSpace(line))
+	return answer == "y" || answer == "yes", nil
 }
 
 func pingMillis(d time.Duration) float64 {
@@ -666,7 +729,7 @@ func writePingSummary(w io.Writer, target string, r *followit.PingResult) {
 	}
 }
 
-func runPing(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+func runPing(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cfg, help, err := parsePingArgs(args)
 	if help {
 		usagePing(stdout)
@@ -674,6 +737,15 @@ func runPing(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		return usageError(stderr, err, usagePing)
+	}
+	interactive := isTerminal(stdin) && isTerminal(stdout)
+	proceed, confirmErr := confirmPingRisk(cfg.opt, cfg.yes, interactive, stdin, stderr)
+	if confirmErr != nil {
+		return usageError(stderr, confirmErr, usagePing)
+	}
+	if !proceed {
+		fmt.Fprintln(stderr, "followit: ping canceled")
+		return 1
 	}
 	payloadSize := cfg.opt.PayloadSize
 	if payloadSize <= 0 {
