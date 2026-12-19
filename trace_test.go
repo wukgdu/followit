@@ -314,24 +314,24 @@ func TestTraceParallelSemaphoreLimit(t *testing.T) {
 }
 
 func TestTraceRDNSFillWithoutBlockingProbe(t *testing.T) {
-	target := normalizeIP(net.ParseIP("1.1.1.1"))
+	target := normalizeIP(net.ParseIP("8.8.8.8"))
 	opt := normalizedOpt(t, Options{MaxHops: 1, Queries: 2, ResolveRDNS: true})
 	var calls atomic.Int32
 	nr := newTestNames(context.Background(), func(ctx context.Context, addr string) ([]string, error) {
 		calls.Add(1)
 		time.Sleep(10 * time.Millisecond)
-		return []string{"one.one.one.one."}, nil
+		return []string{"dns.google."}, nil
 	}, time.Second)
 	defer nr.Close()
 	fake := &fakeProber{fn: func(ctx context.Context, ttl int) probe.Result {
 		return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, RTT: time.Millisecond, Sent: true}
 	}}
-	res := traceOneTarget(context.Background(), "one.one.one.one", target, engine.FamilyV4, opt, fake, make(chan struct{}, 2), nr, nil, time.Now())
+	res := traceOneTarget(context.Background(), "dns.google", target, engine.FamilyV4, opt, fake, make(chan struct{}, 2), nr, nil, time.Now())
 	if res.Err != nil || len(res.Hops) != 1 {
 		t.Fatalf("res = %+v", res)
 	}
 	for _, p := range res.Hops[0].Probes {
-		if p.Hostname != "one.one.one.one" {
+		if p.Hostname != "dns.google" {
 			t.Fatalf("hostname = %q", p.Hostname)
 		}
 	}
@@ -341,16 +341,16 @@ func TestTraceRDNSFillWithoutBlockingProbe(t *testing.T) {
 }
 
 func TestTracePublicValidationErrors(t *testing.T) {
-	if _, err := Trace(context.Background(), []string{"1.1.1.1"}, Options{Protocol: Protocol(9)}); !errors.Is(err, ErrInvalidArg) {
+	if _, err := Trace(context.Background(), []string{"8.8.8.8"}, Options{Protocol: Protocol(9)}); !errors.Is(err, ErrInvalidArg) {
 		t.Fatalf("Trace invalid option = %v", err)
 	}
-	if _, err := TraceStream(context.Background(), []string{"1.1.1.1"}, Options{PayloadSize: 2}); !errors.Is(err, ErrInvalidArg) {
+	if _, err := TraceStream(context.Background(), []string{"8.8.8.8"}, Options{PayloadSize: 2}); !errors.Is(err, ErrInvalidArg) {
 		t.Fatalf("TraceStream invalid option = %v", err)
 	}
-	if _, err := MTR(context.Background(), []string{"1.1.1.1"}, MTROptions{Cycles: -1}); !errors.Is(err, ErrInvalidArg) {
+	if _, err := MTR(context.Background(), []string{"8.8.8.8"}, MTROptions{Cycles: -1}); !errors.Is(err, ErrInvalidArg) {
 		t.Fatalf("MTR invalid option = %v", err)
 	}
-	if _, err := MTRStream(context.Background(), "1.1.1.1", MTROptions{Options: Options{MaxHops: 999}}); !errors.Is(err, ErrInvalidArg) {
+	if _, err := MTRStream(context.Background(), "8.8.8.8", MTROptions{Options: Options{MaxHops: 999}}); !errors.Is(err, ErrInvalidArg) {
 		t.Fatalf("MTRStream invalid option = %v", err)
 	}
 }

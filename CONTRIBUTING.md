@@ -60,12 +60,12 @@ before tagging a release.
 - CI reads the Go version solely from `go.mod`.
 - Linux: vet, race tests with coverage, build; integration job runs loopback,
   2-hop netns, and an external-target full-path step (workflow sets
-  `FOLLOWIT_LINUX_REMOTE_TARGET=1.1.1.1`, auto-skips on GitHub-hosted runners
+  `FOLLOWIT_LINUX_REMOTE_TARGET=8.8.8.8`, auto-skips on GitHub-hosted runners
   because inbound ICMP is blocked).
 - macOS: vet, race tests, build.
 - Windows: unit tests, build, loopback raw-socket integration, and an
   external-target full-path step (workflow sets
-  `FOLLOWIT_WINDOWS_REMOTE_TARGET=1.1.1.1`, auto-skips on GitHub-hosted runners
+  `FOLLOWIT_WINDOWS_REMOTE_TARGET=8.8.8.8`, auto-skips on GitHub-hosted runners
   because inbound ICMP is blocked).
 - Cross-compilation for Linux, macOS and Windows targets.
 - Coverage targets: core logic >= 80%, repository overall >= 70%.

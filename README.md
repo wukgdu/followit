@@ -4,30 +4,47 @@
 
 **Follow the path — traceroute, MTR & ping in pure Go.**
 
+[![Go 1.26+](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)](go.mod)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-success)](README.md#limitations-and-notes)
+
 `followit` is a pure-Go traceroute, MTR and ICMP ping tool, provided both as an
 embeddable Go library and as a CLI with a terminal UI (Bubble Tea v2). It sends
 and receives ICMP, UDP and TCP probes directly through raw sockets — it never
 executes system `ping`, `traceroute`, `tracert` or `mtr` commands, and never
 makes third-party HTTP requests.
 
-- Library: multi-target, multi-TTL concurrent probing with shared raw ICMP
-  receivers and accurate per-probe reply demultiplexing.
-- Protocols: ICMP/ICMPv6 Echo, UDP, TCP; IPv4 and IPv6.
-- Modes: traceroute text (including live per-hop streaming via
-  `trace --stream` and interactive `trace --tui`), ICMP/ICMPv6 ping, MTR
-  report, MTR streaming snapshots, and an interactive single-target MTR TUI.
-- Privacy-first: no ASN/GeoIP/WHOIS enrichment, no telemetry, no update checks.
-  Reverse DNS is the only optional lookup and is **off by default**.
-- Platforms: Linux is the primary, fully tested platform, including CI
-  loopback/2-hop netns integration; macOS is supported and its CI loopback
-  ICMP/UDP/TCP/MTR integration tests pass (needs sudo); Windows 10+ builds and
-  passes unit tests plus CI real-socket tests for loopback ICMP/TCP. Linux and
-  Windows also have opt-in external-target full-path Trace/MTR tests
-  (ICMP/UDP/TCP, default target `1.1.1.1`), but they skip automatically on
-  GitHub-hosted runners because inbound ICMP is blocked there; run them locally
-  or on a self-hosted runner. UDP loopback remains a known Windows loopback
-  skip, and full platform parity is still experimental. Windows 7/8 are not
-  supported by the required Go 1.26+ toolchain.
+## Highlights
+
+- **One binary for trace, ping and MTR**: classic traceroute output, live
+  per-hop streaming, ICMP/ICMPv6 ping, MTR reports and streams, plus interactive
+  full-screen TUIs for both trace and MTR.
+- **Pure Go, no external commands**: direct raw-socket probing with no
+  `ping`/`traceroute`/`tracert`/`mtr` shell-outs and no cgo.
+- **ICMP, UDP and TCP over IPv4 and IPv6**: choose the probe protocol with `-p`,
+  force a family with `-4`/`-6`, and trace or monitor multiple targets in one
+  command.
+- **Fast concurrent probing, accurate matching**: shared raw ICMP receivers,
+  concurrent multi-target/multi-TTL probing, and protocol-specific per-probe
+  demultiplexing for ICMP, UDP and TCP (or use `--sequential` for classic
+  hop-by-hop probing).
+- **Live streaming and automation-friendly CLI**: `trace --stream` and
+  `mtr --stream` emit results as hops or cycles complete, strict flag validation
+  catches invalid values, and `0`/`1`/`2` exit codes make scripts predictable.
+- **Interactive TUIs built in**: `trace --tui` and `followit mtr` show live
+  tables, responder details, pause/reset controls and optional rDNS toggling
+  (Bubble Tea v2).
+- **Embeddable Go library**: `Trace`, `TraceStream`, `TraceStreamReliable`,
+  `Ping`, `MTR`, `MTRStream`, `MTRMonitor` and text formatters. Core packages
+  depend only on the standard library plus `golang.org/x/net` and
+  `golang.org/x/sys`.
+- **Privacy-first**: no telemetry, no update checks, no config files and no
+  third-party HTTP requests; reverse DNS stays off unless `--rdns`/`ResolveRDNS`
+  is enabled.
+- **Cross-platform**: Linux is the primary tested platform, macOS is supported
+  with `sudo`, and Windows 10+ builds with loopback/CI coverage (Windows support
+  remains experimental in places; see the platform matrix below). Windows 7/8
+  are not supported by the required Go 1.26+ toolchain.
 
 ## Installation
 
@@ -74,15 +91,15 @@ go build -o followit ./cmd/followit
   `sudo followit ...` fails with `command not found`. Either invoke it with an
   absolute path:
   ```bash
-  sudo /path/to/followit 1.1.1.1
+  sudo /path/to/followit 8.8.8.8
   # or from the directory containing the binary:
-  sudo ./followit 1.1.1.1
+  sudo ./followit 8.8.8.8
   ```
   or create a symlink in a directory that `sudo` trusts (for example
   `/usr/local/bin`; check `sudo grep -E '^[[:space:]]*Defaults.*secure_path' /etc/sudoers /etc/sudoers.d/* 2>/dev/null` or `sudo visudo`):
   ```bash
   sudo ln -s /path/to/followit /usr/local/bin/followit
-  sudo followit 1.1.1.1
+  sudo followit 8.8.8.8
   ```
 - **macOS**: run with `sudo`.
 - **Windows 10+**: run from an elevated (Administrator) terminal (Windows 7/8
@@ -101,12 +118,12 @@ with `-`; a flag placed after a target is reported as a usage error (exit code
 ```bash
 # ICMP ping (runs until interrupted by default; -c limits requests)
 sudo followit ping www.baidu.com
-sudo followit ping -c 4 -i 1s 1.1.1.1
+sudo followit ping -c 4 -i 1s 8.8.8.8
 
 # Traceroute (default ICMP; "trace" subcommand optional)
-sudo followit 1.1.1.1
+sudo followit 8.8.8.8
 sudo followit trace example.com 8.8.8.8
-sudo followit trace -p udp 8.8.8.8 1.1.1.1
+sudo followit trace -p udp 8.8.8.8 8.8.4.4
 sudo followit trace -p tcp --port 443 example.com
 sudo followit trace -6 2606:4700:4700::1111
 sudo followit trace --sequential -m 20 example.com
@@ -114,19 +131,19 @@ sudo followit trace --stream www.baidu.com  # print each hop as it completes
 sudo followit trace --tui www.baidu.com     # interactive full-screen trace TUI
 
 # MTR: on a TTY with a single target, the Bubble Tea v2 TUI starts by default
-sudo followit mtr 1.1.1.1
+sudo followit mtr 8.8.8.8
 
 # MTR report mode (cycle count defaults to 10 when -c is not given)
-sudo followit mtr --report -c 10 1.1.1.1 8.8.8.8
+sudo followit mtr --report -c 10 8.8.8.8 8.8.4.4
 
 # MTR text stream (one report per cycle; single target; cycles default 0 = continuous)
-sudo followit mtr --stream -c 5 1.1.1.1
+sudo followit mtr --stream -c 5 8.8.8.8
 
 # Enable reverse DNS (default off; no DNS reverse lookup is made without this)
 sudo followit --rdns example.com
 
 # Force TUI (single target, requires TTY), version/help
-sudo followit mtr --tui 1.1.1.1
+sudo followit mtr --tui 8.8.8.8
 followit version
 followit help mtr
 ```
@@ -326,7 +343,7 @@ implementation lives under `internal/`.
 ### Traceroute
 
 ```go
-results, err := followit.Trace(ctx, []string{"1.1.1.1", "example.com"}, followit.Options{
+results, err := followit.Trace(ctx, []string{"8.8.8.8", "example.com"}, followit.Options{
     Protocol:  followit.ProtocolICMP, // default
     IPVersion: followit.IPAny,        // prefers IPv4 when both exist
     MaxHops:   30,
@@ -368,7 +385,7 @@ hops in ascending TTL order, and formats each hop with `FormatTraceHop`. A
 complete runnable example is in `examples/stream/main.go`:
 
 ```go
-ch, err := followit.TraceStreamReliable(ctx, []string{"1.1.1.1"}, followit.Options{})
+ch, err := followit.TraceStreamReliable(ctx, []string{"8.8.8.8"}, followit.Options{})
 if err != nil {
     return err
 }
@@ -389,7 +406,7 @@ for ev := range ch {
 ### Ping
 
 ```go
-res, err := followit.Ping(ctx, "1.1.1.1", followit.PingOptions{
+res, err := followit.Ping(ctx, "8.8.8.8", followit.PingOptions{
     Count:       4,                // 0 = run until ctx is canceled
     Interval:    time.Second,      // default 1s; minimum 1ms
     Timeout:     3 * time.Second,
@@ -419,13 +436,13 @@ cap. A complete runnable example is in `examples/ping/main.go`.
 ### MTR
 
 ```go
-reports, err := followit.MTR(ctx, []string{"1.1.1.1"}, followit.MTROptions{
+reports, err := followit.MTR(ctx, []string{"8.8.8.8"}, followit.MTROptions{
     Cycles:   10,
     Interval: time.Second,
     Options:  followit.Options{Protocol: followit.ProtocolICMP},
 })
 
-ch, err := followit.MTRStream(ctx, "1.1.1.1", followit.MTROptions{
+ch, err := followit.MTRStream(ctx, "8.8.8.8", followit.MTROptions{
     Interval: time.Second, // Cycles 0 = until ctx is canceled
 })
 for snap := range ch {
@@ -698,7 +715,7 @@ script/tests skip with a clear message.
 `TestLinuxIntegrationRemotePath` (`integration_remote_linux_test.go`) reuses
 the shared full-path checks in `integration_remote_test.go`: multi-hop Trace
 and two-cycle MTR for ICMP/UDP/TCP, requiring an intermediate responder and
-the destination. The workflow sets `FOLLOWIT_LINUX_REMOTE_TARGET=1.1.1.1`, but
+the destination. The workflow sets `FOLLOWIT_LINUX_REMOTE_TARGET=8.8.8.8`, but
 the test skips on GitHub-hosted runners because they run on Azure VMs that
 block inbound ICMP, so external Trace/MTR cannot receive ICMP replies or
 errors ([GitHub-hosted runners documentation](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners)).
@@ -706,7 +723,7 @@ Run it on a self-hosted runner or local network with root/raw-socket
 privileges; it skips unless `FOLLOWIT_LINUX_REMOTE_TARGET` is set:
 
 ```bash
-sudo env "PATH=$PATH" FOLLOWIT_LINUX_REMOTE_TARGET=1.1.1.1 \
+sudo env "PATH=$PATH" FOLLOWIT_LINUX_REMOTE_TARGET=8.8.8.8 \
   go test -tags integration -v -count=1 -timeout 300s \
   -run '^TestLinuxIntegrationRemotePath$' .
 ```
@@ -743,7 +760,7 @@ It runs two steps under `-tags integration`:
    raw ICMP socket, so those subtests skip with an explicit message.
 2. **Full path (opt-in)**: `TestWindowsIntegrationRemotePath` runs multi-hop
    Trace and two-cycle MTR for ICMP, UDP and TCP against an external IP literal
-   supplied by `FOLLOWIT_WINDOWS_REMOTE_TARGET` (the workflow sets `1.1.1.1`).
+   supplied by `FOLLOWIT_WINDOWS_REMOTE_TARGET` (the workflow sets `8.8.8.8`).
    It checks that at least one intermediate responder and the destination are
    observed, but automatically skips on GitHub-hosted runners because inbound
    ICMP is blocked on Azure-hosted VMs ([docs](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners)).
@@ -752,7 +769,7 @@ It runs two steps under `-tags integration`:
 
 ```powershell
 go test -tags integration -v -count=1 -timeout 180s -run '^TestWindowsIntegration(Loopback|PingTTL|IPv6Loopback|ConcurrentSameTarget)$' .
-$env:FOLLOWIT_WINDOWS_REMOTE_TARGET = "1.1.1.1"
+$env:FOLLOWIT_WINDOWS_REMOTE_TARGET = "8.8.8.8"
 go test -tags integration -v -count=1 -timeout 300s -run '^TestWindowsIntegrationRemotePath$' .
 ```
 

@@ -4,21 +4,34 @@ All notable changes to followit are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- The English and Chinese READMEs now open with badges and a Highlights
+  section summarizing the CLI, TUI, library API, privacy, and cross-platform
+  support.
+
+### Changed
+
+- External full-path integration tests, CI workflow, test fixtures and README
+  examples now target `8.8.8.8`.
+
 ## [0.4.3] - 2026-12-19
 
 ### Added
 
 - Windows full-path network integration test
   (`TestWindowsIntegrationRemotePath`) and a dedicated CI Windows step. The
-  test runs multi-hop Trace and two-cycle MTR for ICMP/UDP/TCP against
-  `FOLLOWIT_WINDOWS_REMOTE_TARGET` (workflow default `1.1.1.1`), asserting an
-  intermediate responder and final destination are observed. UDP loopback tests
-  remain explicitly skipped due the known Windows loopback ICMP Port Unreachable
-  delivery limitation.
+  test runs multi-hop Trace and two-cycle MTR for ICMP/UDP/TCP against an
+  external target supplied by `FOLLOWIT_WINDOWS_REMOTE_TARGET` (set in the
+  workflow), asserting an intermediate responder and final destination are
+  observed. UDP loopback tests remain explicitly skipped due the known Windows
+  loopback ICMP Port Unreachable delivery limitation.
 - Linux full-path network control test (`TestLinuxIntegrationRemotePath`) using
   the same shared Trace/MTR assertions as the Windows remote test, enabled in
-  the Linux integration CI job with `FOLLOWIT_LINUX_REMOTE_TARGET=1.1.1.1`; it
-  skips locally unless the environment variable is set.
+  the Linux integration CI job with `FOLLOWIT_LINUX_REMOTE_TARGET` (set in the
+  workflow); it skips locally unless the environment variable is set.
 - Both external full-path tests automatically skip on GitHub-hosted runners:
   GitHub documents that Azure VMs hosting Windows runners (and Linux runners not
   using multi-cloud compute) block inbound ICMP, so ping/traceroute cannot

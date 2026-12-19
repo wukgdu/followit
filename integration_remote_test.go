@@ -65,7 +65,7 @@ func runRemotePathIntegration(t *testing.T, envName string) {
 	t.Logf("platform=%s/%s target=%s", runtime.GOOS, runtime.GOARCH, target)
 	const (
 		udpPort = 33434 // closed/unassigned UDP port for Port Unreachable destination detection
-		tcpPort = 443   // stable remote TCP service (e.g. 1.1.1.1:443)
+		tcpPort = 443   // stable remote TCP service (e.g. 8.8.8.8:443)
 	)
 	cases := []struct {
 		proto followit.Protocol

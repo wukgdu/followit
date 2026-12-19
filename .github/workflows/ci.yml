@@ -60,7 +60,7 @@ jobs:
       - name: Windows full-path network integration (skips on GitHub-hosted runners)
         shell: pwsh
         env:
-          FOLLOWIT_WINDOWS_REMOTE_TARGET: 1.1.1.1
+          FOLLOWIT_WINDOWS_REMOTE_TARGET: 8.8.8.8
         run: go test -tags integration -v -count=1 -timeout 300s -run '^TestWindowsIntegrationRemotePath$' .
 
   cross-compile:
@@ -97,7 +97,7 @@ jobs:
         run: sudo env "PATH=$PATH" bash "$PWD/scripts/integration.sh"
       - name: Linux full-path network integration (skips on GitHub-hosted runners)
         env:
-          FOLLOWIT_LINUX_REMOTE_TARGET: 1.1.1.1
+          FOLLOWIT_LINUX_REMOTE_TARGET: 8.8.8.8
         run: |
           # sudo resets the environment; forward runner detection variables so
           # the test can skip on GitHub-hosted runners.

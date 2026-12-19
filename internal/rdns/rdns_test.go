@@ -35,8 +35,8 @@ func TestLookupCacheAndNegativeCache(t *testing.T) {
 		Now:         clk.now,
 		Lookup: func(ctx context.Context, addr string) ([]string, error) {
 			calls.Add(1)
-			if addr == "1.1.1.1" {
-				return []string{"one.one.one.one."}, nil
+			if addr == "8.8.8.8" {
+				return []string{"dns.google."}, nil
 			}
 			return nil, errors.New("no ptr")
 		},
@@ -44,10 +44,10 @@ func TestLookupCacheAndNegativeCache(t *testing.T) {
 	if got := r.Lookup(context.Background(), ""); got != "" {
 		t.Fatalf("empty addr = %q", got)
 	}
-	if got := r.Lookup(context.Background(), "1.1.1.1"); got != "one.one.one.one" {
+	if got := r.Lookup(context.Background(), "8.8.8.8"); got != "dns.google" {
 		t.Fatalf("lookup = %q", got)
 	}
-	if got := r.Lookup(context.Background(), "1.1.1.1"); got != "one.one.one.one" {
+	if got := r.Lookup(context.Background(), "8.8.8.8"); got != "dns.google" {
 		t.Fatalf("cached lookup = %q", got)
 	}
 	if calls.Load() != 1 {
@@ -70,7 +70,7 @@ func TestLookupCacheAndNegativeCache(t *testing.T) {
 	}
 	// Positive cache expires after TTL too.
 	clk.advance(time.Minute)
-	_ = r.Lookup(context.Background(), "1.1.1.1")
+	_ = r.Lookup(context.Background(), "8.8.8.8")
 	if calls.Load() != 4 {
 		t.Fatalf("calls after positive expiry = %d, want 4", calls.Load())
 	}

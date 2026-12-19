@@ -116,7 +116,7 @@ func TestICMPMatchEchoReplyAndErrors(t *testing.T) {
 	clk := &fakeClock{t: time.Unix(3000, 0)}
 	e := newTestEngine(t, clk)
 	defer e.Close()
-	target := mustIP(t, "1.1.1.1")
+	target := mustIP(t, "8.8.8.8")
 	router := mustIP(t, "10.0.0.1")
 
 	p, err := e.RegisterICMP(target, FamilyV4)
@@ -521,7 +521,7 @@ func TestSendICMPValidationAndLimits(t *testing.T) {
 	clk := &fakeClock{t: time.Unix(8000, 0)}
 	e := newTestEngine(t, clk)
 	defer e.Close()
-	target := mustIP(t, "1.1.1.1")
+	target := mustIP(t, "8.8.8.8")
 	p, _ := e.RegisterICMP(target, FamilyV4)
 	if err := e.SendICMP(p, 1, 7); !errors.Is(err, errBadPayload) {
 		t.Fatalf("payload error = %v", err)
@@ -538,7 +538,7 @@ func TestICMPSeqExhaustionAndInFlightUnique(t *testing.T) {
 	clk := &fakeClock{t: time.Unix(9000, 0)}
 	e := newTestEngine(t, clk)
 	defer e.Close()
-	target := mustIP(t, "1.1.1.1")
+	target := mustIP(t, "8.8.8.8")
 	// Allocate and release many probes; sequence numbers advance monotonically.
 	var prev uint16
 	for i := 0; i < 16; i++ {
@@ -577,7 +577,7 @@ func TestEngineExplicitLowUDPPortAndInvalidPort(t *testing.T) {
 	}
 	e.sockets[FamilyV4] = &rawSocket{family: FamilyV4}
 	defer e.Close()
-	target := mustIP(t, "1.1.1.1")
+	target := mustIP(t, "8.8.8.8")
 	p, err := e.RegisterUDP(target, FamilyV4)
 	if err != nil {
 		t.Fatal(err)
@@ -649,7 +649,7 @@ func TestEchoTokenRandomizedPerEngine(t *testing.T) {
 
 func TestICMPKeyRandomizedStartMonotonicAndWrap(t *testing.T) {
 	clk := &fakeClock{t: time.Unix(9900, 0)}
-	target := mustIP(t, "1.1.1.1")
+	target := mustIP(t, "8.8.8.8")
 	e1 := newTestEngine(t, clk)
 	defer e1.Close()
 	e2 := newTestEngine(t, clk)

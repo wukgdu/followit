@@ -19,7 +19,7 @@ func TestHandleICMPWithTTLPropagatesToNotification(t *testing.T) {
 	e := newTestEngine(t, clk)
 	defer e.Close()
 
-	target4 := mustIP(t, "1.1.1.1")
+	target4 := mustIP(t, "8.8.8.8")
 	p4, err := e.RegisterICMP(target4, FamilyV4)
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +53,7 @@ func TestReadLoopPropagatesTTL(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer eng.Close()
-	target := mustIP(t, "1.1.1.1")
+	target := mustIP(t, "8.8.8.8")
 	p, err := eng.RegisterICMP(target, FamilyV4)
 	if err != nil {
 		t.Fatal(err)

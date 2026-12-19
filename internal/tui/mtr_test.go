@@ -27,9 +27,9 @@ func isQuitCmd(cmd tea.Cmd) bool {
 }
 
 func sampleReport() *followit.MTRReport {
-	addr := append([]byte(nil), 1, 1, 1, 1)
+	addr := append([]byte(nil), 8, 8, 8, 8)
 	return &followit.MTRReport{
-		Target:   "one.one.one.one",
+		Target:   "dns.google",
 		Addr:     addr,
 		Protocol: followit.ProtocolICMP,
 		Cycles:   2,
@@ -44,9 +44,9 @@ func sampleReport() *followit.MTRReport {
 }
 
 func ecmpReport() *followit.MTRReport {
-	addr := append([]byte(nil), 1, 1, 1, 1)
+	addr := append([]byte(nil), 8, 8, 8, 8)
 	return &followit.MTRReport{
-		Target:   "one.one.one.one",
+		Target:   "dns.google",
 		Addr:     addr,
 		Protocol: followit.ProtocolICMP,
 		Cycles:   1,
@@ -71,7 +71,7 @@ func ecmpReport() *followit.MTRReport {
 
 func newTestModel(rdns bool) (*model, chan *followit.MTRSnapshot, *int32, *int32, *int32) {
 	snaps := make(chan *followit.MTRSnapshot, 4)
-	m := newModel("one.one.one.one", rdns, snaps)
+	m := newModel("dns.google", rdns, snaps)
 	var pauses, resumes, resets int32
 	m.onPause = func() { atomic.AddInt32(&pauses, 1) }
 	m.onResume = func() { atomic.AddInt32(&resumes, 1) }
@@ -81,14 +81,14 @@ func newTestModel(rdns bool) (*model, chan *followit.MTRSnapshot, *int32, *int32
 
 func TestModelSnapshotsKeysAndHostnameToggle(t *testing.T) {
 	m, snaps, pauses, resumes, resets := newTestModel(true)
-	if !strings.Contains(m.titleLine(), "one.one.one.one") || !strings.Contains(m.titleLine(), "running") {
+	if !strings.Contains(m.titleLine(), "dns.google") || !strings.Contains(m.titleLine(), "running") {
 		t.Fatalf("initial title = %q", m.titleLine())
 	}
 	if !strings.Contains(m.viewString(), "Waiting for first cycle") {
 		t.Fatalf("initial view = %q", m.viewString())
 	}
 	cmd := waitForSnapshot(snaps, m.stop)
-	snaps <- &followit.MTRSnapshot{Target: "one.one.one.one", Cycle: 1, Report: sampleReport()}
+	snaps <- &followit.MTRSnapshot{Target: "dns.google", Cycle: 1, Report: sampleReport()}
 	msg := cmd()
 	snapMsg, ok := msg.(snapshotMsg)
 	if !ok || snapMsg.snap == nil {
@@ -102,7 +102,7 @@ func TestModelSnapshotsKeysAndHostnameToggle(t *testing.T) {
 		t.Fatalf("state after snapshot: cycle=%d title=%q", m.cycle, m.titleLine())
 	}
 	view := m.viewString()
-	if !strings.Contains(view, "router.example") || !strings.Contains(view, "Loss%") || !strings.Contains(view, "1.1.1.1") {
+	if !strings.Contains(view, "router.example") || !strings.Contains(view, "Loss%") || !strings.Contains(view, "8.8.8.8") {
 		t.Fatalf("view missing table content:\n%s", view)
 	}
 	// n toggles between hostname and IP when rDNS is enabled.
@@ -392,7 +392,7 @@ func TestModelECMPSelectionAndDetail(t *testing.T) {
 func TestTableViewportFollowsSelection(t *testing.T) {
 	report := &followit.MTRReport{
 		Target:   "example.com",
-		Addr:     []byte{1, 1, 1, 1},
+		Addr:     []byte{8, 8, 8, 8},
 		Protocol: followit.ProtocolICMP,
 		Cycles:   1,
 		Hops:     make([]followit.HopStats, 20),

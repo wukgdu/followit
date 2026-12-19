@@ -6,11 +6,39 @@
 
 **Follow the path — 纯 Go 实现的 traceroute、MTR 与 ping 工具。**
 
+[![Go 1.26+](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)](go.mod)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-success)](README.md#limitations-and-notes)
+
 `followit` 既是可嵌入的 Go 库，也是带终端 TUI（Bubble Tea v2）的 CLI。
 它直接通过 raw socket 发送和接收 ICMP、UDP、TCP 探测包，不调用系统
 `ping`/`traceroute`/`mtr`，默认也不发起任何第三方网络请求。
 
-## 特性
+## 亮点
+
+- **一个二进制搞定 trace、ping 和 MTR**：经典 traceroute 输出、逐跳实时
+  streaming、ICMP/ICMPv6 ping、MTR report/stream，以及 trace 和 MTR 的全屏
+  交互 TUI。
+- **纯 Go 实现，不依赖外部命令**：直接走 raw socket，不调用系统
+  `ping`/`traceroute`/`tracert`/`mtr`，无 cgo。
+- **ICMP、UDP、TCP 与 IPv4/IPv6 全覆盖**：`-p` 选协议、`-4`/`-6` 指定地址族，
+  一条命令可同时探测多个目标。
+- **并发探测，精确归属回包**：共享 raw ICMP 接收器，支持多目标/多 TTL 并发，
+  按协议精确匹配每个 probe；需要传统逐跳顺序模式时可用 `--sequential`。
+- **实时流式输出，对脚本友好**：`trace --stream` 和 `mtr --stream` 在每跳或
+  每轮完成时立即输出；严格参数校验与 `0`/`1`/`2` 退出码方便自动化。
+- **内置交互 TUI**：`trace --tui` 和 `followit mtr` 提供实时表格、响应者详情、
+  暂停/重置以及可选 rDNS 切换（Bubble Tea v2）。
+- **可嵌入的 Go 库**：`Trace`、`TraceStream`、`TraceStreamReliable`、`Ping`、
+  `MTR`、`MTRStream`、`MTRMonitor` 与文本格式化函数；核心包仅依赖标准库、
+  `golang.org/x/net` 和 `golang.org/x/sys`。
+- **隐私优先**：无遥测、无更新检查、无配置文件、不发起第三方 HTTP 请求；
+  默认关闭反向 DNS，只有显式传入 `--rdns`/`ResolveRDNS` 才查询。
+- **跨平台**：Linux 为主力完整测试平台，macOS 需 `sudo`，Windows 10+ 可构建并
+  有 loopback/CI 覆盖（部分行为仍属实验性，见平台支持矩阵）；项目要求的
+  Go 1.26+ 工具链不支持 Windows 7/8。
+
+## 特性细节
 
 - 公开根包 `github.com/wukgdu/followit`：`Trace`、`TraceStream`、
   `TraceStreamReliable`、`Ping`、`MTR`、`MTRStream`、`MTRMonitor`、
@@ -150,20 +178,20 @@ v1 仅使用 raw ICMP socket：
   压缩包解压目录或本地编译目录），直接运行 `followit ...` 可以，但
   `sudo followit ...` 可能报 `command not found`。可以改用绝对路径：
   ```bash
-  sudo /path/to/followit 1.1.1.1
+  sudo /path/to/followit 8.8.8.8
   # 或者在二进制所在目录下：
-  sudo ./followit 1.1.1.1
+  sudo ./followit 8.8.8.8
   ```
   或者把它软链接到 `sudo` 信任的目录（例如 `/usr/local/bin`；可通过
   `sudo grep -E '^[[:space:]]*Defaults.*secure_path' /etc/sudoers /etc/sudoers.d/* 2>/dev/null`
   或 `sudo visudo` 查看）：
   ```bash
   sudo ln -s /path/to/followit /usr/local/bin/followit
-  sudo followit 1.1.1.1
+  sudo followit 8.8.8.8
   ```
 - macOS：`sudo`（CI loopback 真实 socket 集成测试已通过）
 - Windows 10 及以上：管理员终端（实验性：CI loopback ICMP/TCP 已通过；Windows
-  job 还包含外部目标 `1.1.1.1` 的完整路径步骤，但在 GitHub 托管 runner 上会
+  job 还包含外部目标 `8.8.8.8` 的完整路径步骤，但在 GitHub 托管 runner 上会
   自动 skip，因为 Azure 虚拟机阻断入站 ICMP。UDP loopback 仍因本地生成的
   ICMP Port Unreachable 未投递到 raw ICMP socket 而跳过；项目要求的 Go 1.26+
   工具链不支持 Windows 7/8）
@@ -183,17 +211,17 @@ Azure 虚拟机会阻断入站 ICMP，因此会自动 skip，可在本地或 sel
 
 ```bash
 sudo followit ping -c 4 www.baidu.com       # ICMP ping，4 次
-sudo followit ping -c 4 -i 1s 1.1.1.1
-sudo followit ping -c 4 --max-in-flight 8 1.1.1.1
-sudo followit 1.1.1.1
-sudo followit trace -p udp 8.8.8.8 1.1.1.1
+sudo followit ping -c 4 -i 1s 8.8.8.8
+sudo followit ping -c 4 --max-in-flight 8 8.8.8.8
+sudo followit 8.8.8.8
+sudo followit trace -p udp 8.8.8.8 8.8.4.4
 sudo followit trace -p tcp --port 443 example.com
 sudo followit trace -6 2606:4700:4700::1111
 sudo followit trace --stream www.baidu.com   # 按 TTL 顺序每跳输出一行
 sudo followit trace --tui www.baidu.com      # 全屏交互式 trace TUI
-sudo followit mtr 1.1.1.1                    # TTY 单目标默认进入 TUI
-sudo followit mtr --report -c 10 1.1.1.1 8.8.8.8
-sudo followit mtr --stream -c 5 1.1.1.1
+sudo followit mtr 8.8.8.8                    # TTY 单目标默认进入 TUI
+sudo followit mtr --report -c 10 8.8.8.8 8.8.4.4
+sudo followit mtr --stream -c 5 8.8.8.8
 sudo followit --rdns example.com             # 开启反向 DNS
 ```
 
@@ -252,14 +280,14 @@ make goreleaser         # 使用 GoReleaser 发布，产物在 dist/
 `TestLinuxIntegrationRemotePath`（`integration_remote_linux_test.go`）复用
 `integration_remote_test.go` 的完整路径断言：对 ICMP/UDP/TCP 运行多跳 Trace
 和 2-cycle MTR，要求出现中间响应跳并到达目标。workflow 会设置外部目标
-`FOLLOWIT_LINUX_REMOTE_TARGET=1.1.1.1`，但测试在 GitHub 托管 runner 上会自动
+`FOLLOWIT_LINUX_REMOTE_TARGET=8.8.8.8`，但测试在 GitHub 托管 runner 上会自动
 skip，因为其 Azure 虚拟机阻断入站 ICMP，外部 Trace/MTR 收不到 ICMP 回包/错误
 （见 [GitHub-hosted runners 文档](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners)）。
 可在本地或 self-hosted runner 上用 root/raw socket 权限运行；未设置环境变量时
 自动 skip：
 
 ```bash
-sudo env "PATH=$PATH" FOLLOWIT_LINUX_REMOTE_TARGET=1.1.1.1 \
+sudo env "PATH=$PATH" FOLLOWIT_LINUX_REMOTE_TARGET=8.8.8.8 \
   go test -tags integration -v -count=1 -timeout 300s \
   -run '^TestLinuxIntegrationRemotePath$' .
 ```
@@ -287,7 +315,7 @@ Windows 真实 socket 集成测试位于 `integration_windows_test.go`（构建�
    但该 loopback 场景下本地生成的 ICMP Port Unreachable 未投递到 raw ICMP
    socket，因此 UDP loopback 子测试带明确信息 skip。
 2. **完整路径（opt-in）**：`TestWindowsIntegrationRemotePath` 通过环境变量
-   `FOLLOWIT_WINDOWS_REMOTE_TARGET`（workflow 设置为 `1.1.1.1`）指定外部 IP，
+   `FOLLOWIT_WINDOWS_REMOTE_TARGET`（workflow 设置为 `8.8.8.8`）指定外部 IP，
    对 ICMP/UDP/TCP 运行多跳 Trace 和 2-cycle MTR，检查至少一个中间响应跳以及
    目标可达。该测试在 GitHub 托管 runner 上会自动 skip，因为 Azure 虚拟机阻断
    入站 ICMP（见 [文档](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners)）。
@@ -296,6 +324,6 @@ Windows 真实 socket 集成测试位于 `integration_windows_test.go`（构建�
 
 ```powershell
 go test -tags integration -v -count=1 -timeout 180s -run '^TestWindowsIntegration(Loopback|PingTTL|IPv6Loopback|ConcurrentSameTarget)$' .
-$env:FOLLOWIT_WINDOWS_REMOTE_TARGET = "1.1.1.1"
+$env:FOLLOWIT_WINDOWS_REMOTE_TARGET = "8.8.8.8"
 go test -tags integration -v -count=1 -timeout 300s -run '^TestWindowsIntegrationRemotePath$' .
 ```

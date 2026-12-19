@@ -57,7 +57,7 @@ func TestConvertMTRReportDeepCopyAndHostnames(t *testing.T) {
 		t.Fatalf("hostnames not copied: %+v", pub2.Hops[0])
 	}
 	// nil Hostnames source entries are skipped.
-	rep2 := mtr.Report{Hops: []mtr.HopStats{{TTL: 1, Hosts: []string{"1.1.1.1"}, Hostnames: map[string]string{"1.1.1.1": ""}}}}
+	rep2 := mtr.Report{Hops: []mtr.HopStats{{TTL: 1, Hosts: []string{"8.8.8.8"}, Hostnames: map[string]string{"8.8.8.8": ""}}}}
 	pub3 := convertMTRReport(rep2, "t", nil, ProtocolICMP, nil)
 	if len(pub3.Hops[0].Hostnames) != 0 {
 		t.Fatalf("empty hostname should be skipped: %+v", pub3.Hops[0].Hostnames)
@@ -66,11 +66,11 @@ func TestConvertMTRReportDeepCopyAndHostnames(t *testing.T) {
 
 func TestCollectHostsAndErrorReport(t *testing.T) {
 	rep := mtr.Report{Hops: []mtr.HopStats{
-		{TTL: 1, Hosts: []string{"1.1.1.1", "2.2.2.2"}},
+		{TTL: 1, Hosts: []string{"8.8.8.8", "2.2.2.2"}},
 		{TTL: 2, Hosts: []string{"2.2.2.2", "3.3.3.3"}},
 	}}
 	hosts := collectHosts(rep)
-	if len(hosts) != 3 || hosts[0] != "1.1.1.1" || hosts[1] != "2.2.2.2" || hosts[2] != "3.3.3.3" {
+	if len(hosts) != 3 || hosts[0] != "8.8.8.8" || hosts[1] != "2.2.2.2" || hosts[2] != "3.3.3.3" {
 		t.Fatalf("collectHosts = %v", hosts)
 	}
 	if got := collectHosts(mtr.Report{}); len(got) != 0 {

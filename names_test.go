@@ -28,11 +28,11 @@ func TestNameResolverDisabled(t *testing.T) {
 	if n.Enabled() {
 		t.Fatal("disabled resolver should not be enabled")
 	}
-	if got := n.Trigger(net.ParseIP("1.1.1.1")); got != "" {
+	if got := n.Trigger(net.ParseIP("8.8.8.8")); got != "" {
 		t.Fatalf("disabled Trigger = %q", got)
 	}
-	n.WaitFor(context.Background(), []string{"1.1.1.1"})
-	if n.Name(net.ParseIP("1.1.1.1")) != "" || n.NameString("1.1.1.1") != "" {
+	n.WaitFor(context.Background(), []string{"8.8.8.8"})
+	if n.Name(net.ParseIP("8.8.8.8")) != "" || n.NameString("8.8.8.8") != "" {
 		t.Fatal("disabled Name should be empty")
 	}
 	if hostKey(nil) != "" || hostKey(net.IP{1, 2}) != "" {
@@ -57,14 +57,14 @@ func TestNameResolverAsyncCacheAndWait(t *testing.T) {
 		default:
 		}
 		<-release
-		if addr == "1.1.1.1" {
-			return []string{"one.one.example."}, nil
+		if addr == "8.8.8.8" {
+			return []string{"dns.google.example."}, nil
 		}
 		return nil, context.DeadlineExceeded
 	}
 	n := newTestNames(context.Background(), lookup, time.Second)
 	defer n.Close()
-	ip := net.ParseIP("1.1.1.1")
+	ip := net.ParseIP("8.8.8.8")
 	// Trigger itself must return immediately, without waiting for DNS.
 	start := time.Now()
 	if got := n.Trigger(ip); got != "" {
@@ -83,19 +83,19 @@ func TestNameResolverAsyncCacheAndWait(t *testing.T) {
 	// Canceled wait returns promptly.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	n.WaitFor(ctx, []string{"1.1.1.1"})
+	n.WaitFor(ctx, []string{"8.8.8.8"})
 	close(release)
-	n.WaitFor(context.Background(), []string{"1.1.1.1", "1.1.1.1"})
+	n.WaitFor(context.Background(), []string{"8.8.8.8", "8.8.8.8"})
 	if calls.Load() != 1 {
 		t.Fatalf("lookup calls = %d, want 1", calls.Load())
 	}
-	if got := n.Name(ip); got != "one.one.example" {
+	if got := n.Name(ip); got != "dns.google.example" {
 		t.Fatalf("Name = %q", got)
 	}
-	if got := n.NameString("1.1.1.1"); got != "one.one.example" {
+	if got := n.NameString("8.8.8.8"); got != "dns.google.example" {
 		t.Fatalf("NameString = %q", got)
 	}
-	if got := n.Trigger(ip); got != "one.one.example" {
+	if got := n.Trigger(ip); got != "dns.google.example" {
 		t.Fatalf("cached Trigger = %q", got)
 	}
 	if got := n.Name(net.ParseIP("2.2.2.2")); got != "" {

@@ -455,7 +455,7 @@ func TestReadLoopTimeoutAndFatalError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target := mustIP(t, "1.1.1.1")
+	target := mustIP(t, "8.8.8.8")
 	p, err := eng.RegisterICMP(target, FamilyV4)
 	if err != nil {
 		t.Fatal(err)
@@ -507,7 +507,7 @@ func TestReadLoopRetriesTransientError(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer eng.Close()
-	target := mustIP(t, "1.1.1.1")
+	target := mustIP(t, "8.8.8.8")
 	p, err := eng.RegisterICMP(target, FamilyV4)
 	if err != nil {
 		t.Fatal(err)
@@ -540,7 +540,7 @@ func TestReadLoopRetryExhaustionFailsFamily(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer eng.Close()
-	target := mustIP(t, "1.1.1.1")
+	target := mustIP(t, "8.8.8.8")
 	p, err := eng.RegisterICMP(target, FamilyV4)
 	if err != nil {
 		t.Fatal(err)

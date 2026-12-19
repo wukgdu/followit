@@ -42,63 +42,63 @@ func TestRunMetaCommands(t *testing.T) {
 		{"mtr unknown flag", []string{"mtr", "--nope"}, 2, nil, []string{"flag provided but not defined"}},
 		{"ping missing target", []string{"ping", "-c", "1"}, 2, nil, []string{"missing target"}},
 		{"ping multi target", []string{"ping", "a", "b"}, 2, nil, []string{"single target only"}},
-		{"ping flags after target", []string{"ping", "1.1.1.1", "-c", "1"}, 2, nil, []string{"flags must precede targets"}},
-		{"ping invalid ipv4+ipv6", []string{"ping", "-4", "-6", "1.1.1.1"}, 2, nil, []string{"mutually exclusive"}},
-		{"ping negative count", []string{"ping", "-c", "-1", "1.1.1.1"}, 2, nil, []string{"count must not be negative"}},
-		{"ping negative interval", []string{"ping", "-i", "-1s", "1.1.1.1"}, 2, nil, []string{"interval must not be negative"}},
-		{"ping interval too small", []string{"ping", "-i", "500us", "1.1.1.1"}, 2, nil, []string{"interval must be at least 1ms"}},
-		{"ping interval zero", []string{"ping", "-i", "0s", "1.1.1.1"}, 2, nil, []string{"interval must be at least 1ms"}},
-		{"ping negative timeout", []string{"ping", "-w", "-1s", "1.1.1.1"}, 2, nil, []string{"timeout must not be negative"}},
-		{"ping timeout zero", []string{"ping", "-w", "0s", "1.1.1.1"}, 2, nil, []string{"timeout must be greater than 0"}},
-		{"ping max in flight zero", []string{"ping", "--max-in-flight", "0", "1.1.1.1"}, 2, nil, []string{"max in-flight must be at least 1"}},
-		{"ping high rate needs yes non-interactive", []string{"ping", "-i", "1ms", "1.1.1.1"}, 2, nil, []string{"require --yes"}},
-		{"ping invalid payload", []string{"ping", "--payload-size", "4", "1.1.1.1"}, 2, nil, []string{"payload size"}},
-		{"ping zero payload", []string{"ping", "--payload-size", "0", "1.1.1.1"}, 2, nil, []string{"payload size"}},
-		{"ping bad source", []string{"ping", "--source", "not-ip", "1.1.1.1"}, 2, nil, []string{"invalid source"}},
+		{"ping flags after target", []string{"ping", "8.8.8.8", "-c", "1"}, 2, nil, []string{"flags must precede targets"}},
+		{"ping invalid ipv4+ipv6", []string{"ping", "-4", "-6", "8.8.8.8"}, 2, nil, []string{"mutually exclusive"}},
+		{"ping negative count", []string{"ping", "-c", "-1", "8.8.8.8"}, 2, nil, []string{"count must not be negative"}},
+		{"ping negative interval", []string{"ping", "-i", "-1s", "8.8.8.8"}, 2, nil, []string{"interval must not be negative"}},
+		{"ping interval too small", []string{"ping", "-i", "500us", "8.8.8.8"}, 2, nil, []string{"interval must be at least 1ms"}},
+		{"ping interval zero", []string{"ping", "-i", "0s", "8.8.8.8"}, 2, nil, []string{"interval must be at least 1ms"}},
+		{"ping negative timeout", []string{"ping", "-w", "-1s", "8.8.8.8"}, 2, nil, []string{"timeout must not be negative"}},
+		{"ping timeout zero", []string{"ping", "-w", "0s", "8.8.8.8"}, 2, nil, []string{"timeout must be greater than 0"}},
+		{"ping max in flight zero", []string{"ping", "--max-in-flight", "0", "8.8.8.8"}, 2, nil, []string{"max in-flight must be at least 1"}},
+		{"ping high rate needs yes non-interactive", []string{"ping", "-i", "1ms", "8.8.8.8"}, 2, nil, []string{"require --yes"}},
+		{"ping invalid payload", []string{"ping", "--payload-size", "4", "8.8.8.8"}, 2, nil, []string{"payload size"}},
+		{"ping zero payload", []string{"ping", "--payload-size", "0", "8.8.8.8"}, 2, nil, []string{"payload size"}},
+		{"ping bad source", []string{"ping", "--source", "not-ip", "8.8.8.8"}, 2, nil, []string{"invalid source"}},
 		{"ping source mismatch", []string{"ping", "-6", "--source", "127.0.0.1", "::1"}, 2, nil, []string{"IPv4 source"}},
 		{"trace missing target", []string{"trace", "--rdns"}, 2, nil, []string{"missing target"}},
 		{"mtr missing target", []string{"mtr", "--report"}, 2, nil, []string{"missing target"}},
-		{"trace invalid protocol", []string{"trace", "-p", "sctp", "1.1.1.1"}, 2, nil, []string{"unknown protocol"}},
-		{"trace flags after target", []string{"1.1.1.1", "--rdns"}, 2, nil, []string{"flags must precede targets"}},
+		{"trace invalid protocol", []string{"trace", "-p", "sctp", "8.8.8.8"}, 2, nil, []string{"unknown protocol"}},
+		{"trace flags after target", []string{"8.8.8.8", "--rdns"}, 2, nil, []string{"flags must precede targets"}},
 		{"trace flags after multi targets", []string{"trace", "a", "b", "-4"}, 2, nil, []string{"flags must precede targets"}},
-		{"mtr flags after target", []string{"mtr", "1.1.1.1", "--report"}, 2, nil, []string{"flags must precede targets"}},
-		{"trace invalid ipv4+ipv6", []string{"trace", "-4", "-6", "1.1.1.1"}, 2, nil, []string{"mutually exclusive"}},
-		{"mtr invalid ipv4+ipv6", []string{"mtr", "-4", "-6", "1.1.1.1"}, 2, nil, []string{"mutually exclusive"}},
-		{"trace invalid payload", []string{"trace", "--payload-size", "4", "1.1.1.1"}, 2, nil, []string{"payload size"}},
-		{"trace zero payload", []string{"trace", "--payload-size", "0", "1.1.1.1"}, 2, nil, []string{"payload size"}},
-		{"trace port too large", []string{"trace", "-P", "70000", "1.1.1.1"}, 2, nil, []string{"port must be"}},
-		{"trace port negative", []string{"trace", "-P", "-1", "1.1.1.1"}, 2, nil, []string{"port must be between 1 and 65535"}},
-		{"trace port zero", []string{"trace", "-P", "0", "1.1.1.1"}, 2, nil, []string{"port must be between 1 and 65535"}},
-		{"trace first hop zero", []string{"trace", "-f", "0", "1.1.1.1"}, 2, nil, []string{"first hop must be at least 1"}},
-		{"trace first hop negative", []string{"trace", "-f", "-1", "1.1.1.1"}, 2, nil, []string{"first hop must be at least 1"}},
-		{"trace max hops negative", []string{"trace", "-m", "-5", "1.1.1.1"}, 2, nil, []string{"max hops must be between 1 and 255"}},
-		{"trace max hops zero", []string{"trace", "-m", "0", "1.1.1.1"}, 2, nil, []string{"max hops must be between 1 and 255"}},
-		{"trace max hops too large", []string{"trace", "-m", "300", "1.1.1.1"}, 2, nil, []string{"max hops"}},
-		{"trace queries negative", []string{"trace", "-q", "-1", "1.1.1.1"}, 2, nil, []string{"queries must be at least 1"}},
-		{"trace queries zero", []string{"trace", "-q", "0", "1.1.1.1"}, 2, nil, []string{"queries must be at least 1"}},
-		{"trace parallel negative", []string{"trace", "--parallel", "-1", "1.1.1.1"}, 2, nil, []string{"parallel must be at least 1"}},
-		{"trace parallel zero", []string{"trace", "--parallel", "0", "1.1.1.1"}, 2, nil, []string{"parallel must be at least 1"}},
-		{"trace timeout negative", []string{"trace", "-w", "-1s", "1.1.1.1"}, 2, nil, []string{"timeout must be greater than 0"}},
-		{"trace timeout zero", []string{"trace", "-w", "0s", "1.1.1.1"}, 2, nil, []string{"timeout must be greater than 0"}},
-		{"trace bad source", []string{"trace", "--source", "not-ip", "1.1.1.1"}, 2, nil, []string{"invalid source"}},
+		{"mtr flags after target", []string{"mtr", "8.8.8.8", "--report"}, 2, nil, []string{"flags must precede targets"}},
+		{"trace invalid ipv4+ipv6", []string{"trace", "-4", "-6", "8.8.8.8"}, 2, nil, []string{"mutually exclusive"}},
+		{"mtr invalid ipv4+ipv6", []string{"mtr", "-4", "-6", "8.8.8.8"}, 2, nil, []string{"mutually exclusive"}},
+		{"trace invalid payload", []string{"trace", "--payload-size", "4", "8.8.8.8"}, 2, nil, []string{"payload size"}},
+		{"trace zero payload", []string{"trace", "--payload-size", "0", "8.8.8.8"}, 2, nil, []string{"payload size"}},
+		{"trace port too large", []string{"trace", "-P", "70000", "8.8.8.8"}, 2, nil, []string{"port must be"}},
+		{"trace port negative", []string{"trace", "-P", "-1", "8.8.8.8"}, 2, nil, []string{"port must be between 1 and 65535"}},
+		{"trace port zero", []string{"trace", "-P", "0", "8.8.8.8"}, 2, nil, []string{"port must be between 1 and 65535"}},
+		{"trace first hop zero", []string{"trace", "-f", "0", "8.8.8.8"}, 2, nil, []string{"first hop must be at least 1"}},
+		{"trace first hop negative", []string{"trace", "-f", "-1", "8.8.8.8"}, 2, nil, []string{"first hop must be at least 1"}},
+		{"trace max hops negative", []string{"trace", "-m", "-5", "8.8.8.8"}, 2, nil, []string{"max hops must be between 1 and 255"}},
+		{"trace max hops zero", []string{"trace", "-m", "0", "8.8.8.8"}, 2, nil, []string{"max hops must be between 1 and 255"}},
+		{"trace max hops too large", []string{"trace", "-m", "300", "8.8.8.8"}, 2, nil, []string{"max hops"}},
+		{"trace queries negative", []string{"trace", "-q", "-1", "8.8.8.8"}, 2, nil, []string{"queries must be at least 1"}},
+		{"trace queries zero", []string{"trace", "-q", "0", "8.8.8.8"}, 2, nil, []string{"queries must be at least 1"}},
+		{"trace parallel negative", []string{"trace", "--parallel", "-1", "8.8.8.8"}, 2, nil, []string{"parallel must be at least 1"}},
+		{"trace parallel zero", []string{"trace", "--parallel", "0", "8.8.8.8"}, 2, nil, []string{"parallel must be at least 1"}},
+		{"trace timeout negative", []string{"trace", "-w", "-1s", "8.8.8.8"}, 2, nil, []string{"timeout must be greater than 0"}},
+		{"trace timeout zero", []string{"trace", "-w", "0s", "8.8.8.8"}, 2, nil, []string{"timeout must be greater than 0"}},
+		{"trace bad source", []string{"trace", "--source", "not-ip", "8.8.8.8"}, 2, nil, []string{"invalid source"}},
 		{"trace source mismatch", []string{"trace", "-6", "--source", "127.0.0.1", "::1"}, 2, nil, []string{"IPv4 source"}},
-		{"mtr report+stream", []string{"mtr", "--report", "--stream", "1.1.1.1"}, 2, nil, []string{"mutually exclusive"}},
-		{"mtr tui+report", []string{"mtr", "--tui", "--report", "1.1.1.1"}, 2, nil, []string{"cannot be combined"}},
-		{"mtr tui+stream", []string{"mtr", "--tui", "--stream", "1.1.1.1"}, 2, nil, []string{"cannot be combined"}},
-		{"mtr tui non-tty", []string{"mtr", "--tui", "1.1.1.1"}, 2, nil, []string{"requires a terminal"}},
+		{"mtr report+stream", []string{"mtr", "--report", "--stream", "8.8.8.8"}, 2, nil, []string{"mutually exclusive"}},
+		{"mtr tui+report", []string{"mtr", "--tui", "--report", "8.8.8.8"}, 2, nil, []string{"cannot be combined"}},
+		{"mtr tui+stream", []string{"mtr", "--tui", "--stream", "8.8.8.8"}, 2, nil, []string{"cannot be combined"}},
+		{"mtr tui non-tty", []string{"mtr", "--tui", "8.8.8.8"}, 2, nil, []string{"requires a terminal"}},
 		{"mtr stream multi target", []string{"mtr", "--stream", "a", "b"}, 2, nil, []string{"single target only"}},
 		{"mtr tui multi target", []string{"mtr", "--tui", "a", "b"}, 2, nil, []string{"single target only"}},
-		{"mtr negative cycles", []string{"mtr", "-c", "-1", "1.1.1.1"}, 2, nil, []string{"cycles must not be negative"}},
-		{"mtr bad duration", []string{"mtr", "-i", "abc", "1.1.1.1"}, 2, nil, []string{"invalid value"}},
-		{"mtr interval zero", []string{"mtr", "-i", "0s", "1.1.1.1"}, 2, nil, []string{"interval must be greater than 0"}},
-		{"mtr interval negative", []string{"mtr", "-i", "-1s", "1.1.1.1"}, 2, nil, []string{"interval must be greater than 0"}},
-		{"mtr first hop zero", []string{"mtr", "-f", "0", "1.1.1.1"}, 2, nil, []string{"first hop must be at least 1"}},
-		{"mtr max hops negative", []string{"mtr", "-m", "-5", "1.1.1.1"}, 2, nil, []string{"max hops must be between 1 and 255"}},
-		{"mtr port zero", []string{"mtr", "-P", "0", "1.1.1.1"}, 2, nil, []string{"port must be between 1 and 65535"}},
+		{"mtr negative cycles", []string{"mtr", "-c", "-1", "8.8.8.8"}, 2, nil, []string{"cycles must not be negative"}},
+		{"mtr bad duration", []string{"mtr", "-i", "abc", "8.8.8.8"}, 2, nil, []string{"invalid value"}},
+		{"mtr interval zero", []string{"mtr", "-i", "0s", "8.8.8.8"}, 2, nil, []string{"interval must be greater than 0"}},
+		{"mtr interval negative", []string{"mtr", "-i", "-1s", "8.8.8.8"}, 2, nil, []string{"interval must be greater than 0"}},
+		{"mtr first hop zero", []string{"mtr", "-f", "0", "8.8.8.8"}, 2, nil, []string{"first hop must be at least 1"}},
+		{"mtr max hops negative", []string{"mtr", "-m", "-5", "8.8.8.8"}, 2, nil, []string{"max hops must be between 1 and 255"}},
+		{"mtr port zero", []string{"mtr", "-P", "0", "8.8.8.8"}, 2, nil, []string{"port must be between 1 and 65535"}},
 		{"trace stream multi target", []string{"trace", "--stream", "a", "b"}, 2, nil, []string{"--stream supports a single target only"}},
-		{"trace stream+tui", []string{"trace", "--stream", "--tui", "1.1.1.1"}, 2, nil, []string{"--stream and --tui are mutually exclusive"}},
+		{"trace stream+tui", []string{"trace", "--stream", "--tui", "8.8.8.8"}, 2, nil, []string{"--stream and --tui are mutually exclusive"}},
 		{"trace tui multi target", []string{"trace", "--tui", "a", "b"}, 2, nil, []string{"--tui supports a single target only"}},
-		{"trace tui non-tty", []string{"trace", "--tui", "1.1.1.1"}, 2, nil, []string{"requires a terminal (TTY)"}},
+		{"trace tui non-tty", []string{"trace", "--tui", "8.8.8.8"}, 2, nil, []string{"requires a terminal (TTY)"}},
 		{"trace dash target via terminator", []string{"trace", "--", "-weird"}, 1, nil, []string{}},
 	}
 	for _, tc := range cases {
@@ -131,16 +131,16 @@ func TestRunMetaCommands(t *testing.T) {
 }
 
 func TestParsePingArgsAliasesAndDefaults(t *testing.T) {
-	cfg, help, err := parsePingArgs([]string{"1.1.1.1"})
+	cfg, help, err := parsePingArgs([]string{"8.8.8.8"})
 	if help || err != nil {
 		t.Fatalf("parse ping: help=%v err=%v", help, err)
 	}
-	if cfg.target != "1.1.1.1" || cfg.yes || cfg.opt.Count != 0 || cfg.opt.Interval != time.Second ||
+	if cfg.target != "8.8.8.8" || cfg.yes || cfg.opt.Count != 0 || cfg.opt.Interval != time.Second ||
 		cfg.opt.Timeout != 3*time.Second || cfg.opt.MaxInFlight != 32 || cfg.opt.IPVersion != followit.IPAny ||
 		cfg.opt.PayloadSize != 56 || cfg.opt.Source != "" || cfg.opt.Sequential {
 		t.Fatalf("ping defaults = %+v", cfg)
 	}
-	if _, _, err := parsePingArgs([]string{"1.1.1.1", "-c", "1"}); err == nil || !strings.Contains(err.Error(), "flags must precede targets") {
+	if _, _, err := parsePingArgs([]string{"8.8.8.8", "-c", "1"}); err == nil || !strings.Contains(err.Error(), "flags must precede targets") {
 		t.Fatalf("ping flags-after-target err = %v", err)
 	}
 	aliasCases := [][2][]string{
@@ -153,8 +153,8 @@ func TestParsePingArgsAliasesAndDefaults(t *testing.T) {
 		{{"--payload-size", "16"}, {"--payload-size", "16"}},
 	}
 	for _, pair := range aliasCases {
-		c1, _, e1 := parsePingArgs(append(append([]string{}, pair[0]...), "1.1.1.1"))
-		c2, _, e2 := parsePingArgs(append(append([]string{}, pair[1]...), "1.1.1.1"))
+		c1, _, e1 := parsePingArgs(append(append([]string{}, pair[0]...), "8.8.8.8"))
+		c2, _, e2 := parsePingArgs(append(append([]string{}, pair[1]...), "8.8.8.8"))
 		if e1 != nil || e2 != nil {
 			t.Fatalf("ping alias %v/%v errors: %v / %v", pair[0], pair[1], e1, e2)
 		}
@@ -175,7 +175,7 @@ func TestParsePingArgsAliasesAndDefaults(t *testing.T) {
 		cfg.opt.PayloadSize != 16 || cfg.opt.Source != "::1" || !cfg.opt.Sequential {
 		t.Fatalf("explicit ping = %+v", cfg)
 	}
-	cfg, help, err = parsePingArgs([]string{"--max-in-flight", "4", "--yes", "1.1.1.1"})
+	cfg, help, err = parsePingArgs([]string{"--max-in-flight", "4", "--yes", "8.8.8.8"})
 	if help || err != nil {
 		t.Fatalf("ping risk flags parse: help=%v err=%v", help, err)
 	}
@@ -183,8 +183,8 @@ func TestParsePingArgsAliasesAndDefaults(t *testing.T) {
 		t.Fatalf("ping risk flags = %+v", cfg)
 	}
 	for _, args := range [][]string{
-		{"-i", "500us", "1.1.1.1"},
-		{"--max-in-flight", "0", "1.1.1.1"},
+		{"-i", "500us", "8.8.8.8"},
+		{"--max-in-flight", "0", "8.8.8.8"},
 	} {
 		if _, help, err := parsePingArgs(args); help || err == nil || !errors.Is(err, followit.ErrInvalidArg) {
 			t.Fatalf("parsePingArgs(%v) help=%v err=%v, want invalid arg", args, help, err)
@@ -358,14 +358,14 @@ func TestPingReplyAndSummaryOutput(t *testing.T) {
 }
 
 func TestParseTraceArgsAliasesAndDefaults(t *testing.T) {
-	cfg, help, err := parseTraceArgs([]string{"--rdns", "1.1.1.1"})
+	cfg, help, err := parseTraceArgs([]string{"--rdns", "8.8.8.8"})
 	if help || err != nil {
 		t.Fatalf("parse --rdns target: help=%v err=%v", help, err)
 	}
-	if cfg.opt.ResolveRDNS != true || len(cfg.targets) != 1 || cfg.targets[0] != "1.1.1.1" {
+	if cfg.opt.ResolveRDNS != true || len(cfg.targets) != 1 || cfg.targets[0] != "8.8.8.8" {
 		t.Fatalf("cfg = %+v", cfg)
 	}
-	if _, _, err := parseTraceArgs([]string{"1.1.1.1", "--rdns"}); err == nil || !strings.Contains(err.Error(), "flags must precede targets") {
+	if _, _, err := parseTraceArgs([]string{"8.8.8.8", "--rdns"}); err == nil || !strings.Contains(err.Error(), "flags must precede targets") {
 		t.Fatalf("flags-after-target err = %v", err)
 	}
 	// Alias pairs map to the same field as their long names.
@@ -383,8 +383,8 @@ func TestParseTraceArgsAliasesAndDefaults(t *testing.T) {
 		{{"--source", "127.0.0.1"}, {"--source", "127.0.0.1"}},
 	}
 	for _, pair := range aliasCases {
-		c1, _, e1 := parseTraceArgs(append(append([]string{}, pair[0]...), "1.1.1.1"))
-		c2, _, e2 := parseTraceArgs(append(append([]string{}, pair[1]...), "1.1.1.1"))
+		c1, _, e1 := parseTraceArgs(append(append([]string{}, pair[0]...), "8.8.8.8"))
+		c2, _, e2 := parseTraceArgs(append(append([]string{}, pair[1]...), "8.8.8.8"))
 		if e1 != nil || e2 != nil {
 			t.Fatalf("alias %v/%v errors: %v / %v", pair[0], pair[1], e1, e2)
 		}
@@ -409,7 +409,7 @@ func TestParseTraceArgsAliasesAndDefaults(t *testing.T) {
 	if err != nil || len(cfg.targets) != 1 || cfg.targets[0] != "-x" {
 		t.Fatalf("terminator parse = %+v, %v", cfg, err)
 	}
-	cfg, _, err = parseTraceArgs([]string{"1.1.1.1", "-"})
+	cfg, _, err = parseTraceArgs([]string{"8.8.8.8", "-"})
 	if err != nil || len(cfg.targets) != 2 || cfg.targets[1] != "-" {
 		t.Fatalf("single dash target = %+v, %v", cfg, err)
 	}
@@ -418,22 +418,22 @@ func TestParseTraceArgsAliasesAndDefaults(t *testing.T) {
 		t.Fatalf("trace -h = help %v err %v", help, err)
 	}
 	// UDP/TCP port defaults are filled by the library normalization, not here.
-	cfg, _, _ = parseTraceArgs([]string{"1.1.1.1"})
+	cfg, _, _ = parseTraceArgs([]string{"8.8.8.8"})
 	if cfg.opt.Queries != 3 || cfg.opt.Timeout != 3*time.Second || cfg.opt.MaxHops != 30 || cfg.opt.Parallel != 32 || cfg.opt.PayloadSize != 56 {
 		t.Fatalf("trace defaults = %+v", cfg.opt)
 	}
-	cfg, _, err = parseTraceArgs([]string{"--stream", "1.1.1.1"})
-	if err != nil || !cfg.stream || cfg.tui || len(cfg.targets) != 1 || cfg.targets[0] != "1.1.1.1" {
+	cfg, _, err = parseTraceArgs([]string{"--stream", "8.8.8.8"})
+	if err != nil || !cfg.stream || cfg.tui || len(cfg.targets) != 1 || cfg.targets[0] != "8.8.8.8" {
 		t.Fatalf("--stream parse = %+v err=%v", cfg, err)
 	}
 	if _, _, err := parseTraceArgs([]string{"--stream", "a", "b"}); err == nil || !strings.Contains(err.Error(), "single target only") {
 		t.Fatalf("--stream multi-target err = %v", err)
 	}
-	cfg, _, err = parseTraceArgs([]string{"--tui", "1.1.1.1"})
-	if err != nil || cfg.stream || !cfg.tui || len(cfg.targets) != 1 || cfg.targets[0] != "1.1.1.1" {
+	cfg, _, err = parseTraceArgs([]string{"--tui", "8.8.8.8"})
+	if err != nil || cfg.stream || !cfg.tui || len(cfg.targets) != 1 || cfg.targets[0] != "8.8.8.8" {
 		t.Fatalf("--tui parse = %+v err=%v", cfg, err)
 	}
-	if _, _, err := parseTraceArgs([]string{"--stream", "--tui", "1.1.1.1"}); err == nil || !strings.Contains(err.Error(), "mutually exclusive") {
+	if _, _, err := parseTraceArgs([]string{"--stream", "--tui", "8.8.8.8"}); err == nil || !strings.Contains(err.Error(), "mutually exclusive") {
 		t.Fatalf("--stream --tui err = %v", err)
 	}
 	if _, _, err := parseTraceArgs([]string{"--tui", "a", "b"}); err == nil || !strings.Contains(err.Error(), "single target only") {
@@ -442,7 +442,7 @@ func TestParseTraceArgsAliasesAndDefaults(t *testing.T) {
 }
 
 func TestTraceStreamHeader(t *testing.T) {
-	if got := traceStreamHeader("1.1.1.1", nil, followit.Options{}); got != "followit to 1.1.1.1, 30 hops max, 3 probes, icmp\n" {
+	if got := traceStreamHeader("8.8.8.8", nil, followit.Options{}); got != "followit to 8.8.8.8, 30 hops max, 3 probes, icmp\n" {
 		t.Fatalf("default stream header = %q", got)
 	}
 	if got := traceStreamHeader("example.com", net.ParseIP("192.0.2.10"), followit.Options{Protocol: followit.ProtocolTCP, MaxHops: 12, Queries: 2}); got != "followit to example.com (192.0.2.10), 12 hops max, 2 probes, tcp\n" {
@@ -599,7 +599,7 @@ func TestParseMTRArgsModesCyclesAndAliases(t *testing.T) {
 	parse := func(args ...string) (mtrConfig, bool, error) {
 		return parseMTRArgs(args, in, &out)
 	}
-	cfg, help, err := parse("1.1.1.1")
+	cfg, help, err := parse("8.8.8.8")
 	if help || err != nil {
 		t.Fatalf("default parse: help=%v err=%v", help, err)
 	}
@@ -613,17 +613,17 @@ func TestParseMTRArgsModesCyclesAndAliases(t *testing.T) {
 		wantCycles int
 		wantMode   string
 	}{
-		{[]string{"-c", "3", "1.1.1.1"}, 3, "report"},
-		{[]string{"--cycles", "3", "1.1.1.1"}, 3, "report"},
-		{[]string{"-c", "0", "1.1.1.1"}, 0, "report"},
-		{[]string{"--report", "-c", "5", "1.1.1.1"}, 5, "report"},
-		{[]string{"--report", "1.1.1.1"}, 10, "report"},
-		{[]string{"--stream", "-c", "5", "1.1.1.1"}, 5, "stream"},
-		{[]string{"--stream", "1.1.1.1"}, 0, "stream"},
+		{[]string{"-c", "3", "8.8.8.8"}, 3, "report"},
+		{[]string{"--cycles", "3", "8.8.8.8"}, 3, "report"},
+		{[]string{"-c", "0", "8.8.8.8"}, 0, "report"},
+		{[]string{"--report", "-c", "5", "8.8.8.8"}, 5, "report"},
+		{[]string{"--report", "8.8.8.8"}, 10, "report"},
+		{[]string{"--stream", "-c", "5", "8.8.8.8"}, 5, "stream"},
+		{[]string{"--stream", "8.8.8.8"}, 0, "stream"},
 		{[]string{"a", "b"}, 10, "report"},
 		{[]string{"--report", "-c", "2", "a", "b"}, 2, "report"},
-		{[]string{"-i", "250ms", "-c", "1", "1.1.1.1"}, 1, "report"},
-		{[]string{"--interval", "250ms", "-c", "1", "1.1.1.1"}, 1, "report"},
+		{[]string{"-i", "250ms", "-c", "1", "8.8.8.8"}, 1, "report"},
+		{[]string{"--interval", "250ms", "-c", "1", "8.8.8.8"}, 1, "report"},
 	} {
 		cfg, help, err := parse(tc.args...)
 		if help || err != nil {
@@ -633,7 +633,7 @@ func TestParseMTRArgsModesCyclesAndAliases(t *testing.T) {
 			t.Fatalf("parse %v = mode %q cycles %d, want %q/%d", tc.args, cfg.mode, cfg.opt.Cycles, tc.wantMode, tc.wantCycles)
 		}
 	}
-	cfg, _, err = parse("-c", "1", "-i", "250ms", "-p", "udp", "-q", "2", "1.1.1.1")
+	cfg, _, err = parse("-c", "1", "-i", "250ms", "-p", "udp", "-q", "2", "8.8.8.8")
 	if err != nil || cfg.opt.Interval != 250*time.Millisecond || cfg.opt.Protocol != followit.ProtocolUDP || cfg.opt.Queries != 2 {
 		t.Fatalf("mtr aliases cfg=%+v err=%v", cfg, err)
 	}
@@ -643,16 +643,16 @@ func TestParseMTRArgsModesCyclesAndAliases(t *testing.T) {
 	}
 	// Mutual exclusion and multi-target errors.
 	for _, args := range [][]string{
-		{"--report", "--stream", "1.1.1.1"},
-		{"--tui", "--report", "1.1.1.1"},
-		{"--tui", "--stream", "1.1.1.1"},
+		{"--report", "--stream", "8.8.8.8"},
+		{"--tui", "--report", "8.8.8.8"},
+		{"--tui", "--stream", "8.8.8.8"},
 		{"--stream", "a", "b"},
 		{"--tui", "a", "b"},
-		{"--tui", "1.1.1.1"},
-		{"-c", "-2", "1.1.1.1"},
-		{"-p", "nope", "1.1.1.1"},
-		{"-4", "-6", "1.1.1.1"},
-		{"1.1.1.1", "--report"},
+		{"--tui", "8.8.8.8"},
+		{"-c", "-2", "8.8.8.8"},
+		{"-p", "nope", "8.8.8.8"},
+		{"-4", "-6", "8.8.8.8"},
+		{"8.8.8.8", "--report"},
 	} {
 		if _, help, err := parse(args...); help || err == nil {
 			t.Fatalf("parse %v expected error, got help=%v err=%v", args, help, err)
