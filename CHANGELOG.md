@@ -28,6 +28,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
   rejects negative `FirstHop`, `MaxHops`, `Queries`, `Timeout`, `Parallel`,
   `PayloadSize`, `Port` and negative MTR `Interval` with `ErrInvalidArg`;
   zero-valued struct fields still select defaults.
+- Fixed `CONTRIBUTING.md` referencing an ignored local design document;
+  contribution scope guidance now points to `README.md` and the existing public
+  API/tests.
 
 ## [0.4.1] - 2026-12-19
 

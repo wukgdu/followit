@@ -1,8 +1,8 @@
 # Contributing to followit
 
 Thanks for helping improve followit. Please keep changes focused, clean-room
-and consistent with the v1 scope in `design/followit-requirements.md` or the
-README.
+and consistent with the documented scope in `README.md` and the existing
+public API/tests.
 
 ## Ground rules
 
