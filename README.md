@@ -18,7 +18,9 @@ makes third-party HTTP requests.
   report, MTR streaming snapshots, and an interactive single-target MTR TUI.
 - Privacy-first: no ASN/GeoIP/WHOIS enrichment, no telemetry, no update checks.
   Reverse DNS is the only optional lookup and is **off by default**.
-- Platforms: Linux is the primary, fully tested platform; macOS is supported
+- Platforms: Linux is the primary, fully tested platform, including CI
+  loopback/2-hop netns integration and an external-target full-path control
+  test (ICMP/UDP/TCP Trace/MTR, default target `1.1.1.1`); macOS is supported
   and its CI loopback ICMP/UDP/TCP/MTR integration tests pass (needs sudo);
   Windows 10+ builds and passes unit tests plus CI real-socket tests for
   loopback ICMP/TCP and an external full-path network test (ICMP/UDP/TCP
@@ -594,7 +596,7 @@ extension headers. Malformed/truncated packets are ignored and fuzzed.
   |---|---|---|---|
   | Library + CLI build | ✅ | ✅ | ✅ |
   | Unit tests | ✅ (CI) | ✅ (CI) | ✅ pure-logic tests (CI) |
-  | Real probing | ✅ full, tested incl. 2-hop netns | ✅ loopback integration passes in CI (needs sudo); full-path/netns probing not run in CI | ⚠️ experimental: CI loopback ICMP/TCP plus external full-path Trace/MTR (ICMP/UDP/TCP, default target `1.1.1.1`); UDP loopback skip remains |
+  | Real probing | ✅ full, tested incl. 2-hop netns; CI also runs external full-path Trace/MTR (default target `1.1.1.1`) as an ICMP/network control | ✅ loopback integration passes in CI (needs sudo); full-path/netns probing not run in CI | ⚠️ experimental: CI loopback ICMP/TCP plus external full-path Trace/MTR (ICMP/UDP/TCP, default target `1.1.1.1`); UDP loopback skip remains |
   | TUI | ✅ | ✅ expected | ✅ builds; behavior best-effort |
 
 - IPv6 quoted packets that are non-first fragments cannot expose transport
@@ -692,6 +694,21 @@ rate-limit artifacts, and exercises ICMP/UDP/TCP over IPv4 and IPv6, including
 `Sent` equality checks. If neither `unshare -rn` nor root is available, the
 script/tests skip with a clear message.
 
+The Linux `integration` CI job also runs `TestLinuxIntegrationRemotePath`
+(`integration_remote_linux_test.go`) against external target `1.1.1.1` from
+the workflow, using the shared full-path checks in `integration_remote_test.go`:
+multi-hop Trace and two-cycle MTR for ICMP/UDP/TCP, requiring an intermediate
+responder and the destination. This serves as a control for whether the hosted
+runner network filters external ICMP. Locally it skips unless
+`FOLLOWIT_LINUX_REMOTE_TARGET` is set; reproduce with root/raw-socket
+privileges:
+
+```bash
+sudo env "PATH=$PATH" FOLLOWIT_LINUX_REMOTE_TARGET=1.1.1.1 \
+  go test -tags integration -v -count=1 -timeout 300s \
+  -run '^TestLinuxIntegrationRemotePath$' .
+```
+
 The macOS job also runs the real-socket loopback integration tests (ICMP/UDP/TCP
 Trace, MTR, MTRStream and concurrent same-target traces) with `sudo`:
 
@@ -737,7 +754,8 @@ go test -tags integration -v -count=1 -timeout 300s -run '^TestWindowsIntegratio
 CI uses the Go version from `go.mod` (`go-version-file`) across Linux (vet,
 race, coverage, build), macOS (vet, race, loopback integration with sudo,
 build), Windows (test, build, real-socket loopback integration), a
-cross-compilation job, and an optional Linux integration job.
+cross-compilation job, and a Linux integration job (loopback + 2-hop netns +
+external full-path control test).
 
 ## License and acknowledgements
 

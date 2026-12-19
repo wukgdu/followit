@@ -15,6 +15,12 @@ project adheres to [Semantic Versioning](https://semver.org/).
   intermediate responder and final destination are observed. UDP loopback tests
   remain explicitly skipped due the known Windows loopback ICMP Port Unreachable
   delivery limitation.
+- Linux full-path network control test (`TestLinuxIntegrationRemotePath`) using
+  the same shared Trace/MTR assertions as the Windows remote test, enabled in
+  the Linux integration CI job with `FOLLOWIT_LINUX_REMOTE_TARGET=1.1.1.1`. It
+  provides a Linux-runner control for whether the hosted network path allows
+  external ICMP/UDP/TCP probing; it skips locally unless the environment
+  variable is set.
 
 ### Changed
 

@@ -84,7 +84,7 @@ jobs:
           done
 
   integration:
-    name: Linux integration (loopback + netns)
+    name: Linux integration (loopback + netns + remote)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -95,3 +95,7 @@ jobs:
       - name: Integration tests (skip automatically without privileges)
         working-directory: ${{ github.workspace }}
         run: sudo env "PATH=$PATH" bash "$PWD/scripts/integration.sh"
+      - name: Linux full-path network integration (external target)
+        env:
+          FOLLOWIT_LINUX_REMOTE_TARGET: 1.1.1.1
+        run: sudo env "PATH=$PATH" FOLLOWIT_LINUX_REMOTE_TARGET="$FOLLOWIT_LINUX_REMOTE_TARGET" go test -tags integration -v -count=1 -timeout 300s -run '^TestLinuxIntegrationRemotePath$' .

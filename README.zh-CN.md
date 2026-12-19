@@ -170,8 +170,9 @@ v1 仅使用 raw ICMP socket：
 无权限时库返回包装了 `ErrPermission` 的错误，CLI 打印 `sudo`/`setcap`
 提示并以退出码 `1` 结束。
 
-平台说明：Linux 为主力完整测试平台，macOS 需 `sudo` 支持；Windows 支持面向
-**Windows 10 及以上**，因为项目要求的 Go 1.26+ 工具链已不再支持 Windows 7/8。
+平台说明：Linux 为主力完整测试平台（CI 还包含外部目标的完整路径对照测试），
+macOS 需 `sudo` 支持；Windows 支持面向 **Windows 10 及以上**，因为项目要求的
+Go 1.26+ 工具链已不再支持 Windows 7/8。
 
 ## CLI 示例
 
@@ -244,6 +245,19 @@ make goreleaser         # 使用 GoReleaser 发布，产物在 dist/
 `make test-integration` 运行 `scripts/integration.sh`：在实验网络命名空间内
 关闭 `icmp_ratelimit` 避免限速干扰，验证 ICMP/UDP/TCP 的 IPv4/IPv6 两跳
 路径、20 次并发 TCP 不丢首跳、MTR 各跳 `Sent` 一致；无权限时自动 skip。
+
+Linux CI 的 `integration` job 还会用 `TestLinuxIntegrationRemotePath`
+（`integration_remote_linux_test.go`）访问 workflow 指定的外部目标
+`1.1.1.1`，复用 `integration_remote_test.go` 的完整路径断言：对 ICMP/UDP/TCP
+运行多跳 Trace 和 2-cycle MTR，要求出现中间响应跳并到达目标。它用于对照判断
+GitHub 托管 runner 网络是否过滤外部 ICMP。本地未设置环境变量时自动 skip，
+可用 root/raw socket 权限复现：
+
+```bash
+sudo env "PATH=$PATH" FOLLOWIT_LINUX_REMOTE_TARGET=1.1.1.1 \
+  go test -tags integration -v -count=1 -timeout 300s \
+  -run '^TestLinuxIntegrationRemotePath$' .
+```
 
 macOS job 也会用 `sudo` 运行真实 socket loopback 集成测试（ICMP/UDP/TCP
 Trace、MTR、MTRStream 和同目标并发 Trace）：

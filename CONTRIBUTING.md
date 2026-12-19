@@ -58,7 +58,9 @@ before tagging a release.
 ## CI expectations
 
 - CI reads the Go version solely from `go.mod`.
-- Linux: vet, race tests with coverage, build.
+- Linux: vet, race tests with coverage, build; integration job runs loopback,
+  2-hop netns, and an external-target full-path control test (workflow sets
+  `FOLLOWIT_LINUX_REMOTE_TARGET=1.1.1.1`).
 - macOS: vet, race tests, build.
 - Windows: unit tests, build, loopback raw-socket integration, and a full-path
   external-target integration step (workflow sets
