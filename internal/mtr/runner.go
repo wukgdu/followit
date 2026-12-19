@@ -2,9 +2,11 @@ package mtr
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
+	"github.com/wukgdu/followit/internal/engine"
 	"github.com/wukgdu/followit/internal/probe"
 )
 
@@ -80,6 +82,7 @@ type Runner struct {
 	cancels      map[int][]context.CancelFunc // per-TTL in-flight cancel funcs for current cycle
 	paused       bool
 	control      <-chan Control
+	fatalErr     error
 }
 
 // NewRunner creates a Runner.
@@ -225,6 +228,23 @@ func (r *Runner) accumulator(ttl int) *HopAccumulator {
 	return acc
 }
 
+func (r *Runner) noteFatal(err error) {
+	if err == nil {
+		return
+	}
+	r.mu.Lock()
+	if r.fatalErr == nil {
+		r.fatalErr = err
+	}
+	r.mu.Unlock()
+}
+
+func (r *Runner) fatalError() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.fatalErr
+}
+
 func (r *Runner) noteDestination(ttl int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -285,6 +305,9 @@ func (r *Runner) runCycle(ctx context.Context) {
 					return
 				}
 				res := r.cfg.Probe(pctx, ttl)
+				if res.Outcome == probe.OutcomeError && errors.Is(res.Err, engine.ErrReadFailed) {
+					r.noteFatal(res.Err)
+				}
 				if res.Outcome == probe.OutcomeDestination {
 					r.noteDestination(ttl)
 				}
@@ -336,10 +359,11 @@ func (r *Runner) snapshot() Report {
 	return rep
 }
 
-// Run executes MTR cycles until Cycles are completed (when Cycles > 0) or ctx
-// is canceled (when Cycles == 0 or before completion). The returned report is
-// an independent deep copy with partial statistics and Err=ctx.Err() on
-// cancellation.
+// Run executes MTR cycles until Cycles are completed (when Cycles > 0), ctx
+// is canceled (when Cycles == 0 or before completion), or a fatal raw receiver
+// read error aborts the session. The returned report is an independent deep
+// copy with partial statistics and Err=ctx.Err() on cancellation or the fatal
+// read error.
 func (r *Runner) Run(ctx context.Context) Report {
 	r.mu.Lock()
 	r.started = r.now()
@@ -354,6 +378,9 @@ func (r *Runner) Run(ctx context.Context) Report {
 		r.runCycle(ctx)
 		if err := ctx.Err(); err != nil {
 			return r.report(err)
+		}
+		if fatal := r.fatalError(); fatal != nil {
+			return r.report(fatal)
 		}
 		if r.processDuringCycle() {
 			// Reset discards the cycle that was in progress so statistics

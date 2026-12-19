@@ -8,6 +8,7 @@ import (
 	"net"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"golang.org/x/net/icmp"
@@ -154,6 +155,17 @@ var (
 	// with another active pending tuple or is still quarantined from a recent
 	// probe. The probe may retry with a fresh socket/port.
 	ErrTCPPortInUse = errors.New("followit: TCP source port unavailable")
+
+	// ErrReadFailed marks a raw ICMP socket whose receive loop failed after
+	// retries. Pending and future probes for that address family return this
+	// error (wrapping the underlying read error) instead of timing out.
+	ErrReadFailed = errors.New("followit: raw ICMP receiver read failed")
+)
+
+const (
+	maxReadRetries    = 5
+	readRetryBase     = 5 * time.Millisecond
+	readRetryMaxDelay = 100 * time.Millisecond
 )
 
 type rawSocket struct {
@@ -300,16 +312,16 @@ func newBase(cfg Config) (*Engine, error) {
 	return e, nil
 }
 
-// FamilyError reports why the raw ICMP socket for fam failed to open, or nil
-// if it is available.
+// FamilyError reports why the raw ICMP socket for fam could not be opened or
+// stopped receiving due to a read error, or nil if it is available.
 func (e *Engine) FamilyError(fam Family) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if _, ok := e.sockets[fam]; ok {
-		return nil
-	}
 	if err := e.familyErr[fam]; err != nil {
 		return err
+	}
+	if _, ok := e.sockets[fam]; ok {
+		return nil
 	}
 	return errNoSocket
 }
@@ -348,8 +360,59 @@ func (e *Engine) Close() {
 	})
 }
 
+func isReadTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
+func isRetryableReadError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, syscall.EINTR) || errors.Is(err, syscall.EAGAIN) ||
+		errors.Is(err, syscall.ENOBUFS) || errors.Is(err, syscall.ENOMEM) ||
+		errors.Is(err, syscall.EMSGSIZE) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && (ne.Timeout() || ne.Temporary())
+}
+
+func readRetryDelay(attempt int) time.Duration {
+	delay := readRetryBase
+	for i := 1; i < attempt && delay < readRetryMaxDelay; i++ {
+		delay *= 2
+	}
+	if delay > readRetryMaxDelay {
+		delay = readRetryMaxDelay
+	}
+	return delay
+}
+
+func (e *Engine) failSocketRead(fam Family, err error) {
+	if err == nil {
+		err = errors.New("unknown read error")
+	}
+	wrapped := fmt.Errorf("%w on %s: %w", ErrReadFailed, fam, err)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return
+	}
+	if e.familyErr[fam] == nil {
+		e.familyErr[fam] = wrapped
+	}
+	famErr := e.familyErr[fam]
+	for p := range e.active {
+		if p.family == fam {
+			_, _ = e.completeLocked(p, OutcomeError, nil, 0, famErr)
+		}
+	}
+}
+
 func (e *Engine) readLoop(s *rawSocket) {
 	buf := make([]byte, 65535)
+	retries := 0
 	for {
 		var (
 			n    int
@@ -366,11 +429,23 @@ func (e *Engine) readLoop(s *rawSocket) {
 			if e.isClosed() || errors.Is(err, net.ErrClosed) {
 				return
 			}
-			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+			if isReadTimeout(err) {
+				retries = 0
 				continue
 			}
+			if isRetryableReadError(err) && retries < maxReadRetries {
+				retries++
+				time.Sleep(readRetryDelay(retries))
+				if e.isClosed() {
+					return
+				}
+				continue
+			}
+			e.failSocketRead(s.family, err)
+			_ = s.conn.Close()
 			return
 		}
+		retries = 0
 		if n <= 0 {
 			continue
 		}
@@ -401,10 +476,10 @@ func (e *Engine) registerPendingLocked(p *Pending) error {
 	if e.closed {
 		return errEngineClosed
 	}
+	if err := e.familyErr[p.family]; err != nil {
+		return err
+	}
 	if _, ok := e.sockets[p.family]; !ok {
-		if err := e.familyErr[p.family]; err != nil {
-			return err
-		}
 		return errNoSocket
 	}
 	p.active = true
@@ -647,10 +722,10 @@ func (e *Engine) SendICMP(p *Pending, ttl, payloadSize int) error {
 	if closed {
 		return errEngineClosed
 	}
+	if famErr != nil {
+		return famErr
+	}
 	if s == nil {
-		if famErr != nil {
-			return famErr
-		}
 		return errNoSocket
 	}
 	if err := setRawTTL(s, ttl); err != nil {

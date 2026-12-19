@@ -53,6 +53,12 @@
   Go ConnectEx 路径会重新 bind 已绑定 socket，改用自行创建的 winsock socket
   做单次阻塞 connect，取消时关闭 socket 中止。`EADDRINUSE`、Windows
   `WSAEACCES`/保留端口范围或 engine 端口冲突会换新 socket 重试（最多 32 次）。
+- raw ICMP 读循环：timeout 忽略；临时/可重试读错误（`Temporary`、`EINTR`、
+  `EAGAIN`、`ENOBUFS`、`ENOMEM`、`EMSGSIZE` 等）做有界指数退避重试，不因一次
+  抖动永久退出。致命错误或重试耗尽时标记该地址族失败，唤醒在途 probe 并拒绝
+  后续 probe（错误包装 `ErrReadFailed`），关闭 raw socket；MTR 会话以
+  `MTRReport.Err` / 最终快照 `Err` 终止而不是静默超时或只记丢包，Trace/Ping
+  以 probe 错误暴露。
 - MTR 第一轮调度完整 TTL 范围，一旦发现目标，同一 cycle 内会跳过/取消更高
   TTL 的未发与在途探测（类似 Trace 的 reached TTL 截断）；后续轮只探测已发现
   路径，保证每跳 `Sent` 一致并减少触发路由 ICMP 限速的突发；统计含

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/wukgdu/followit/internal/engine"
 	"github.com/wukgdu/followit/internal/probe"
 )
 
@@ -15,6 +16,9 @@ var (
 	ErrUnsupported = errors.New("followit: unsupported protocol or option on this platform")
 	ErrCanceled    = errors.New("followit: canceled")
 	ErrInvalidArg  = errors.New("followit: invalid argument")
+	// ErrReadFailed reports that a raw ICMP receiver read loop failed after
+	// retrying; pending and future probes on that address family return it.
+	ErrReadFailed = engine.ErrReadFailed
 )
 
 func wrapPermission(err error) error {

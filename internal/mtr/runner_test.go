@@ -2,12 +2,15 @@ package mtr
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/wukgdu/followit/internal/engine"
 	"github.com/wukgdu/followit/internal/probe"
 )
 
@@ -632,6 +635,30 @@ func TestRunnerPauseDuringIntervalIsProcessedImmediately(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("runner did not stop")
+	}
+}
+
+func TestRunnerFatalReceiverReadError(t *testing.T) {
+	cause := errors.New("socket broken")
+	fatal := fmt.Errorf("%w on ipv4: %w", engine.ErrReadFailed, cause)
+	var calls atomic.Int32
+	runner := NewRunner(Config{
+		FirstHop: 1, MaxHops: 2, Queries: 2, Cycles: 0, Interval: time.Millisecond,
+		Probe: func(ctx context.Context, ttl int) probe.Result {
+			calls.Add(1)
+			return probe.Result{Outcome: probe.OutcomeError, Err: fatal, Sent: true}
+		},
+		Sleep: func(ctx context.Context, d time.Duration) error { return ctx.Err() },
+	})
+	rep := runner.Run(context.Background())
+	if !errors.Is(rep.Err, engine.ErrReadFailed) || !errors.Is(rep.Err, cause) {
+		t.Fatalf("report error = %v, want read failure", rep.Err)
+	}
+	if rep.Cycles != 0 {
+		t.Fatalf("report cycles = %d, want 0 after fatal read error", rep.Cycles)
+	}
+	if calls.Load() == 0 {
+		t.Fatal("probe was not called")
 	}
 }
 

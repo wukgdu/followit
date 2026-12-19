@@ -26,7 +26,8 @@ type HopStats struct {
 	StDev     time.Duration
 }
 
-// MTRReport is the cumulative MTR report for one target.
+// MTRReport is the cumulative MTR report for one target. Err carries
+// target-level errors, cancellation, or a fatal receiver read failure.
 type MTRReport struct {
 	Target   string
 	Addr     net.IP
@@ -40,7 +41,8 @@ type MTRReport struct {
 
 // MTRSnapshot is one item from an MTRStream. Reports are independent deep
 // copies. The final snapshot has Done=true and Err set to the termination error
-// (nil on normal completion, ctx.Err() on cancellation).
+// (nil on normal completion, ctx.Err() on cancellation, or a fatal receiver
+// read failure).
 type MTRSnapshot struct {
 	Target string
 	Cycle  int

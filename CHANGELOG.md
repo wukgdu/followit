@@ -13,6 +13,13 @@ project adheres to [Semantic Versioning](https://semver.org/).
   forever when ctx is canceled and the consumer stops draining. Channel close
   and runtime/socket cleanup still run, preventing producer and raw-socket
   leaks.
+- Raw ICMP read loops no longer exit permanently and silently on the first
+  non-timeout error: transient errors (timeout-separated, `Temporary`, `EINTR`,
+  `EAGAIN`, `ENOBUFS`, `ENOMEM`, `EMSGSIZE`) retry with bounded backoff. A
+  fatal or exhausted failure marks that address family failed with
+  `ErrReadFailed`, wakes active pending probes, rejects future probes/sends,
+  and closes the socket; MTR propagates it via `MTRReport.Err` / final snapshot
+  `Err` and aborts instead of reporting silent all-hop timeouts/loss.
 
 ## [0.4.1] - 2026-12-19
 

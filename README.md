@@ -419,7 +419,8 @@ for snap := range ch {
         followit.FormatMTR(os.Stdout, snap.Report)
     }
     if snap.Done {
-        // final snapshot; snap.Err is ctx.Err() on cancellation
+        // final snapshot; snap.Err is ctx.Err() on cancellation or a fatal
+        // receiver read failure
     }
 }
 ```
@@ -428,7 +429,11 @@ for snap := range ch {
 emits one deep-copied snapshot per completed cycle, then a final
 `Done: true` snapshot and closes the channel. Snapshot reporting respects
 cancellation, and `MTRReport.Err` / the final snapshot's `Err` equal
-`ctx.Err()` on cancellation. The first cycle schedules the full
+`ctx.Err()` on cancellation. Transient raw receiver read errors are retried
+briefly; a fatal or persistent receiver read failure aborts the session with
+`ErrReadFailed` in the report/snapshot (and causes active/future probes on that
+address family to fail with the same sentinel instead of silent timeouts, which
+`Trace` and `Ping` surface as probe errors). The first cycle schedules the full
 `FirstHop..MaxHops` range so the whole path is discovered immediately; once a
 probe reports the destination, pending or in-flight probes at higher TTLs are
 skipped/canceled within the same cycle (like `Trace`'s reached-TTL cutoff),

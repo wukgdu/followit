@@ -467,6 +467,25 @@ func TestMTRPublicWithFakeRuntime(t *testing.T) {
 	}
 }
 
+func TestMTRPublicFatalReceiverReadError(t *testing.T) {
+	pr := &fakeProber{fn: func(ctx context.Context, ttl int) probe.Result {
+		return probe.Result{Outcome: probe.OutcomeError, Err: engine.ErrReadFailed, Sent: true}
+	}}
+	withFakeRuntime(t, pr, nil, nil)
+	reports, err := MTR(context.Background(), []string{"127.0.0.1"}, MTROptions{
+		Options:  Options{MaxHops: 2, Queries: 1, Timeout: time.Second},
+		Cycles:   1,
+		Interval: time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reports) != 1 || !errors.Is(reports[0].Err, ErrReadFailed) ||
+		!errors.Is(reports[0].Err, engine.ErrReadFailed) || reports[0].Cycles != 0 {
+		t.Fatalf("fatal read MTR reports = %+v", reports)
+	}
+}
+
 func TestMTRStreamPublicFakeRuntime(t *testing.T) {
 	pr := hopDestProber(2)
 	tr := withFakeRuntime(t, pr, nil, nil)

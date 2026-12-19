@@ -378,6 +378,13 @@ func (timeoutErr) Error() string   { return "timeout" }
 func (timeoutErr) Timeout() bool   { return true }
 func (timeoutErr) Temporary() bool { return true }
 
+type temporaryReadError struct{ cause error }
+
+func (temporaryReadError) Error() string   { return "temporary read error" }
+func (temporaryReadError) Timeout() bool   { return false }
+func (temporaryReadError) Temporary() bool { return true }
+func (e temporaryReadError) Unwrap() error { return e.cause }
+
 func TestReadLoopTimeoutAndFatalError(t *testing.T) {
 	fake := newFakeRawConn(FamilyV4)
 	withFakeOpener(t, func(fam Family, src net.IP) (packetConn, error) { return fake, nil })
@@ -385,11 +392,27 @@ func TestReadLoopTimeoutAndFatalError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	target := mustIP(t, "1.1.1.1")
+	p, err := eng.RegisterICMP(target, FamilyV4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.MarkSent(time.Now())
+	fatalCause := errors.New("fatal read error")
 	// Timeout errors are ignored, then a malformed packet is ignored, then a
-	// fatal error ends the loop cleanly.
+	// fatal error ends the loop and fails active/future probes instead of
+	// leaving them to time out silently.
 	fake.readCh <- readEvent{err: timeoutErr{}}
 	fake.readCh <- readEvent{data: []byte{1, 2, 3}, peer: &net.IPAddr{IP: net.IPv4(1, 1, 1, 1)}}
-	fake.readCh <- readEvent{err: errors.New("fatal read error")}
+	fake.readCh <- readEvent{err: fatalCause}
+	select {
+	case n := <-p.C:
+		if n.Outcome != OutcomeError || !errors.Is(n.Err, ErrReadFailed) || !errors.Is(n.Err, fatalCause) {
+			t.Fatalf("fatal read notification = %+v", n)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("fatal read error did not wake pending probe")
+	}
 	waitDone := make(chan struct{})
 	go func() {
 		eng.wg.Wait()
@@ -400,7 +423,84 @@ func TestReadLoopTimeoutAndFatalError(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("read loop did not exit on fatal error")
 	}
+	famErr := eng.FamilyError(FamilyV4)
+	if !errors.Is(famErr, ErrReadFailed) || !errors.Is(famErr, fatalCause) {
+		t.Fatalf("FamilyError after fatal read = %v", famErr)
+	}
+	if _, err := eng.RegisterICMP(target, FamilyV4); !errors.Is(err, ErrReadFailed) || !errors.Is(err, fatalCause) {
+		t.Fatalf("RegisterICMP after fatal read = %v", err)
+	}
+	if err := eng.SendICMP(p, 1, 24); !errors.Is(err, ErrReadFailed) || !errors.Is(err, fatalCause) {
+		t.Fatalf("SendICMP after fatal read = %v", err)
+	}
 	eng.Close()
+}
+
+func TestReadLoopRetriesTransientError(t *testing.T) {
+	fake := newFakeRawConn(FamilyV4)
+	withFakeOpener(t, func(fam Family, src net.IP) (packetConn, error) { return fake, nil })
+	eng, err := New(Config{WantV4: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+	target := mustIP(t, "1.1.1.1")
+	p, err := eng.RegisterICMP(target, FamilyV4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.MarkSent(time.Now())
+	fake.readCh <- readEvent{err: temporaryReadError{cause: errors.New("transient")}}
+	fake.readCh <- readEvent{
+		data: echoReplyPacket(false, eng.id, p.seq, echoProbeData(eng, p)),
+		peer: &net.IPAddr{IP: target},
+		ttl:  55,
+	}
+	select {
+	case n := <-p.C:
+		if n.Outcome != OutcomeDestination || n.TTL != 55 {
+			t.Fatalf("notification after transient read error = %+v", n)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("read loop did not recover from transient error")
+	}
+	if err := eng.FamilyError(FamilyV4); err != nil {
+		t.Fatalf("FamilyError after recovered transient error = %v", err)
+	}
+}
+
+func TestReadLoopRetryExhaustionFailsFamily(t *testing.T) {
+	fake := newFakeRawConn(FamilyV4)
+	withFakeOpener(t, func(fam Family, src net.IP) (packetConn, error) { return fake, nil })
+	eng, err := New(Config{WantV4: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+	target := mustIP(t, "1.1.1.1")
+	p, err := eng.RegisterICMP(target, FamilyV4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.MarkSent(time.Now())
+	cause := errors.New("persistent transient failure")
+	for i := 0; i <= maxReadRetries; i++ {
+		fake.readCh <- readEvent{err: temporaryReadError{cause: cause}}
+	}
+	select {
+	case n := <-p.C:
+		if n.Outcome != OutcomeError || !errors.Is(n.Err, ErrReadFailed) || !errors.Is(n.Err, cause) {
+			t.Fatalf("retry exhaustion notification = %+v", n)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("retry exhaustion did not fail pending probe")
+	}
+	if famErr := eng.FamilyError(FamilyV4); !errors.Is(famErr, ErrReadFailed) || !errors.Is(famErr, cause) {
+		t.Fatalf("FamilyError after retry exhaustion = %v", famErr)
+	}
+	if _, err := eng.RegisterICMP(target, FamilyV4); !errors.Is(err, ErrReadFailed) {
+		t.Fatalf("RegisterICMP after retry exhaustion = %v", err)
+	}
 }
 
 func TestReadLoopPeerlessAndEmptyPackets(t *testing.T) {
