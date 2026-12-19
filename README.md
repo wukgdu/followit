@@ -19,14 +19,15 @@ makes third-party HTTP requests.
 - Privacy-first: no ASN/GeoIP/WHOIS enrichment, no telemetry, no update checks.
   Reverse DNS is the only optional lookup and is **off by default**.
 - Platforms: Linux is the primary, fully tested platform, including CI
-  loopback/2-hop netns integration and an external-target full-path control
-  test (ICMP/UDP/TCP Trace/MTR, default target `1.1.1.1`); macOS is supported
-  and its CI loopback ICMP/UDP/TCP/MTR integration tests pass (needs sudo);
-  Windows 10+ builds and passes unit tests plus CI real-socket tests for
-  loopback ICMP/TCP and an external full-path network test (ICMP/UDP/TCP
-  Trace/MTR, default target `1.1.1.1`). UDP loopback remains a known Windows
-  loopback skip, and full platform parity is still experimental. Windows 7/8
-  are not supported by the required Go 1.26+ toolchain.
+  loopback/2-hop netns integration; macOS is supported and its CI loopback
+  ICMP/UDP/TCP/MTR integration tests pass (needs sudo); Windows 10+ builds and
+  passes unit tests plus CI real-socket tests for loopback ICMP/TCP. Linux and
+  Windows also have opt-in external-target full-path Trace/MTR tests
+  (ICMP/UDP/TCP, default target `1.1.1.1`), but they skip automatically on
+  GitHub-hosted runners because inbound ICMP is blocked there; run them locally
+  or on a self-hosted runner. UDP loopback remains a known Windows loopback
+  skip, and full platform parity is still experimental. Windows 7/8 are not
+  supported by the required Go 1.26+ toolchain.
 
 ## Installation
 
@@ -596,7 +597,7 @@ extension headers. Malformed/truncated packets are ignored and fuzzed.
   |---|---|---|---|
   | Library + CLI build | ✅ | ✅ | ✅ |
   | Unit tests | ✅ (CI) | ✅ (CI) | ✅ pure-logic tests (CI) |
-  | Real probing | ✅ full, tested incl. 2-hop netns; CI also runs external full-path Trace/MTR (default target `1.1.1.1`) as an ICMP/network control | ✅ loopback integration passes in CI (needs sudo); full-path/netns probing not run in CI | ⚠️ experimental: CI loopback ICMP/TCP plus external full-path Trace/MTR (ICMP/UDP/TCP, default target `1.1.1.1`); UDP loopback skip remains |
+  | Real probing | ✅ full, tested incl. 2-hop netns; external full-path test is opt-in (skipped on GitHub-hosted runners: inbound ICMP blocked) | ✅ loopback integration passes in CI (needs sudo); full-path/netns probing not run in CI | ⚠️ experimental: CI loopback ICMP/TCP; external full-path test is opt-in (skipped on GitHub-hosted runners: inbound ICMP blocked); UDP loopback skip remains |
   | TUI | ✅ | ✅ expected | ✅ builds; behavior best-effort |
 
 - IPv6 quoted packets that are non-first fragments cannot expose transport
@@ -694,14 +695,15 @@ rate-limit artifacts, and exercises ICMP/UDP/TCP over IPv4 and IPv6, including
 `Sent` equality checks. If neither `unshare -rn` nor root is available, the
 script/tests skip with a clear message.
 
-The Linux `integration` CI job also runs `TestLinuxIntegrationRemotePath`
-(`integration_remote_linux_test.go`) against external target `1.1.1.1` from
-the workflow, using the shared full-path checks in `integration_remote_test.go`:
-multi-hop Trace and two-cycle MTR for ICMP/UDP/TCP, requiring an intermediate
-responder and the destination. This serves as a control for whether the hosted
-runner network filters external ICMP. Locally it skips unless
-`FOLLOWIT_LINUX_REMOTE_TARGET` is set; reproduce with root/raw-socket
-privileges:
+`TestLinuxIntegrationRemotePath` (`integration_remote_linux_test.go`) reuses
+the shared full-path checks in `integration_remote_test.go`: multi-hop Trace
+and two-cycle MTR for ICMP/UDP/TCP, requiring an intermediate responder and
+the destination. The workflow sets `FOLLOWIT_LINUX_REMOTE_TARGET=1.1.1.1`, but
+the test skips on GitHub-hosted runners because they run on Azure VMs that
+block inbound ICMP, so external Trace/MTR cannot receive ICMP replies or
+errors ([GitHub-hosted runners documentation](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners)).
+Run it on a self-hosted runner or local network with root/raw-socket
+privileges; it skips unless `FOLLOWIT_LINUX_REMOTE_TARGET` is set:
 
 ```bash
 sudo env "PATH=$PATH" FOLLOWIT_LINUX_REMOTE_TARGET=1.1.1.1 \
@@ -739,11 +741,14 @@ It runs two steps under `-tags integration`:
    job. On `windows-latest`, ICMP and TCP loopback pass; UDP loopback probes are
    sent but the locally generated ICMP Port Unreachable is not delivered to the
    raw ICMP socket, so those subtests skip with an explicit message.
-2. **Full path**: `TestWindowsIntegrationRemotePath` runs multi-hop Trace and
-   two-cycle MTR for ICMP, UDP and TCP against an external IP literal supplied
-   by `FOLLOWIT_WINDOWS_REMOTE_TARGET` (the workflow sets `1.1.1.1`). It checks
-   that at least one intermediate responder and the destination are observed;
-   locally it skips unless that environment variable is set. To reproduce:
+2. **Full path (opt-in)**: `TestWindowsIntegrationRemotePath` runs multi-hop
+   Trace and two-cycle MTR for ICMP, UDP and TCP against an external IP literal
+   supplied by `FOLLOWIT_WINDOWS_REMOTE_TARGET` (the workflow sets `1.1.1.1`).
+   It checks that at least one intermediate responder and the destination are
+   observed, but automatically skips on GitHub-hosted runners because inbound
+   ICMP is blocked on Azure-hosted VMs ([docs](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners)).
+   Run it locally or on a self-hosted runner with that environment variable set
+   (it skips when unset). To reproduce:
 
 ```powershell
 go test -tags integration -v -count=1 -timeout 180s -run '^TestWindowsIntegration(Loopback|PingTTL|IPv6Loopback|ConcurrentSameTarget)$' .
@@ -754,8 +759,9 @@ go test -tags integration -v -count=1 -timeout 300s -run '^TestWindowsIntegratio
 CI uses the Go version from `go.mod` (`go-version-file`) across Linux (vet,
 race, coverage, build), macOS (vet, race, loopback integration with sudo,
 build), Windows (test, build, real-socket loopback integration), a
-cross-compilation job, and a Linux integration job (loopback + 2-hop netns +
-external full-path control test).
+cross-compilation job, and a Linux integration job (loopback + 2-hop netns).
+The external full-path steps on Linux and Windows are present but auto-skip on
+GitHub-hosted runners because inbound ICMP is blocked.
 
 ## License and acknowledgements
 

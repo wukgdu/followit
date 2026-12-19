@@ -57,7 +57,7 @@ jobs:
       - name: Windows real-socket loopback integration (skips if not elevated)
         shell: pwsh
         run: go test -tags integration -v -count=1 -timeout 180s -run '^TestWindowsIntegration(Loopback|PingTTL|IPv6Loopback|ConcurrentSameTarget)$' .
-      - name: Windows full-path network integration (external target)
+      - name: Windows full-path network integration (skips on GitHub-hosted runners)
         shell: pwsh
         env:
           FOLLOWIT_WINDOWS_REMOTE_TARGET: 1.1.1.1
@@ -84,7 +84,7 @@ jobs:
           done
 
   integration:
-    name: Linux integration (loopback + netns + remote)
+    name: Linux integration (loopback + netns)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -95,7 +95,7 @@ jobs:
       - name: Integration tests (skip automatically without privileges)
         working-directory: ${{ github.workspace }}
         run: sudo env "PATH=$PATH" bash "$PWD/scripts/integration.sh"
-      - name: Linux full-path network integration (external target)
+      - name: Linux full-path network integration (skips on GitHub-hosted runners)
         env:
           FOLLOWIT_LINUX_REMOTE_TARGET: 1.1.1.1
         run: sudo env "PATH=$PATH" FOLLOWIT_LINUX_REMOTE_TARGET="$FOLLOWIT_LINUX_REMOTE_TARGET" go test -tags integration -v -count=1 -timeout 300s -run '^TestLinuxIntegrationRemotePath$' .

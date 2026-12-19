@@ -202,9 +202,10 @@ func TestWindowsIntegrationIPv6Loopback(t *testing.T) {
 }
 
 // TestWindowsIntegrationRemotePath verifies multi-hop/full-path probing from a
-// Windows runner to an external IP literal. It skips locally unless
-// FOLLOWIT_WINDOWS_REMOTE_TARGET is set (the GitHub Actions Windows job sets a
-// stable public target); network reachability failures fail with diagnostics
+// Windows runner to an external IP literal. It skips unless
+// FOLLOWIT_WINDOWS_REMOTE_TARGET is set, and skips on GitHub-hosted runners
+// because inbound ICMP is blocked; run it locally or on a self-hosted runner.
+// Network reachability failures on eligible runners fail with diagnostics
 // rather than being mistaken for code passing.
 func TestWindowsIntegrationRemotePath(t *testing.T) {
 	runRemotePathIntegration(t, "FOLLOWIT_WINDOWS_REMOTE_TARGET")

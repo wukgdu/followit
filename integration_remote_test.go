@@ -34,15 +34,30 @@ func remotePathContainsHost(hosts []string, want string) bool {
 	return false
 }
 
+func isGitHubHostedRunner() bool {
+	if os.Getenv("RUNNER_ENVIRONMENT") == "github-hosted" {
+		return true
+	}
+	// RUNNER_ENVIRONMENT is set to "self-hosted" for self-hosted runners in
+	// GitHub Actions; if it is absent while GITHUB_ACTIONS is true, treat the
+	// runner as hosted to avoid failing on the blocked-ICMP path.
+	return os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("RUNNER_ENVIRONMENT") != "self-hosted"
+}
+
 // runRemotePathIntegration verifies multi-hop/full-path probing to an external
 // IP literal supplied by envName. It skips unless the environment variable is
-// set; network reachability failures fail with diagnostics rather than being
-// mistaken for code passing.
+// set, and skips on GitHub-hosted runners because Azure-hosted VMs block
+// inbound ICMP, so external Trace/MTR cannot receive ICMP replies or errors.
+// Network reachability failures on other runners fail with diagnostics rather
+// than being mistaken for code passing.
 func runRemotePathIntegration(t *testing.T, envName string) {
 	t.Helper()
 	target := os.Getenv(envName)
 	if target == "" {
-		t.Skipf("%s not set; CI enables external full-path validation", envName)
+		t.Skipf("%s not set; set it on a self-hosted runner or local network to run this opt-in test", envName)
+	}
+	if isGitHubHostedRunner() {
+		t.Skip("GitHub-hosted runners block inbound ICMP (Azure VMs), so external Trace/MTR cannot succeed; run this opt-in test on a self-hosted runner or local network (https://docs.github.com/en/actions/concepts/runners/github-hosted-runners)")
 	}
 	if net.ParseIP(target) == nil {
 		t.Fatalf("%s must be an IP literal, got %q", envName, target)

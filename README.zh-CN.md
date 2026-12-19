@@ -163,16 +163,19 @@ v1 仅使用 raw ICMP socket：
   ```
 - macOS：`sudo`（CI loopback 真实 socket 集成测试已通过）
 - Windows 10 及以上：管理员终端（实验性：CI loopback ICMP/TCP 已通过；Windows
-  job 还包含外部目标 `1.1.1.1` 的完整路径 ICMP/UDP/TCP Trace/MTR 验证。UDP
-  loopback 仍因本地生成的 ICMP Port Unreachable 未投递到 raw ICMP socket 而跳过；
-  项目要求的 Go 1.26+ 工具链不支持 Windows 7/8）
+  job 还包含外部目标 `1.1.1.1` 的完整路径步骤，但在 GitHub 托管 runner 上会
+  自动 skip，因为 Azure 虚拟机阻断入站 ICMP。UDP loopback 仍因本地生成的
+  ICMP Port Unreachable 未投递到 raw ICMP socket 而跳过；项目要求的 Go 1.26+
+  工具链不支持 Windows 7/8）
 
 无权限时库返回包装了 `ErrPermission` 的错误，CLI 打印 `sudo`/`setcap`
 提示并以退出码 `1` 结束。
 
-平台说明：Linux 为主力完整测试平台（CI 还包含外部目标的完整路径对照测试），
-macOS 需 `sudo` 支持；Windows 支持面向 **Windows 10 及以上**，因为项目要求的
-Go 1.26+ 工具链已不再支持 Windows 7/8。
+平台说明：Linux 为主力完整测试平台（含 CI loopback 与 2-hop netns）；Linux 和
+Windows 另有 opt-in 外部完整路径 Trace/MTR 测试，但 GitHub 托管 runner 的
+Azure 虚拟机会阻断入站 ICMP，因此会自动 skip，可在本地或 self-hosted runner
+运行。macOS 需 `sudo` 支持；Windows 支持面向 **Windows 10 及以上**，因为项目
+要求的 Go 1.26+ 工具链已不再支持 Windows 7/8。
 
 ## CLI 示例
 
@@ -246,12 +249,14 @@ make goreleaser         # 使用 GoReleaser 发布，产物在 dist/
 关闭 `icmp_ratelimit` 避免限速干扰，验证 ICMP/UDP/TCP 的 IPv4/IPv6 两跳
 路径、20 次并发 TCP 不丢首跳、MTR 各跳 `Sent` 一致；无权限时自动 skip。
 
-Linux CI 的 `integration` job 还会用 `TestLinuxIntegrationRemotePath`
-（`integration_remote_linux_test.go`）访问 workflow 指定的外部目标
-`1.1.1.1`，复用 `integration_remote_test.go` 的完整路径断言：对 ICMP/UDP/TCP
-运行多跳 Trace 和 2-cycle MTR，要求出现中间响应跳并到达目标。它用于对照判断
-GitHub 托管 runner 网络是否过滤外部 ICMP。本地未设置环境变量时自动 skip，
-可用 root/raw socket 权限复现：
+`TestLinuxIntegrationRemotePath`（`integration_remote_linux_test.go`）复用
+`integration_remote_test.go` 的完整路径断言：对 ICMP/UDP/TCP 运行多跳 Trace
+和 2-cycle MTR，要求出现中间响应跳并到达目标。workflow 会设置外部目标
+`FOLLOWIT_LINUX_REMOTE_TARGET=1.1.1.1`，但测试在 GitHub 托管 runner 上会自动
+skip，因为其 Azure 虚拟机阻断入站 ICMP，外部 Trace/MTR 收不到 ICMP 回包/错误
+（见 [GitHub-hosted runners 文档](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners)）。
+可在本地或 self-hosted runner 上用 root/raw socket 权限运行；未设置环境变量时
+自动 skip：
 
 ```bash
 sudo env "PATH=$PATH" FOLLOWIT_LINUX_REMOTE_TARGET=1.1.1.1 \
@@ -281,10 +286,13 @@ Windows 真实 socket 集成测试位于 `integration_windows_test.go`（构建�
    `windows-latest` 上 ICMP 和 TCP 的 loopback 测试通过；UDP 探测包已发送，
    但该 loopback 场景下本地生成的 ICMP Port Unreachable 未投递到 raw ICMP
    socket，因此 UDP loopback 子测试带明确信息 skip。
-2. **完整路径**：`TestWindowsIntegrationRemotePath` 通过环境变量
+2. **完整路径（opt-in）**：`TestWindowsIntegrationRemotePath` 通过环境变量
    `FOLLOWIT_WINDOWS_REMOTE_TARGET`（workflow 设置为 `1.1.1.1`）指定外部 IP，
    对 ICMP/UDP/TCP 运行多跳 Trace 和 2-cycle MTR，检查至少一个中间响应跳以及
-   目标可达；本地未设置该环境变量时自动 skip。本地可用管理员终端复现：
+   目标可达。该测试在 GitHub 托管 runner 上会自动 skip，因为 Azure 虚拟机阻断
+   入站 ICMP（见 [文档](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners)）。
+   可在本地或 self-hosted runner 设置该环境变量运行（未设置时自动 skip）。
+   管理员终端复现：
 
 ```powershell
 go test -tags integration -v -count=1 -timeout 180s -run '^TestWindowsIntegration(Loopback|PingTTL|IPv6Loopback|ConcurrentSameTarget)$' .

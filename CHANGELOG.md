@@ -17,10 +17,13 @@ project adheres to [Semantic Versioning](https://semver.org/).
   delivery limitation.
 - Linux full-path network control test (`TestLinuxIntegrationRemotePath`) using
   the same shared Trace/MTR assertions as the Windows remote test, enabled in
-  the Linux integration CI job with `FOLLOWIT_LINUX_REMOTE_TARGET=1.1.1.1`. It
-  provides a Linux-runner control for whether the hosted network path allows
-  external ICMP/UDP/TCP probing; it skips locally unless the environment
-  variable is set.
+  the Linux integration CI job with `FOLLOWIT_LINUX_REMOTE_TARGET=1.1.1.1`; it
+  skips locally unless the environment variable is set.
+- Both external full-path tests automatically skip on GitHub-hosted runners:
+  GitHub documents that Azure VMs hosting Windows runners (and Linux runners not
+  using multi-cloud compute) block inbound ICMP, so ping/traceroute cannot
+  receive ICMP replies or errors there. Run them on a self-hosted runner or
+  local network instead.
 
 ### Changed
 
