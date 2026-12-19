@@ -103,6 +103,68 @@ func TestPingMaxInFlightBackpressure(t *testing.T) {
 	}
 }
 
+func TestPingFatalReceiverReadErrorStops(t *testing.T) {
+	var calls, replies atomic.Int32
+	pr := &fakeProber{fn: func(ctx context.Context, ttl int) probe.Result {
+		calls.Add(1)
+		return probe.Result{Outcome: probe.OutcomeError, Err: ErrReadFailed, Sent: true}
+	}}
+	withFakeRuntime(t, pr, nil, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	start := time.Now()
+	res, err := Ping(ctx, "127.0.0.1", PingOptions{
+		Count:    0, // continuous mode must still abort on a fatal receiver error
+		Interval: time.Hour,
+		Timeout:  time.Second,
+		OnReply: func(reply PingReply) {
+			replies.Add(1)
+			if !errors.Is(reply.Err, ErrReadFailed) {
+				t.Errorf("reply error = %v, want ErrReadFailed", reply.Err)
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(res.Err, ErrReadFailed) {
+		t.Fatalf("PingResult.Err = %v, want ErrReadFailed", res.Err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("fatal Ping took %v to stop", elapsed)
+	}
+	if res.Sent != 1 || res.Received != 0 || calls.Load() != 1 || replies.Load() != 1 {
+		t.Fatalf("fatal Ping stats = %+v calls=%d replies=%d", res, calls.Load(), replies.Load())
+	}
+}
+
+func TestPingFatalAfterReplyPropagatesResultError(t *testing.T) {
+	var calls atomic.Int32
+	pr := &fakeProber{fn: func(ctx context.Context, ttl int) probe.Result {
+		if calls.Add(1) == 1 {
+			return probe.Result{
+				Outcome: probe.OutcomeDestination,
+				Addr:    net.ParseIP("127.0.0.1"),
+				RTT:     time.Millisecond,
+				Sent:    true,
+			}
+		}
+		return probe.Result{Outcome: probe.OutcomeError, Err: ErrReadFailed, Sent: true}
+	}}
+	withFakeRuntime(t, pr, nil, nil)
+	res, err := Ping(context.Background(), "127.0.0.1", PingOptions{
+		Count:    2,
+		Interval: time.Millisecond,
+		Timeout:  time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(res.Err, ErrReadFailed) || res.Sent != 2 || res.Received != 1 {
+		t.Fatalf("partial fatal Ping result = %+v, want Received=1 with ErrReadFailed", res)
+	}
+}
+
 func TestPingSequentialWaitsForCompletion(t *testing.T) {
 	var active, maxActive, calls atomic.Int32
 	pr := &fakeProber{fn: func(ctx context.Context, ttl int) probe.Result {

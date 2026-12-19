@@ -20,6 +20,12 @@ project adheres to [Semantic Versioning](https://semver.org/).
   shorten the shared lookup for other active waiters. The shared query has its
   own resolver timeout, is canceled only after all waiters leave, and still
   skips caching canceled results.
+- Fatal raw receiver read failures (`ErrReadFailed`) are now propagated
+  consistently by `Trace` and `Ping`, not only MTR: `TraceResult.Err` and
+  stream `EventTargetDone.Err` carry the error, and `Ping` stops scheduling new
+  probes while returning the error in `PingResult.Err` (preserving per-probe /
+  per-reply detail). CLI trace/ping therefore report the error and exit with
+  code `1` instead of appearing successful or only showing `!E`/loss.
 
 ## [0.4.2] - 2026-12-19
 

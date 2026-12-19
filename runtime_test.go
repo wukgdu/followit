@@ -56,6 +56,54 @@ func hopDestProber(destTTL int) *fakeProber {
 	}}
 }
 
+func TestTracePublicFatalReceiverReadError(t *testing.T) {
+	pr := &fakeProber{fn: func(ctx context.Context, ttl int) probe.Result {
+		return probe.Result{Outcome: probe.OutcomeError, Err: engine.ErrReadFailed, Sent: true}
+	}}
+	withFakeRuntime(t, pr, nil, nil)
+	results, err := Trace(context.Background(), []string{"127.0.0.1"}, Options{
+		MaxHops: 2, Queries: 2, Timeout: time.Second,
+	})
+	if err != nil {
+		t.Fatalf("Trace top-level error should remain nil for target receiver failure: %v", err)
+	}
+	if len(results) != 1 || !errors.Is(results[0].Err, ErrReadFailed) ||
+		!errors.Is(results[0].Err, engine.ErrReadFailed) {
+		t.Fatalf("Trace fatal read result = %+v", results)
+	}
+	foundProbeErr := false
+	for _, h := range results[0].Hops {
+		for _, p := range h.Probes {
+			if p.Status == StatusError && errors.Is(p.Err, ErrReadFailed) {
+				foundProbeErr = true
+			}
+		}
+	}
+	if !foundProbeErr {
+		t.Fatalf("probe-level errors were not preserved: %+v", results[0].Hops)
+	}
+
+	withFakeRuntime(t, pr, nil, nil)
+	ch, err := TraceStreamReliable(context.Background(), []string{"127.0.0.1"}, Options{
+		MaxHops: 1, Queries: 1, Timeout: time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var targetDone *Event
+	for ev := range ch {
+		if ev.Type == EventTargetDone {
+			cp := ev
+			targetDone = &cp
+		}
+	}
+	if targetDone == nil || targetDone.Result == nil ||
+		!errors.Is(targetDone.Err, ErrReadFailed) ||
+		!errors.Is(targetDone.Result.Err, ErrReadFailed) {
+		t.Fatalf("TraceStream target done = %+v, want fatal read error", targetDone)
+	}
+}
+
 func TestTracePublicWithFakeRuntimeOrderAndErrors(t *testing.T) {
 	pr := &fakeProber{fn: func(ctx context.Context, ttl int) probe.Result {
 		if ttl == 1 {

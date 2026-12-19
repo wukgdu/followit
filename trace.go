@@ -69,7 +69,7 @@ type TraceResult struct {
 	Hops     []Hop
 	Started  time.Time
 	Finished time.Time
-	Err      error // target-level error (resolution, permission, cancellation)
+	Err      error // target-level error (resolution, permission, cancellation, fatal receiver read failure)
 
 	// MaxHops and Queries record the configured limits for formatting.
 	MaxHops int
@@ -199,8 +199,9 @@ func traceErrorResult(target string, opt Options, started time.Time, err error) 
 // Trace probes every target and returns results in the same order as targets.
 // Individual target failures are stored in TraceResult.Err and do not cancel
 // other targets. The top-level error is reserved for engine initialization or
-// option validation failures. Probes for all targets share one raw ICMP
-// receiver and a global Parallel in-flight limit. An empty targets slice
+// option validation failures. Fatal raw receiver read failures are recorded in
+// the affected targets' TraceResult.Err. Probes for all targets share one raw
+// ICMP receiver and a global Parallel in-flight limit. An empty targets slice
 // returns an empty result without opening raw sockets.
 func Trace(ctx context.Context, targets []string, opt Options) ([]*TraceResult, error) {
 	norm, err := normalizeTraceOptions(opt)
@@ -382,6 +383,7 @@ type traceState struct {
 	cancels      map[int][]context.CancelFunc
 	reachedTTL   int
 	ips          map[string]struct{}
+	fatalErr     error
 }
 
 func newTraceState(target string, addr net.IP, started time.Time, opt Options, nr *nameResolver, emit func(Event)) *traceState {
@@ -505,6 +507,9 @@ func (s *traceState) record(ttl, q int, res probe.Result) {
 	}
 	p := resultToProbe(res, hostname)
 	s.mu.Lock()
+	if res.Outcome == probe.OutcomeError && errors.Is(res.Err, ErrReadFailed) && s.fatalErr == nil {
+		s.fatalErr = res.Err
+	}
 	if q >= 0 && q < len(s.slots[ttl]) {
 		s.slots[ttl][q] = probeSlot{probe: p, set: true}
 	}
@@ -690,6 +695,10 @@ func (s *traceState) buildResult(ctx context.Context) *TraceResult {
 	if ctx != nil {
 		ctxErr = ctx.Err()
 	}
+	resultErr := ctxErr
+	if resultErr == nil {
+		resultErr = s.fatalErr
+	}
 	hops := make([]Hop, 0, limit-s.first+1)
 	for ttl := s.first; ttl <= limit; ttl++ {
 		hop := s.buildHopLocked(ttl)
@@ -711,7 +720,7 @@ func (s *traceState) buildResult(ctx context.Context) *TraceResult {
 		Hops:     hops,
 		Started:  s.started,
 		Finished: time.Now(),
-		Err:      ctxErr,
+		Err:      resultErr,
 		MaxHops:  s.max,
 		Queries:  s.queries,
 	}

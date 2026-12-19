@@ -441,9 +441,12 @@ emits one deep-copied snapshot per completed cycle, then a final
 cancellation, and `MTRReport.Err` / the final snapshot's `Err` equal
 `ctx.Err()` on cancellation. Transient raw receiver read errors are retried
 briefly; a fatal or persistent receiver read failure aborts the session with
-`ErrReadFailed` in the report/snapshot (and causes active/future probes on that
-address family to fail with the same sentinel instead of silent timeouts, which
-`Trace` and `Ping` surface as probe errors). The first cycle schedules the full
+`ErrReadFailed` in the report/snapshot. Active and future probes on that address
+family fail with the same sentinel instead of silently timing out; `Trace`
+surfaces it in `TraceResult.Err` (and stream `EventTargetDone.Err`), and `Ping`
+stops scheduling new probes when it observes the fatal error and returns it in
+`PingResult.Err`. Each API also preserves the per-probe/per-reply error detail.
+The first cycle schedules the full
 `FirstHop..MaxHops` range so the whole path is discovered immediately; once a
 probe reports the destination, pending or in-flight probes at higher TTLs are
 skipped/canceled within the same cycle (like `Trace`'s reached-TTL cutoff),

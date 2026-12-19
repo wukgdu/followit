@@ -39,7 +39,8 @@ type PingReply struct {
 	Err    error
 }
 
-// PingResult holds cumulative statistics for a Ping run.
+// PingResult holds cumulative statistics for a Ping run. Err carries
+// target-level errors, cancellation, or a fatal receiver read failure.
 type PingResult struct {
 	Target      string
 	Addr        net.IP
@@ -129,10 +130,12 @@ const pingTTL = 64
 // due sends wait for a completion (backpressure) instead of launching
 // unbounded probes or dropping requests. Individual echo failures (timeouts,
 // unreachable responses, and local probe errors) are delivered via
-// PingOptions.OnReply and counted as losses; target resolution or engine
-// failures are returned in PingResult.Err, while initialization and option
-// validation errors are returned directly. Callers must drain replies promptly
-// or cancel ctx if OnReply blocks.
+// PingOptions.OnReply and counted as losses; a fatal raw receiver read failure
+// stops scheduling new probes and is returned in PingResult.Err (as well as
+// the triggering reply's Err). Target resolution or other engine failures are
+// returned in PingResult.Err, while initialization and option validation errors
+// are returned directly. Callers must drain replies promptly or cancel ctx if
+// OnReply blocks.
 func Ping(ctx context.Context, target string, opt PingOptions) (*PingResult, error) {
 	norm, err := normalizePingOptions(opt)
 	if err != nil {
@@ -196,6 +199,7 @@ func Ping(ctx context.Context, target string, opt PingOptions) (*PingResult, err
 	canceled := false
 	sawCanceled := false
 	sendDue := false
+	var fatalErr error
 
 	stopTimer := func() {
 		if !timer.Stop() {
@@ -217,6 +221,9 @@ func Ping(ctx context.Context, target string, opt PingOptions) (*PingResult, err
 				maxRTT = reply.RTT
 			}
 			totalRTT += reply.RTT
+		}
+		if reply.Status == StatusError && errors.Is(reply.Err, ErrReadFailed) && fatalErr == nil {
+			fatalErr = reply.Err
 		}
 		if out.res.Outcome == probe.OutcomeError && ctx.Err() != nil {
 			sawCanceled = true
@@ -285,6 +292,12 @@ func Ping(ctx context.Context, target string, opt PingOptions) (*PingResult, err
 		case out := <-results:
 			inFlight--
 			handle(out)
+			if fatalErr != nil && !doneSending {
+				doneSending = true
+				sendDue = false
+				timerC = nil
+				stopTimer()
+			}
 			if norm.Sequential && inFlight == 0 && !doneSending && !canceled && ctx.Err() == nil && !sendDue {
 				timer.Reset(norm.Interval)
 				timerC = timer.C
@@ -315,6 +328,8 @@ func Ping(ctx context.Context, target string, opt PingOptions) (*PingResult, err
 		if result.Err == nil {
 			result.Err = context.Canceled
 		}
+	} else if fatalErr != nil {
+		result.Err = fatalErr
 	}
 	return result, nil
 }

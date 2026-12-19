@@ -62,8 +62,10 @@
   `EAGAIN`、`ENOBUFS`、`ENOMEM`、`EMSGSIZE` 等）做有界指数退避重试，不因一次
   抖动永久退出。致命错误或重试耗尽时标记该地址族失败，唤醒在途 probe 并拒绝
   后续 probe（错误包装 `ErrReadFailed`），关闭 raw socket；MTR 会话以
-  `MTRReport.Err` / 最终快照 `Err` 终止而不是静默超时或只记丢包，Trace/Ping
-  以 probe 错误暴露。
+  `MTRReport.Err` / 最终快照 `Err` 终止而不是静默超时或只记丢包；Trace 将其
+  写入 `TraceResult.Err`（以及流事件的 `EventTargetDone.Err`）；Ping 收到该
+  致命错误后停止调度新 probe 并写入 `PingResult.Err`，同时保留 probe/reply
+  级别的错误信息。
 - MTR 第一轮调度完整 TTL 范围，一旦发现目标，同一 cycle 内会跳过/取消更高
   TTL 的未发与在途探测（类似 Trace 的 reached TTL 截断）；后续轮只探测已发现
   路径，保证每跳 `Sent` 一致并减少触发路由 ICMP 限速的突发；统计含

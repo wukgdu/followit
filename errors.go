@@ -17,7 +17,9 @@ var (
 	ErrCanceled    = errors.New("followit: canceled")
 	ErrInvalidArg  = errors.New("followit: invalid argument")
 	// ErrReadFailed reports that a raw ICMP receiver read loop failed after
-	// retrying; pending and future probes on that address family return it.
+	// retrying; pending and future probes on that address family return it,
+	// and TraceResult.Err, PingResult.Err and MTRReport.Err propagate it as a
+	// fatal session/target error.
 	ErrReadFailed = engine.ErrReadFailed
 )
 
