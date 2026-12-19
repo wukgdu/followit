@@ -280,14 +280,14 @@ func TestWindowsIntegrationRemotePath(t *testing.T) {
 				t.Logf("%s trace to %s (%s): hops=%d destTTL=%d intermediate=%d",
 					tc.proto, target, r.Addr, len(r.Hops), destTTL, intermediate)
 				if destTTL == 0 {
-					t.Fatalf("remote path did not reach %s with %s within %d hops: %+v",
+					t.Fatalf("remote path did not reach %s with %s within %d hops (check Windows Firewall allows inbound ICMP/ICMPv6): %+v",
 						target, tc.proto, opt.MaxHops, r.Hops)
 				}
 				if destTTL < 2 {
 					t.Fatalf("remote trace destination at TTL %d; expected a multi-hop path", destTTL)
 				}
 				if intermediate == 0 {
-					t.Fatalf("remote trace saw no intermediate responder hops: %+v", r.Hops)
+					t.Fatalf("remote trace saw no intermediate responder hops (check Windows Firewall allows inbound ICMP/ICMPv6): %+v", r.Hops)
 				}
 			})
 			t.Run("mtr", func(t *testing.T) {
@@ -328,10 +328,10 @@ func TestWindowsIntegrationRemotePath(t *testing.T) {
 					}
 				}
 				if !windowsContainsHost(last.Hosts, r.Addr.String()) {
-					t.Fatalf("MTR last hop hosts = %v, want target %s (report=%+v)", last.Hosts, r.Addr, r)
+					t.Fatalf("MTR last hop hosts = %v, want target %s (check Windows Firewall allows inbound ICMP/ICMPv6) (report=%+v)", last.Hosts, r.Addr, r)
 				}
 				if intermediate == 0 {
-					t.Fatalf("MTR saw no intermediate responding hops: %+v", r.Hops)
+					t.Fatalf("MTR saw no intermediate responding hops (check Windows Firewall allows inbound ICMP/ICMPv6): %+v", r.Hops)
 				}
 				t.Logf("%s MTR to %s (%s): hops=%d last=%+v",
 					tc.proto, target, r.Addr, len(r.Hops), last)

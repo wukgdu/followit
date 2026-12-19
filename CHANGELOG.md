@@ -12,9 +12,11 @@ project adheres to [Semantic Versioning](https://semver.org/).
   (`TestWindowsIntegrationRemotePath`) and a dedicated CI Windows step. The
   test runs multi-hop Trace and two-cycle MTR for ICMP/UDP/TCP against
   `FOLLOWIT_WINDOWS_REMOTE_TARGET` (workflow default `1.1.1.1`), asserting an
-  intermediate responder and final destination are observed. UDP loopback tests
-  remain explicitly skipped due the known Windows loopback ICMP Port Unreachable
-  delivery limitation.
+  intermediate responder and final destination are observed. Windows Defender
+  Firewall must allow inbound ICMPv4/ICMPv6 for remote Trace/MTR/Ping; the
+  workflow adds `icmpv4:any,any` and `icmpv6:any,any` allow rules before this
+  step. UDP loopback tests remain explicitly skipped due the known Windows
+  loopback ICMP Port Unreachable delivery limitation.
 
 ### Changed
 

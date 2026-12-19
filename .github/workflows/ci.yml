@@ -57,6 +57,11 @@ jobs:
       - name: Windows real-socket loopback integration (skips if not elevated)
         shell: pwsh
         run: go test -tags integration -v -count=1 -timeout 180s -run '^TestWindowsIntegration(Loopback|PingTTL|IPv6Loopback|ConcurrentSameTarget)$' .
+      - name: Allow inbound ICMP/ICMPv6 for Windows full-path test
+        shell: pwsh
+        run: |
+          netsh advfirewall firewall add rule name="followit Allow All ICMPv4" protocol=icmpv4:any,any dir=in action=allow | Out-Null
+          netsh advfirewall firewall add rule name="followit Allow All ICMPv6" protocol=icmpv6:any,any dir=in action=allow | Out-Null
       - name: Windows full-path network integration (external target)
         shell: pwsh
         env:

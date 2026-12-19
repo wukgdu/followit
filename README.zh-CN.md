@@ -163,9 +163,12 @@ v1 仅使用 raw ICMP socket：
   ```
 - macOS：`sudo`（CI loopback 真实 socket 集成测试已通过）
 - Windows 10 及以上：管理员终端（实验性：CI loopback ICMP/TCP 已通过；Windows
-  job 还包含外部目标 `1.1.1.1` 的完整路径 ICMP/UDP/TCP Trace/MTR 验证。UDP
-  loopback 仍因本地生成的 ICMP Port Unreachable 未投递到 raw ICMP socket 而跳过；
-  项目要求的 Go 1.26+ 工具链不支持 Windows 7/8）
+  job 还包含外部目标 `1.1.1.1` 的完整路径 ICMP/UDP/TCP Trace/MTR 验证。远端
+  Trace/MTR/Ping 需要 Windows Defender Firewall 允许入站 ICMPv4/ICMPv6，
+  否则远端回包/错误可能被丢弃但 TCP connect 仍可成功；具体 `netsh` 命令见下方
+  Windows 集成测试说明。UDP loopback 仍因本地生成的 ICMP Port Unreachable 未
+  投递到 raw ICMP socket 而跳过；项目要求的 Go 1.26+ 工具链不支持 Windows
+  7/8）
 
 无权限时库返回包装了 `ErrPermission` 的错误，CLI 打印 `sudo`/`setcap`
 提示并以退出码 `1` 结束。
@@ -270,9 +273,14 @@ Windows 真实 socket 集成测试位于 `integration_windows_test.go`（构建�
 2. **完整路径**：`TestWindowsIntegrationRemotePath` 通过环境变量
    `FOLLOWIT_WINDOWS_REMOTE_TARGET`（workflow 设置为 `1.1.1.1`）指定外部 IP，
    对 ICMP/UDP/TCP 运行多跳 Trace 和 2-cycle MTR，检查至少一个中间响应跳以及
-   目标可达；本地未设置该环境变量时自动 skip。本地可用管理员终端复现：
+   目标可达。workflow 会在该步骤前添加允许全部 ICMPv4/ICMPv6 的 Windows
+   Firewall 入站规则，否则 Windows Defender Firewall 可能丢弃远端 Echo
+   Reply/Time Exceeded/Destination Unreachable（但 TCP connect 仍可能到达）。
+   本地未设置该环境变量时自动 skip。管理员终端复现：
 
 ```powershell
+netsh advfirewall firewall add rule name="followit Allow All ICMPv4" protocol=icmpv4:any,any dir=in action=allow
+netsh advfirewall firewall add rule name="followit Allow All ICMPv6" protocol=icmpv6:any,any dir=in action=allow
 go test -tags integration -v -count=1 -timeout 180s -run '^TestWindowsIntegration(Loopback|PingTTL|IPv6Loopback|ConcurrentSameTarget)$' .
 $env:FOLLOWIT_WINDOWS_REMOTE_TARGET = "1.1.1.1"
 go test -tags integration -v -count=1 -timeout 300s -run '^TestWindowsIntegrationRemotePath$' .
