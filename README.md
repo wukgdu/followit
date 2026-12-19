@@ -215,7 +215,7 @@ Non-TTY single-target `mtr` without flags also uses report mode with 10 cycles.
 | `-c, --count int` | `0` (until interrupted) | number of ICMP Echo requests; `0` runs until `SIGINT`/`SIGTERM` |
 | `-i, --interval duration` | `1s` | wait between request sends (minimum `1ms`) |
 | `--max-in-flight int` | `32` | maximum concurrent ICMP Echo probes (minimum `1`) |
-| `--yes` | off | skip the high-rate confirmation prompt (required in non-interactive runs) |
+| `--yes` | off | skip the high-rate/backpressure confirmation prompt (required in non-interactive runs) |
 | `-w, --timeout duration` | `3s` | per-reply timeout |
 | `-4, --ipv4` | off | force IPv4 |
 | `-6, --ipv6` | off | force IPv6 (mutually exclusive with `-4`) |
@@ -243,12 +243,17 @@ standard ping, it exits with code `1` when no reply was received; interruption
 (`Ctrl+C`) prints the summary so far.
 
 High-rate ping settings require confirmation before any probe is sent:
-an interval below `10ms`, or (outside `--sequential`) a
-`timeout/interval` ratio above `--max-in-flight`. On a TTY (stdin and stdout),
-`followit ping` prints a warning and asks `Continue? [y/N]`; answering no
-exits with code `1` without probing. In non-interactive runs the same settings
-are a usage error (exit code `2`) unless `--yes` is passed; `--yes` confirms
-the parameters without prompting. Normal-rate settings never prompt.
+an interval below `10ms`, or (outside `--sequential`) an interval below
+`100ms` whose `timeout/interval` ratio exceeds `--max-in-flight`. A
+single-probe run (`-c 1`) is exempt regardless of the other settings;
+multi-probe runs keep the rate checks (for example `-c 100 -i 1ms` still
+prompts). Lowering `--max-in-flight` alone does not trigger confirmation for
+widely spaced sends (for example the defaults with `--max-in-flight 1` only
+pace sends via backpressure). On a TTY (stdin and stdout), `followit ping`
+prints a warning and asks `Continue? [y/N]`; answering no exits with code `1`
+without probing. In non-interactive runs the same settings are a usage error
+(exit code `2`) unless `--yes` is passed; `--yes` confirms the parameters
+without prompting. Normal-rate settings never prompt.
 
 ### Exit codes
 

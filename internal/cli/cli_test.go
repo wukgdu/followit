@@ -198,6 +198,26 @@ func TestConfirmPingRisk(t *testing.T) {
 	}) {
 		t.Fatal("timeout/interval above max-in-flight should need confirmation")
 	}
+	// Single-probe runs never prompt; multi-probe runs keep the rate checks
+	// even when the interval is tiny.
+	for _, bounded := range []followit.PingOptions{
+		{Count: 1, Interval: time.Millisecond, Timeout: time.Hour, MaxInFlight: 1},
+		{Interval: time.Second, Timeout: 3 * time.Second, MaxInFlight: 1},
+		{Interval: 100 * time.Millisecond, Timeout: 20 * time.Second, MaxInFlight: 1},
+	} {
+		if pingNeedsConfirmation(bounded) {
+			t.Fatalf("bounded/low-rate ping should not need confirmation: %+v", bounded)
+		}
+	}
+	for _, highRate := range []followit.PingOptions{
+		{Count: 22, Interval: 5 * time.Millisecond},
+		{Count: 100, Interval: time.Millisecond},
+		{Interval: 50 * time.Millisecond, Timeout: 3 * time.Second, MaxInFlight: 1},
+	} {
+		if !pingNeedsConfirmation(highRate) {
+			t.Fatalf("high-rate/backpressured ping should need confirmation: %+v", highRate)
+		}
+	}
 
 	high := followit.PingOptions{Interval: time.Millisecond, Timeout: time.Second, MaxInFlight: 2}
 	var out bytes.Buffer
@@ -228,7 +248,7 @@ func TestConfirmPingRisk(t *testing.T) {
 		if ok != tc.want {
 			t.Fatalf("interactive %s = %v, want %v", tc.name, ok, tc.want)
 		}
-		if !strings.Contains(out.String(), "warning: high-rate ping parameters") ||
+		if !strings.Contains(out.String(), "warning: high-rate or backpressured ping parameters") ||
 			!strings.Contains(out.String(), "Continue? [y/N]") {
 			t.Fatalf("interactive %s prompt = %q", tc.name, out.String())
 		}

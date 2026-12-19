@@ -22,10 +22,12 @@
   probe 完成，不丢请求也不无限并发；`--sequential` 会等待上一次 probe 回复
   或超时后再等待间隔发送下一次（同时最多 1 个在途 probe）；Linux/macOS/
   Windows 的回复行包含回包 TTL / IPv6 Hop Limit（`ttl=N`）；仅接受 Ping
-  flags（不支持 trace/mtr 的 `-p`、`-m`、`--rdns` 等参数）。高危参数
-  （间隔 <10ms，或并发模式下 `timeout/interval` 超过 `--max-in-flight`）在
-  TTY 下会先警告并要求 `Continue? [y/N]` 二次确认，拒绝则不发包并以退出码 1
-  结束；非 TTY 运行必须显式传 `--yes`，否则退出码 2；库示例见
+  flags（不支持 trace/mtr 的 `-p`、`-m`、`--rdns` 等参数）。高危/背压参数
+  （间隔 <10ms，或非 sequential 下间隔 <100ms 且 `timeout/interval` 超过
+  `--max-in-flight`）在 TTY 下会先警告并要求 `Continue? [y/N]` 二次确认，拒绝
+  则不发包并以退出码 1 结束；仅单包（`-c 1`）豁免，多包仍按发送间隔判定
+  （如 `-c 100 -i 1ms` 会提示），仅降低 `--max-in-flight` 不会因背压误触发
+  确认；非 TTY 运行必须显式传 `--yes`，否则退出码 2；库示例见
   `examples/ping/main.go`。
 - Trace 支持 `--stream`（单目标）：按 TTL 升序，每跳探测完成后输出一行，
   该跳的多次 probe（host/RTT、`*`、`!E`）放在同一行（高 TTL 先返回会等待低

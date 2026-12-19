@@ -4,6 +4,17 @@ All notable changes to followit are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Refined Ping confirmation heuristics: single-probe runs (`-c 1`) no longer
+  prompt, while multi-probe runs keep the rate checks, and the non-sequential
+  backpressure ratio check now only applies to intervals below 100ms. Widely
+  spaced pings with a lowered `--max-in-flight` (for example defaults with
+  `--max-in-flight 1`) no longer trigger a high-rate prompt; the warning text
+  now says "high-rate or backpressured".
+
 ## [0.4.0] - 2026-12-19
 
 ### Added

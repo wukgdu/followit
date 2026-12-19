@@ -140,7 +140,7 @@ func pingFlagsUsage() string {
   -c, --count int           echo requests to send (default 0 = until interrupted)
   -i, --interval duration   wait between echo requests (default 1s, minimum 1ms)
       --max-in-flight int   maximum concurrent probes (default 32)
-      --yes                 confirm high-rate ping parameters without prompting
+      --yes                 confirm high-rate/backpressured ping parameters without prompting
   -w, --timeout duration    per-reply timeout (default 3s)
   -4, --ipv4                force IPv4
   -6, --ipv6                force IPv6 (mutually exclusive with -4/--ipv4)
@@ -186,8 +186,9 @@ func usagePing(w io.Writer) {
 Send ICMP/ICMPv6 Echo requests to one target. By default it runs until
 interrupted; use -c/--count to send a fixed number of requests. Only the
 Ping flags below are accepted; trace/MTR flags are not valid for ping.
-High-rate settings (interval below 10ms, or non-sequential timeout/interval
-above --max-in-flight) prompt for confirmation on a TTY before probing;
+Tiny intervals (below 10ms), or intervals below 100ms whose non-sequential
+timeout/interval ratio exceeds --max-in-flight, prompt for confirmation on a
+TTY before probing; only single-probe runs (-c 1) are exempt, and
 non-interactive runs need --yes.
 
 `+pingFlagsUsage())
@@ -690,12 +691,22 @@ func effectivePingGuard(opt followit.PingOptions) (interval, timeout time.Durati
 	return interval, timeout, maxInFlight
 }
 
+const (
+	pingTinyInterval              = 10 * time.Millisecond
+	pingBackpressureCheckInterval = 100 * time.Millisecond
+)
+
 func pingNeedsConfirmation(opt followit.PingOptions) bool {
 	interval, timeout, maxInFlight := effectivePingGuard(opt)
-	if interval < 10*time.Millisecond {
+	// A single probe cannot form a sustained high-rate run, regardless of the
+	// configured interval, timeout or in-flight cap.
+	if opt.Count == 1 {
+		return false
+	}
+	if interval < pingTinyInterval {
 		return true
 	}
-	if opt.Sequential {
+	if opt.Sequential || interval >= pingBackpressureCheckInterval {
 		return false
 	}
 	return float64(timeout)/float64(interval) > float64(maxInFlight)
@@ -707,9 +718,9 @@ func confirmPingRisk(opt followit.PingOptions, yes, interactive bool, in io.Read
 	}
 	interval, timeout, maxInFlight := effectivePingGuard(opt)
 	if !interactive {
-		return false, errors.New("high-rate ping parameters require --yes in non-interactive mode (or use a larger interval/timeout)")
+		return false, errors.New("high-rate or backpressured ping parameters require --yes in non-interactive mode (or use a larger interval/timeout)")
 	}
-	fmt.Fprintf(out, "warning: high-rate ping parameters (interval=%s, timeout=%s, max-in-flight=%d); in-flight probes will be capped and excess sends delayed.\n", interval, timeout, maxInFlight)
+	fmt.Fprintf(out, "warning: high-rate or backpressured ping parameters (interval=%s, timeout=%s, max-in-flight=%d); in-flight probes are capped and excess sends may be delayed.\n", interval, timeout, maxInFlight)
 	fmt.Fprint(out, "Continue? [y/N]: ")
 	line, err := bufio.NewReader(in).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
