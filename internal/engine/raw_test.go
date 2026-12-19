@@ -209,6 +209,69 @@ func TestNewFamiliesErrorsAndSources(t *testing.T) {
 	}
 }
 
+func TestEngineSendICMPConcurrentAcrossFamilies(t *testing.T) {
+	fake4 := newFakeRawConn(FamilyV4)
+	fake6 := newFakeRawConn(FamilyV6)
+	withFakeOpener(t, func(fam Family, src net.IP) (packetConn, error) {
+		if fam == FamilyV4 {
+			return fake4, nil
+		}
+		return fake6, nil
+	})
+	eng, err := New(Config{WantV4: true, WantV6: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+	p4, err := eng.RegisterICMP(NormalizeIP(net.ParseIP("127.0.0.1")), FamilyV4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p6, err := eng.RegisterICMP(NormalizeIP(net.ParseIP("2001:db8::1")), FamilyV6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered4 := make(chan struct{}, 1)
+	entered6 := make(chan struct{}, 1)
+	release := make(chan struct{})
+	fake4.onWrite = func([]byte, net.Addr) {
+		entered4 <- struct{}{}
+		<-release
+	}
+	fake6.onWrite = func([]byte, net.Addr) {
+		entered6 <- struct{}{}
+		<-release
+	}
+	errCh := make(chan error, 2)
+	go func() { errCh <- eng.SendICMP(p4, 1, 24) }()
+	select {
+	case <-entered4:
+	case <-time.After(time.Second):
+		t.Fatal("IPv4 send did not start")
+	}
+	go func() { errCh <- eng.SendICMP(p6, 1, 24) }()
+	serialized := false
+	select {
+	case <-entered6:
+	case <-time.After(200 * time.Millisecond):
+		serialized = true
+	}
+	close(release)
+	for i := 0; i < 2; i++ {
+		select {
+		case err := <-errCh:
+			if err != nil {
+				t.Fatalf("SendICMP error: %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("SendICMP did not finish")
+		}
+	}
+	if serialized {
+		t.Fatal("IPv4 and IPv6 SendICMP were serialized by a shared send lock")
+	}
+}
+
 func TestEngineSendICMPAndReadLoop(t *testing.T) {
 	fake := newFakeRawConn(FamilyV4)
 	withFakeOpener(t, func(fam Family, src net.IP) (packetConn, error) { return fake, nil })

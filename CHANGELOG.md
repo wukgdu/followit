@@ -6,6 +6,13 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- `Engine.SendICMP` now builds and marshals the ICMP payload before taking the
+  send lock, and serializes `SetTTL` + `WriteTo` with a per-raw-socket (per
+  address family) lock instead of one engine-wide `sendMu`; IPv4 and IPv6 sends
+  no longer contend with each other and the critical section is shorter.
+
 ### Fixed
 
 - Reverse-DNS singleflight queries are no longer tied to the first caller's

@@ -171,6 +171,9 @@ const (
 type rawSocket struct {
 	family Family
 	conn   packetConn
+	// sendMu serializes SetTTL + WriteTo on this socket so concurrent probes
+	// on the same address family cannot interfere with the socket-wide TTL.
+	sendMu sync.Mutex
 }
 
 // Engine owns shared raw ICMP sockets, protocol-specific pending tables and
@@ -186,7 +189,6 @@ type Engine struct {
 	familyErr     map[Family]error
 	closed        bool
 	closeOnce     sync.Once
-	sendMu        sync.Mutex
 
 	mu         sync.Mutex
 	nextKey    uint32
@@ -704,32 +706,14 @@ func (e *Engine) Unregister(p *Pending) {
 }
 
 // SendICMP serializes TTL/HopLimit selection and the raw write on the shared
-// socket so every probe leaves with the intended TTL.
+// socket so every probe leaves with the intended TTL. Payload/message
+// construction happens before taking the socket send lock.
 func (e *Engine) SendICMP(p *Pending, ttl, payloadSize int) error {
 	if payloadSize <= 0 {
 		payloadSize = 56
 	}
 	if payloadSize < echoHeaderSize {
 		return errBadPayload
-	}
-	e.sendMu.Lock()
-	defer e.sendMu.Unlock()
-	e.mu.Lock()
-	s := e.sockets[p.family]
-	closed := e.closed
-	famErr := e.familyErr[p.family]
-	e.mu.Unlock()
-	if closed {
-		return errEngineClosed
-	}
-	if famErr != nil {
-		return famErr
-	}
-	if s == nil {
-		return errNoSocket
-	}
-	if err := setRawTTL(s, ttl); err != nil {
-		return err
 	}
 	data := make([]byte, payloadSize)
 	binary.BigEndian.PutUint32(data[:4], p.key)
@@ -747,6 +731,40 @@ func (e *Engine) SendICMP(p *Pending, ttl, payloadSize int) error {
 	}
 	b, err := msg.Marshal(nil)
 	if err != nil {
+		return err
+	}
+
+	e.mu.Lock()
+	s := e.sockets[p.family]
+	closed := e.closed
+	famErr := e.familyErr[p.family]
+	e.mu.Unlock()
+	if closed {
+		return errEngineClosed
+	}
+	if famErr != nil {
+		return famErr
+	}
+	if s == nil {
+		return errNoSocket
+	}
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
+
+	// Re-check after waiting for the socket lock in case the engine closed or
+	// the receiver failed while this probe was queued.
+	e.mu.Lock()
+	closed = e.closed
+	famErr = e.familyErr[p.family]
+	e.mu.Unlock()
+	if closed {
+		return errEngineClosed
+	}
+	if famErr != nil {
+		return famErr
+	}
+
+	if err := setRawTTL(s, ttl); err != nil {
 		return err
 	}
 	p.MarkSent(e.now())
