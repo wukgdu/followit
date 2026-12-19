@@ -11,6 +11,18 @@ import (
 	"golang.org/x/net/ipv6"
 )
 
+func openPlatformRawSocket(fam Family, network, address string) (packetConn, error) {
+	pc, err := icmp.ListenPacket(network, address)
+	if err != nil {
+		return nil, fmt.Errorf("followit: open raw %s socket on %s: %w", fam, address, err)
+	}
+	if err := enableRawSocketTTL(pc, fam); err != nil {
+		_ = pc.Close()
+		return nil, fmt.Errorf("followit: enable %s TTL reception on %s: %w", fam, address, err)
+	}
+	return &icmpRawConn{pc: pc, family: fam}, nil
+}
+
 func enableRawSocketTTL(pc *icmp.PacketConn, fam Family) error {
 	if pc == nil {
 		return errNoSocket

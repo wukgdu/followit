@@ -71,13 +71,5 @@ func openRawSocket(fam Family, src net.IP) (packetConn, error) {
 	default:
 		return nil, fmt.Errorf("followit: unsupported address family %d", fam)
 	}
-	pc, err := icmp.ListenPacket(network, address)
-	if err != nil {
-		return nil, fmt.Errorf("followit: open raw %s socket on %s: %w", fam, address, err)
-	}
-	if err := enableRawSocketTTL(pc, fam); err != nil {
-		_ = pc.Close()
-		return nil, fmt.Errorf("followit: enable %s TTL reception on %s: %w", fam, address, err)
-	}
-	return &icmpRawConn{pc: pc, family: fam}, nil
+	return openPlatformRawSocket(fam, network, address)
 }

@@ -226,10 +226,11 @@ scheduling the next request. With `--sequential`, at most one probe is in
 flight: the next request is sent after the current reply or timeout completes
 and the `-i` interval elapses. Each reply or timeout is printed as it
 completes, followed by a summary with transmitted/received counts, loss
-percentage, and RTT min/avg/max. On Linux and macOS, reply lines also include
-the received packet TTL / IPv6 Hop Limit (`ttl=<n>`); platforms without reply
-TTL support omit the field. Like standard ping, it exits with code `1` when no
-reply was received; interruption (`Ctrl+C`) prints the summary so far.
+percentage, and RTT min/avg/max. On Linux, macOS and Windows, reply lines also
+include the received packet TTL / IPv6 Hop Limit (`ttl=<n>`); platforms
+without reply TTL support omit the field. Like standard ping, it exits with
+code `1` when no reply was received; interruption (`Ctrl+C`) prints the
+summary so far.
 
 ### Exit codes
 
@@ -358,7 +359,8 @@ res, err := followit.Ping(ctx, "1.1.1.1", followit.PingOptions{
 statistics (`Sent`, `Received`, `LossPct`, `Min`, `Avg`, `Max`). Optional
 `OnResolved` is called once after target resolution and `OnReply` is called
 once per probe (reply or timeout). `PingReply.TTL` carries the received packet
-TTL / IPv6 Hop Limit on Linux and macOS and is `0` when unavailable. With
+TTL / IPv6 Hop Limit on Linux, macOS and Windows and is `0` when unavailable.
+With
 `Count == 0` it runs until `ctx` is canceled; initialization and option errors
 are returned directly, while target resolution/family errors are reported in
 `PingResult.Err`. A complete runnable example is in `examples/ping/main.go`.

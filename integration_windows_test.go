@@ -143,6 +143,47 @@ func TestWindowsIntegrationLoopback(t *testing.T) {
 	}
 }
 
+// TestWindowsIntegrationPingTTL verifies that raw ping replies carry a
+// positive TTL on Windows loopback for IPv4 and, when available, IPv6.
+func TestWindowsIntegrationPingTTL(t *testing.T) {
+	families := []string{"127.0.0.1"}
+	if ipv6Loopback() {
+		families = append(families, "::1")
+	}
+	for _, target := range families {
+		t.Run(target, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			replies := 0
+			res, err := followit.Ping(ctx, target, followit.PingOptions{
+				Count:    1,
+				Interval: time.Millisecond,
+				Timeout:  2 * time.Second,
+				OnReply: func(reply followit.PingReply) {
+					replies++
+					if reply.Status != followit.StatusDestination || reply.Addr == nil || reply.Addr.String() != target {
+						t.Errorf("unexpected ping reply: %+v", reply)
+					}
+					if reply.TTL <= 0 || reply.TTL > 255 {
+						t.Errorf("Windows ping reply TTL = %d, want 1..255 (%+v)", reply.TTL, reply)
+					}
+				},
+			})
+			if err != nil {
+				skipWindowsRawUnavailable(t, err)
+				t.Fatalf("Ping error: %v", err)
+			}
+			if res.Err != nil {
+				skipWindowsRawUnavailable(t, res.Err)
+				t.Fatalf("Ping target error: %v", res.Err)
+			}
+			if res.Sent != 1 || res.Received != 1 || replies != 1 {
+				t.Fatalf("Ping result = %+v, replies=%d", res, replies)
+			}
+		})
+	}
+}
+
 // TestWindowsIntegrationIPv6Loopback covers IPv6 loopback when the runner has
 // IPv6 enabled; raw-socket limitations are skipped with an explicit reason.
 func TestWindowsIntegrationIPv6Loopback(t *testing.T) {

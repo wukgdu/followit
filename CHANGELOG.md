@@ -8,11 +8,12 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- Ping reply TTL capture on Linux and macOS: the raw ICMP sockets enable
-  `IP_RECVTTL` / `IPV6_RECVHOPLIMIT` ancillary data, `PingReply.TTL` carries the
-  received packet TTL / IPv6 Hop Limit, and `ping` reply lines include
-  `ttl=<n>` when available (omitted on platforms without TTL support for now,
-  including Windows).
+- Ping reply TTL capture on Linux, macOS and Windows: Unix sockets enable
+  `IP_RECVTTL` / `IPV6_RECVHOPLIMIT` ancillary data; Windows parses the IPv4
+  header from raw sockets and requests `IPV6_HOPLIMIT` through `WSARecvMsg`.
+  `PingReply.TTL` carries the received packet TTL / IPv6 Hop Limit, and `ping`
+  reply lines include `ttl=<n>` when available (omitted on platforms without
+  TTL support).
 - `ping --sequential` / `PingOptions.Sequential`: send one ICMP echo request
   at a time, waiting for its reply or timeout before waiting the `-i` interval
   and scheduling the next request. The default remains interval-scheduled
