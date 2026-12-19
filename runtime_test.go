@@ -214,6 +214,68 @@ func TestTraceStreamWithFakeRuntime(t *testing.T) {
 	}
 }
 
+func TestTraceStreamCancellationStopsWithoutDraining(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ch := make(chan Event, 1)
+	if !sendTraceEvent(ctx, ch, Event{Type: EventDone}) {
+		t.Fatal("canceled context should still deliver into available buffer space")
+	}
+	if sendTraceEvent(ctx, ch, Event{Type: EventProbe}) {
+		t.Fatal("canceled context should abandon a blocked send into a full channel")
+	}
+
+	for _, tc := range []struct {
+		name     string
+		reliable bool
+	}{
+		{"TraceStream", false},
+		{"TraceStreamReliable", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			flood := &fakeProber{fn: func(ctx context.Context, ttl int) probe.Result {
+				return probe.Result{Outcome: probe.OutcomeTimeout, Sent: true}
+			}}
+			tr := withFakeRuntime(t, flood, nil, nil)
+			streamCtx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			opt := Options{MaxHops: 80, Queries: 3, Parallel: 8, Timeout: time.Second}
+			var ch <-chan Event
+			var err error
+			if tc.reliable {
+				ch, err = TraceStreamReliable(streamCtx, []string{"127.0.0.1"}, opt)
+			} else {
+				ch, err = TraceStream(streamCtx, []string{"127.0.0.1"}, opt)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Let the producer fill the 64-event buffer and block without a
+			// consumer, then cancel and stop reading.
+			time.Sleep(50 * time.Millisecond)
+			cancel()
+			deadline := time.Now().Add(2 * time.Second)
+			for tr.closes.Load() == 0 && time.Now().Before(deadline) {
+				time.Sleep(5 * time.Millisecond)
+			}
+			if got := tr.closes.Load(); got != 1 {
+				t.Fatalf("runtime closes = %d after cancellation; stream producer blocked", got)
+			}
+			drained := make(chan struct{})
+			go func() {
+				for range ch {
+				}
+				close(drained)
+			}()
+			select {
+			case <-drained:
+			case <-time.After(2 * time.Second):
+				t.Fatal("event channel did not close after cancellation")
+			}
+		})
+	}
+}
+
 func TestTraceStreamResolvedEventPrecedesProbes(t *testing.T) {
 	withFakeRuntime(t, hopDestProber(1), nil, nil)
 	ch, err := TraceStreamReliable(context.Background(), []string{"127.0.0.1"}, Options{

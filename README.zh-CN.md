@@ -70,13 +70,15 @@
   保留在终端回滚中。
 
 `TraceStream` 与 `TraceStreamReliable`：两者事件类型相同（
-`EventTargetResolved`/`EventProbe`/`EventHop`/`EventTargetDone`/`EventDone`），
-且都保证关键事件 `EventTargetResolved`/`EventTargetDone`/`EventDone` 送达
-（`EventTargetResolved` 在该目标的 probe 之前发送并携带解析后的 `Addr`；
-解析失败时不发送）。区别在于进度事件（`EventProbe`/`EventHop`）：
-`TraceStream` 非阻塞发送，channel 满时可能丢弃；`TraceStreamReliable` 阻塞
-发送直到被消费，保证不丢（`trace --stream` 使用，调用方需持续读取直到
-channel 关闭）。完整示例见 `examples/stream/main.go`。
+`EventTargetResolved`/`EventProbe`/`EventHop`/`EventTargetDone`/`EventDone`）。
+`ctx` 有效期间两者都会送达关键事件 `EventTargetResolved`/`EventTargetDone`/
+`EventDone`（`EventTargetResolved` 在该目标的 probe 之前发送并携带解析后的
+`Addr`；解析失败时不发送）；正常完成时应读取 channel 直到关闭。若 `ctx` 被取消
+且消费者停止读取，阻塞的发送会被放弃，因此 channel 仍会关闭、raw socket 仍会
+释放。区别在于进度事件（`EventProbe`/`EventHop`）：`TraceStream` 非阻塞发送，
+channel 满时可能丢弃；`TraceStreamReliable` 阻塞发送直到被消费或 `ctx` 取消，
+正常运行时不会丢（`trace --stream` 使用，调用方需持续读取直到 channel 关闭）。
+完整示例见 `examples/stream/main.go`。
 
 **多实例并发说明**：每次 `Trace`/`MTR` 调用都有独立 engine、UDP 端口分配器和
 raw ICMP 接收器，没有跨进程共享端口池/协调器。同进程并发调用或多个

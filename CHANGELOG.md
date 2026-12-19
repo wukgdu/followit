@@ -4,6 +4,16 @@ All notable changes to followit are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Trace streaming sends now respect context cancellation: `EventTargetResolved`,
+  `EventTargetDone`, `EventDone`, and reliable progress sends no longer block
+  forever when ctx is canceled and the consumer stops draining. Channel close
+  and runtime/socket cleanup still run, preventing producer and raw-socket
+  leaks.
+
 ## [0.4.1] - 2026-12-19
 
 ### Changed

@@ -336,15 +336,17 @@ validation or engine initialization (for example `ErrPermission`).
 carries `Target` and the resolved `Addr` and is emitted before that target's
 probes (it is omitted when target resolution fails); `EventProbe.Query` is the
 zero-based query index within `EventProbe.TTL`; `EventHop` carries the
-completed probes in query order. Both always deliver critical events
-(`EventTargetResolved`, `EventTargetDone`, `EventDone`), so consumers must
-drain the channel until it closes. They differ in how progress events
+completed probes in query order. While `ctx` is active both deliver critical
+events (`EventTargetResolved`, `EventTargetDone`, `EventDone`), so consumers
+should drain the channel until it closes on normal runs. If `ctx` is canceled
+and the consumer stops draining, blocked sends are abandoned so the channel
+still closes and raw sockets are released. They differ in how progress events
 (`EventProbe`, `EventHop`) are sent:
 
 | | `TraceStream` | `TraceStreamReliable` |
 |---|---|---|
-| Progress delivery | non-blocking; events may be dropped if the channel buffer is full | blocking; every `EventProbe` and `EventHop` is delivered |
-| Backpressure | none; a slow consumer loses progress events | a slow consumer blocks progress sends until it reads |
+| Progress delivery | non-blocking; events may be dropped if the channel buffer is full | blocking until consumed or `ctx` canceled; every `EventProbe` and `EventHop` is delivered on normal runs |
+| Backpressure | none; a slow consumer loses progress events | a slow consumer blocks progress sends until it reads or cancels |
 | Typical use | best-effort progress UI | output that must not miss a hop/probe (used by `trace --stream`) |
 
 `trace --stream` uses `TraceStreamReliable`, buffers `EventHop` events to print
