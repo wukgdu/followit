@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -221,6 +222,140 @@ func TestRunnerNoDestinationAndFirstHop(t *testing.T) {
 	}
 	if c1[1] != 0 || c1[5] != 0 {
 		t.Fatalf("unexpected TTL probe: %v", c1)
+	}
+}
+
+func TestRunnerPathLengthCapAndReset(t *testing.T) {
+	runner := NewRunner(Config{FirstHop: 1, MaxHops: 5, Queries: 1})
+	if got, want := runner.probeTTLs(), []int{1, 2, 3, 4, 5}; !slices.Equal(got, want) {
+		t.Fatalf("initial probeTTLs = %v, want %v", got, want)
+	}
+	// Once a destination TTL is discovered, later cycles are capped there.
+	// Longer routes trigger a separate rediscovery scan only when a whole
+	// cycle misses the destination; resetStatsLocked clears that cap too.
+	runner.noteDestination(3)
+	if got, want := runner.probeTTLs(), []int{1, 2, 3}; !slices.Equal(got, want) {
+		t.Fatalf("capped probeTTLs = %v, want %v", got, want)
+	}
+	runner.noteDestination(4) // cannot extend past the discovered minimum
+	if got, want := runner.probeTTLs(), []int{1, 2, 3}; !slices.Equal(got, want) {
+		t.Fatalf("probeTTLs after higher destination = %v, want %v", got, want)
+	}
+	runner.noteDestination(2) // a shorter path does shrink automatically
+	if got, want := runner.probeTTLs(), []int{1, 2}; !slices.Equal(got, want) {
+		t.Fatalf("probeTTLs after shorter destination = %v, want %v", got, want)
+	}
+	runner.resetStatsLocked()
+	if got, want := runner.probeTTLs(), []int{1, 2, 3, 4, 5}; !slices.Equal(got, want) {
+		t.Fatalf("probeTTLs after reset = %v, want %v", got, want)
+	}
+}
+
+func TestRunnerAutoRediscoverLongerPath(t *testing.T) {
+	var destTTL atomic.Int32
+	destTTL.Store(2)
+	router := net.ParseIP("192.0.2.1")
+	target := net.ParseIP("203.0.113.9")
+	probeFn := func(ctx context.Context, ttl int) probe.Result {
+		dest := int(destTTL.Load())
+		switch {
+		case ttl < dest:
+			return probe.Result{Outcome: probe.OutcomeHop, Addr: router, RTT: time.Millisecond, Sent: true}
+		case ttl == dest:
+			return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, RTT: 2 * time.Millisecond, Sent: true}
+		default:
+			return probe.Result{Outcome: probe.OutcomeTimeout, Sent: true}
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var snapshots []Report
+	changed := false
+	runner := NewRunner(Config{
+		FirstHop: 1, MaxHops: 5, Queries: 2, Cycles: 0, Interval: time.Millisecond,
+		Probe: probeFn,
+		Sleep: func(ctx context.Context, d time.Duration) error { return ctx.Err() },
+		OnCycle: func(cycle int, rep Report) {
+			snapshots = append(snapshots, rep)
+			if !changed && rep.Cycles == 2 && len(rep.Hops) == 2 {
+				destTTL.Store(4) // route lengthens after cycle 2
+				changed = true
+			}
+			if rep.Cycles == 1 && len(rep.Hops) == 4 &&
+				len(rep.Hops[3].Hosts) > 0 && rep.Hops[3].Hosts[0] == target.String() {
+				cancel()
+			}
+		},
+	})
+	final := runner.Run(ctx)
+	if !errors.Is(final.Err, context.Canceled) {
+		t.Fatalf("final err = %v, want context.Canceled", final.Err)
+	}
+	if len(snapshots) != 4 {
+		t.Fatalf("snapshots = %d, want 4: %+v", len(snapshots), snapshots)
+	}
+	if snapshots[0].Cycles != 1 || snapshots[1].Cycles != 2 || snapshots[2].Cycles != 3 {
+		t.Fatalf("pre-change cycles = %d,%d,%d, want 1,2,3",
+			snapshots[0].Cycles, snapshots[1].Cycles, snapshots[2].Cycles)
+	}
+	if len(snapshots[2].Hops) != 2 {
+		t.Fatalf("loss cycle hops = %d, want old path 2", len(snapshots[2].Hops))
+	}
+	fresh := snapshots[3]
+	if fresh.Cycles != 1 || len(fresh.Hops) != 4 {
+		t.Fatalf("post-rediscovery snapshot = %+v, want cycle 1 with 4 hops", fresh)
+	}
+	for i, h := range fresh.Hops {
+		if h.TTL != i+1 || h.Sent != 2 || h.Recv != 2 {
+			t.Fatalf("fresh hop %d stats = %+v, want Sent/Recv=2", i+1, h)
+		}
+	}
+	if final.Cycles != 1 || len(final.Hops) != 4 || final.Hops[3].Hosts[0] != target.String() {
+		t.Fatalf("final report = %+v, want reset cycle 1 with target at TTL 4", final)
+	}
+}
+
+func TestRunnerRediscoverySameDestinationKeepsStats(t *testing.T) {
+	var ttl2Calls atomic.Int32
+	router := net.ParseIP("192.0.2.1")
+	target := net.ParseIP("203.0.113.9")
+	probeFn := func(ctx context.Context, ttl int) probe.Result {
+		switch ttl {
+		case 1:
+			return probe.Result{Outcome: probe.OutcomeHop, Addr: router, RTT: time.Millisecond, Sent: true}
+		case 2:
+			if ttl2Calls.Add(1) == 2 {
+				return probe.Result{Outcome: probe.OutcomeTimeout, Sent: true}
+			}
+			return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, RTT: 2 * time.Millisecond, Sent: true}
+		default:
+			return probe.Result{Outcome: probe.OutcomeTimeout, Sent: true}
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var snapshots []Report
+	runner := NewRunner(Config{
+		FirstHop: 1, MaxHops: 3, Queries: 1, Cycles: 0, Interval: time.Millisecond,
+		Probe: probeFn,
+		Sleep: func(ctx context.Context, d time.Duration) error { return ctx.Err() },
+		OnCycle: func(cycle int, rep Report) {
+			snapshots = append(snapshots, rep)
+			if rep.Cycles == 3 {
+				cancel()
+			}
+		},
+	})
+	final := runner.Run(ctx)
+	if !errors.Is(final.Err, context.Canceled) {
+		t.Fatalf("final err = %v, want context.Canceled", final.Err)
+	}
+	if len(snapshots) != 3 || snapshots[0].Cycles != 1 || snapshots[1].Cycles != 2 || snapshots[2].Cycles != 3 {
+		t.Fatalf("snapshots cycles = %+v, want 1,2,3 without stats reset", snapshots)
+	}
+	if len(final.Hops) != 2 || final.Hops[0].Sent != 3 || final.Hops[0].Recv != 3 ||
+		final.Hops[1].Sent != 3 || final.Hops[1].Recv != 2 {
+		t.Fatalf("final hops = %+v, want preserved Sent=3 and Recv 3/2", final.Hops)
 	}
 }
 

@@ -6,6 +6,18 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- MTR automatic rediscovery when a route becomes longer: if a completed cycle
+  has no destination response at all for the currently discovered destination
+  TTL, the next cycle temporarily probes the full `FirstHop..MaxHops` range
+  (not counted as a normal cycle or recorded in statistics). If the destination
+  is confirmed at a higher TTL, accumulated statistics reset automatically and
+  the cycle counter restarts at 1 before normal capped sampling resumes,
+  preserving equal `Sent` across the new path; same/lower TTL rediscoveries keep
+  existing statistics. Normal cycles still probe only the discovered path, and
+  shorter routes keep shrinking automatically.
+
 ### Fixed
 
 - Trace streaming sends now respect context cancellation: `EventTargetResolved`,

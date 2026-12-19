@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wukgdu/followit/internal/engine"
@@ -70,6 +71,16 @@ type Config struct {
 // within the same cycle, and later cycles probe only up to the discovered
 // destination TTL. Remaining queries at or below the destination TTL finish so
 // per-hop Sent stays equal across the reported path.
+//
+// Path-length changes: once a destination TTL is observed, later cycles probe
+// only FirstHop..minDestTTL to keep Sent equal across hops. A shorter route is
+// picked up automatically when a lower destination TTL wins. If a completed
+// cycle has no destination response at all for the current minDestTTL, the
+// next cycle temporarily probes the full FirstHop..MaxHops range; if the
+// destination is confirmed at a higher TTL, accumulated statistics are reset
+// automatically (cycles restart at 1) before normal capped sampling resumes,
+// preserving equal Sent across the new path. ControlReset clears the path cap
+// and statistics as before.
 type Runner struct {
 	cfg Config
 	now func() time.Time
@@ -83,6 +94,7 @@ type Runner struct {
 	paused       bool
 	control      <-chan Control
 	fatalErr     error
+	rediscover   bool
 }
 
 // NewRunner creates a Runner.
@@ -128,13 +140,18 @@ func (r *Runner) applyControl(c Control) {
 	}
 }
 
-func (r *Runner) resetStatsLocked() {
-	r.mu.Lock()
+func (r *Runner) resetStatsStateLocked(destTTL int) {
 	r.accumulators = make(map[int]*HopAccumulator)
 	r.cyclesDone = 0
-	r.minDestTTL = 0
+	r.minDestTTL = destTTL
 	r.cancels = nil
 	r.started = r.now()
+	r.rediscover = false
+}
+
+func (r *Runner) resetStatsLocked() {
+	r.mu.Lock()
+	r.resetStatsStateLocked(0)
 	r.mu.Unlock()
 }
 
@@ -278,11 +295,63 @@ func (r *Runner) probeTTLs() []int {
 	return ttls
 }
 
-func (r *Runner) runCycle(ctx context.Context) {
+func (r *Runner) destinationTTL() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.minDestTTL
+}
+
+func (r *Runner) markRediscover() {
+	r.mu.Lock()
+	if r.minDestTTL > 0 {
+		r.rediscover = true
+	}
+	r.mu.Unlock()
+}
+
+// beginRediscovery enters the temporary full-range path-discovery mode and
+// returns the destination TTL that was previously in effect.
+func (r *Runner) beginRediscovery() (oldDest int, ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.rediscover || r.minDestTTL <= 0 {
+		r.rediscover = false
+		return 0, false
+	}
+	oldDest = r.minDestTTL
+	r.rediscover = false
+	r.minDestTTL = 0
+	return oldDest, true
+}
+
+// finishRediscovery applies the outcome of a full-range discovery cycle.
+// Growth confirmed at a higher destination TTL resets statistics so the new
+// path starts at cycle 1 with equal Sent; same/lower destination TTLs retain
+// statistics, and cancellation/failure restores the previous cap.
+func (r *Runner) finishRediscovery(ctx context.Context, oldDest int, sawDestination bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	newDest := r.minDestTTL
+	switch {
+	case ctx.Err() != nil || r.fatalErr != nil || !sawDestination || newDest == 0:
+		r.minDestTTL = oldDest
+	case newDest > oldDest:
+		r.resetStatsStateLocked(newDest)
+	default:
+		// Same TTL (transient loss) or shorter path: keep history and use
+		// the newly observed destination cap.
+	}
+}
+
+// runCycle probes the current path once and optionally records statistics.
+// Path discovery calls it with record=false while minDestTTL is temporarily
+// cleared so the full FirstHop..MaxHops range is probed.
+func (r *Runner) runCycle(ctx context.Context, record bool) (sawDestination bool) {
 	ttls := r.probeTTLs()
 	r.mu.Lock()
 	r.cancels = make(map[int][]context.CancelFunc)
 	r.mu.Unlock()
+	var sawDest atomic.Bool
 
 	var wg sync.WaitGroup
 	for _, ttl := range ttls {
@@ -309,7 +378,11 @@ func (r *Runner) runCycle(ctx context.Context) {
 					r.noteFatal(res.Err)
 				}
 				if res.Outcome == probe.OutcomeDestination {
+					sawDest.Store(true)
 					r.noteDestination(ttl)
+				}
+				if !record {
+					return
 				}
 				// Probes at TTLs above an already discovered destination are
 				// truncated from the report; do not spend time/statistics on
@@ -329,6 +402,7 @@ func (r *Runner) runCycle(ctx context.Context) {
 	r.mu.Lock()
 	r.cancels = nil
 	r.mu.Unlock()
+	return sawDest.Load()
 }
 
 func (r *Runner) snapshot() Report {
@@ -375,7 +449,29 @@ func (r *Runner) Run(ctx context.Context) Report {
 		if !r.waitForRun(ctx) {
 			return r.report(ctx.Err())
 		}
-		r.runCycle(ctx)
+		if oldDest, ok := r.beginRediscovery(); ok {
+			saw := r.runCycle(ctx, false)
+			r.finishRediscovery(ctx, oldDest, saw)
+			if err := ctx.Err(); err != nil {
+				return r.report(err)
+			}
+			if fatal := r.fatalError(); fatal != nil {
+				return r.report(fatal)
+			}
+			if r.processDuringCycle() {
+				continue
+			}
+			reset, err := r.sleepBetweenCycles(ctx)
+			if err != nil {
+				return r.report(err)
+			}
+			if reset {
+				continue
+			}
+			continue
+		}
+		oldDest := r.destinationTTL()
+		sawDestination := r.runCycle(ctx, true)
 		if err := ctx.Err(); err != nil {
 			return r.report(err)
 		}
@@ -386,6 +482,9 @@ func (r *Runner) Run(ctx context.Context) Report {
 			// Reset discards the cycle that was in progress so statistics
 			// restart cleanly from cycle 1.
 			continue
+		}
+		if oldDest > 0 && !sawDestination {
+			r.markRediscover()
 		}
 		r.mu.Lock()
 		r.cyclesDone++

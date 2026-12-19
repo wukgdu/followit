@@ -67,7 +67,13 @@
 - MTR 第一轮调度完整 TTL 范围，一旦发现目标，同一 cycle 内会跳过/取消更高
   TTL 的未发与在途探测（类似 Trace 的 reached TTL 截断）；后续轮只探测已发现
   路径，保证每跳 `Sent` 一致并减少触发路由 ICMP 限速的突发；统计含
-  Sent/Recv/Loss%/Last/Avg/Best/Worst/StDev 与多响应者。
+  Sent/Recv/Loss%/Last/Avg/Best/Worst/StDev 与多响应者。**路径变化自动处理**：
+  路径变短时若更低 TTL 到达目标会自动收缩；若当前目标 TTL 在整个 cycle 中完全
+  没有 destination 响应，下一轮会临时探测完整 `FirstHop..MaxHops` 重新发现
+  （该临时发现扫描不计入正常 cycle 或统计）。确认目标移到更高 TTL（路径变长）
+  时自动重置统计并从 cycle 1 重新开始，保持新路径各跳 `Sent` 一致；确认仍在
+  原/更低 TTL 时保留现有统计。一个整轮目标失联会触发一次全范围扫描（包括暂时
+  丢包）；`r` / `MTRMonitor.Reset` 仍可手动清空统计与路径状态。
 - 可选反向 DNS：**默认关闭**（关闭时不发任何 PTR 查询）；开启后异步查询、
   缓存合并（singleflight），不阻塞探测主路径。
 - CLI 基于标准库 `flag`：`ping`、`trace`（默认）、`mtr`（`--report`/`--stream`/`--tui`）、
@@ -78,7 +84,8 @@
   （退出码 2），不再静默回落默认值；`ping -c 0` 与 `mtr -c 0` 仍按文档表示持续
   运行。
 - TUI：单目标 MTR 实时界面，按键 `q`/`Ctrl+C` 退出、`p`/空格 暂停恢复、
-  `r` 重置统计从 cycle 1 开始、`n` 切换 hostname/IP、`↑`/`↓` 或 `j`/`k`
+  `r` 重置统计从 cycle 1 开始（清除已发现路径上限；路径变长也会在整轮目标失联
+  后自动重新发现）、`n` 切换 hostname/IP、`↑`/`↓` 或 `j`/`k`
   选择跳。多响应者 Host 列显示 `primary +N`，所选跳的完整 Host 列表显示在
   表格下方并按终端宽度换行；窄终端会收缩 Host 列以保留统计列。hop 超过终端
   高度时表格变为视口滚动，选中行始终可见，标题/footer/选中跳详情保留。退出

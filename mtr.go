@@ -141,7 +141,9 @@ func mtrErrorReport(target string, started time.Time, err error, protocol Protoc
 // targets. Individual target failures are stored in MTRReport.Err and do not
 // cancel other targets. The top-level error is reserved for option validation
 // or engine initialization failures. An empty targets slice returns an empty
-// result without opening raw sockets.
+// result without opening raw sockets. Later cycles normally probe only the
+// discovered path; a route that becomes longer is rediscovered automatically
+// after a cycle misses the destination (statistics reset on confirmed growth).
 func MTR(ctx context.Context, targets []string, opt MTROptions) ([]*MTRReport, error) {
 	norm, err := normalizeMTROptions(opt)
 	if err != nil {
@@ -199,7 +201,9 @@ func MTR(ctx context.Context, targets []string, opt MTROptions) ([]*MTRReport, e
 // MTRStream: one snapshot per completed cycle, then a final Done=true snapshot
 // before the channel closes. Pause stops the runner from starting new cycles
 // (an in-flight cycle may finish); Resume continues accumulating the same
-// statistics; Reset discards accumulated statistics and restarts from cycle 1.
+// statistics; Reset discards accumulated statistics, clears the discovered
+// path-length cap and restarts from cycle 1 (longer routes are normally
+// rediscovered automatically after a cycle misses the destination).
 type MTRMonitor struct {
 	target    string
 	snapshots chan *MTRSnapshot
@@ -400,7 +404,10 @@ func (m *MTRMonitor) Close() {
 // The session opens the engine and resolves the target before returning, so
 // permission and address errors are reported synchronously. With Cycles <= 0
 // the stream runs until ctx is canceled. If ResolveRDNS is enabled, hostnames
-// may appear in later snapshots as asynchronous lookups complete.
+// may appear in later snapshots as asynchronous lookups complete. A longer
+// route is rediscovered automatically after a cycle misses the destination; if
+// confirmed at a higher TTL, statistics reset and the next snapshot restarts at
+// cycle 1.
 func MTRStream(ctx context.Context, target string, opt MTROptions) (<-chan *MTRSnapshot, error) {
 	m, err := newMTRMonitor(ctx, target, opt, false)
 	if err != nil {

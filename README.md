@@ -289,7 +289,7 @@ to the normal screen so the final result stays in terminal scrollback.
 |---|---|
 | `q`, `Ctrl+C` | quit and restore terminal |
 | `p`, space | pause/resume sampling. Pausing stops new cycles from starting (an in-flight cycle may finish); resuming continues accumulating the same statistics |
-| `r` | reset statistics and restart from cycle 1 (if paused, remains paused until resumed) |
+| `r` | reset statistics and restart from cycle 1 (also clears the discovered path cap; longer routes are normally rediscovered automatically after a cycle misses the destination; if paused, remains paused until resumed) |
 | `n` | toggle hostname/IP display when `--rdns` is enabled; without rDNS only IPs are shown |
 | `↑`/`↓`, `j`/`k` | select a hop row; the selected TTL's full responder list is shown below the table |
 
@@ -450,6 +450,20 @@ skipped/canceled within the same cycle (like `Trace`'s reached-TTL cutoff),
 while remaining queries at or below that TTL finish. Later cycles probe only up
 to the discovered destination TTL, keeping `Sent` equal across hops and
 reducing bursts that could trigger router ICMP rate limiting.
+
+Path changes are handled automatically in both directions. A shorter path is
+picked up immediately when a lower TTL reports the destination. If a completed
+cycle gets no destination response at all from the currently discovered
+destination TTL (for example the route grew and the old destination TTL is now
+an intermediate hop or times out), the next cycle temporarily probes the full
+`FirstHop..MaxHops` range to rediscover the destination; that discovery scan is
+not counted as a normal cycle or added to statistics. If the destination is
+confirmed at a higher TTL, accumulated statistics are reset automatically
+(cycles restart at 1) before normal capped sampling resumes, preserving equal
+`Sent` across the new path. If the same or a lower TTL is confirmed, existing
+statistics are kept. This adds one full-range scan whenever a whole cycle misses
+the destination (including transient target loss). Manual reset (`r` in the TUI
+or `MTRMonitor.Reset`) still clears statistics and path state immediately.
 
 `NewMTRMonitor` / `*MTRMonitor` provide the controllable session used by the
 TUI (`Snapshots`, `Pause`, `Resume`, `Reset`, `Close`) through the public API.
