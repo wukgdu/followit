@@ -38,6 +38,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
   General and trace help now list `--report` and mark the default modes.
 - External full-path integration tests, CI workflow, test fixtures and README
   examples now target `8.8.8.8`.
+- The trace and MTR TUIs now support `m` to toggle MPLS label display at
+  runtime in the selected-hop detail (initial state still follows
+  `--show-mpls`); footer hints and README documentation were updated.
 
 ### Fixed
 

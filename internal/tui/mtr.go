@@ -102,6 +102,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.rdnsEnabled {
 				m.showHostname = !m.showHostname
 			}
+		case "m":
+			m.showMPLS = !m.showMPLS
 		case "up", "k":
 			m.moveSelection(-1)
 		case "down", "j":
@@ -363,9 +365,9 @@ func (m *model) viewString() string {
 	} else if m.done {
 		status = []string{"Completed cycles. Press q to quit."}
 	}
-	footer := "↑/↓/j/k select  q/ctrl+c quit  p/space pause/resume  r reset  n toggle hostname/IP"
+	footer := "↑/↓/j/k select  q/ctrl+c quit  p/space pause/resume  r reset  m MPLS  n toggle hostname/IP"
 	if !m.rdnsEnabled {
-		footer = "↑/↓/j/k select  q/ctrl+c quit  p/space pause/resume  r reset  (rDNS off)"
+		footer = "↑/↓/j/k select  q/ctrl+c quit  p/space pause/resume  r reset  m MPLS  (rDNS off)"
 	}
 
 	lines := []string{title}

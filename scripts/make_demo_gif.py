@@ -85,7 +85,7 @@ def tui_lines(selected, paused=False):
         "",
         f"TTL {selected + 1} hosts: {tui_hops[selected][0]}",
         "",
-        "↑/↓/j/k select  q/ctrl+c quit  p/space pause/resume  r reset  (rDNS off)",
+        "↑/↓/j/k select  q/ctrl+c quit  p/space pause/resume  r reset  m MPLS  (rDNS off)",
     ]
     return lines
 
@@ -116,7 +116,7 @@ def trace_tui_lines(selected):
         "",
         f"TTL {selected + 1} probes: #1 {host} {rtt1}, #2 {host} {rtt2}",
         "",
-        "↑/↓/j/k select  q/ctrl+c quit  (rDNS off)",
+        "↑/↓/j/k select  q/ctrl+c quit  m MPLS  (rDNS off)",
     ]
     return lines
 

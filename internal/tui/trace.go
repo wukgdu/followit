@@ -142,6 +142,8 @@ func (m *traceModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.rdnsEnabled {
 				m.showHostname = !m.showHostname
 			}
+		case "m":
+			m.showMPLS = !m.showMPLS
 		case "up", "k":
 			m.moveSelection(-1)
 		case "down", "j":
@@ -434,9 +436,9 @@ func (m *traceModel) viewString() string {
 	} else if m.done {
 		status = []string{"Trace complete. Press q to quit."}
 	}
-	footer := "↑/↓/j/k select  q/ctrl+c quit  n toggle hostname/IP"
+	footer := "↑/↓/j/k select  q/ctrl+c quit  m MPLS  n toggle hostname/IP"
 	if !m.rdnsEnabled {
-		footer = "↑/↓/j/k select  q/ctrl+c quit  (rDNS off)"
+		footer = "↑/↓/j/k select  q/ctrl+c quit  m MPLS  (rDNS off)"
 	}
 
 	lines := []string{title}

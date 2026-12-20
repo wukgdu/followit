@@ -201,6 +201,8 @@ have `S=0`. Trace prints bracketed MPLS lines below the corresponding
 hop/probe (`[MPLS: <responder-ip> ...]`), MTR prints the same form below the
 affected hop for each responder IP, and the TUI selected-hop details show them
 as separate `[MPLS: <responder-ip> ...]` lines below the probes/hosts line.
+In both TUIs, `m` toggles MPLS display at runtime (starting from the
+`--show-mpls` flag value).
 
 MPLS parsing is always active in the engine: library calls always populate
 `Probe.MPLS` / `HopStats.MPLS` when extension data is present, and library
@@ -352,6 +354,7 @@ to the normal screen so the final result stays in terminal scrollback.
 | `p`, space | pause/resume sampling. Pausing stops new cycles from starting (an in-flight cycle may finish); resuming continues accumulating the same statistics |
 | `r` | reset statistics and restart from cycle 1 (also clears the discovered path cap; longer routes are normally rediscovered automatically after a cycle misses the destination; if paused, remains paused until resumed) |
 | `n` | toggle hostname/IP display when `--rdns` is enabled; without rDNS only IPs are shown |
+| `m` | toggle MPLS label display in the selected-hop detail; initial state follows `--show-mpls` |
 | `↑`/`↓`, `j`/`k` | select a hop row; the selected TTL's full responder list is shown below the table |
 
 The Host column shows one primary responder per hop. When a hop has multiple
@@ -366,9 +369,10 @@ the title, footer, header and selected-hop detail remain fixed, and the visible
 TTL rows scroll with the selected row so its `>` marker stays on screen as you
 move through hops.
 
-`trace --tui` uses the same navigation keys (`↑`/`↓`/`j`/`k`, `n`,
-`q`/`Ctrl+C`) over TTL rows; it has no pause/reset controls because a trace is
-one-shot. Pending probes show `…`, timeouts `*`, errors `!E`, and rows appear
+`trace --tui` uses the same navigation keys (`↑`/`↓`/`j`/`k`, `n`, `m`,
+`q`/`Ctrl+C`) over TTL rows; `m` toggles MPLS label display in the selected-hop
+detail (starting from `--show-mpls`). It has no pause/reset controls because a
+trace is one-shot. Pending probes show `…`, timeouts `*`, errors `!E`, and rows appear
 as TTLs are discovered and are removed above the destination; selected-hop
 probe details appear below the table and the viewport follows the selected hop
 so taller outputs can be scrolled with `↑`/`↓`/`j`/`k`. It stays open after
