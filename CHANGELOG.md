@@ -4,7 +4,7 @@ All notable changes to followit are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-20
 
 ### Added
 
@@ -30,12 +30,14 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- `trace` now defaults to the interactive full-screen TUI when stdin/stdout are
-  a TTY and there is exactly one target; non-TTY, piped/CI, and multi-target
-  runs default to the grouped report output. Added `--report` to explicitly
-  select the final grouped output after all probes finish, kept `--stream`
-  unchanged, and made `--report`/`--stream`/`--tui` mutually exclusive.
-  General and trace help now list `--report` and mark the default modes.
+- **Default behavior change**: `trace` now opens the interactive full-screen
+  TUI by default when stdin/stdout are a TTY and there is exactly one target
+  (the previous grouped text output is now `--report`). Non-TTY, piped/CI, and
+  multi-target runs continue to default to grouped report output; `--report`,
+  `--stream`, and `--tui` are mutually exclusive, `--stream` is unchanged, and
+  general/trace help now list `--report` and mark the default modes. Scripts
+  and interactive users that require the old final trace output should pass
+  `--report` explicitly.
 - External full-path integration tests, CI workflow, test fixtures and README
   examples now target `8.8.8.8`.
 - The trace and MTR TUIs now support `m` to toggle MPLS label display at
