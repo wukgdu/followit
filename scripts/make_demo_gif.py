@@ -93,6 +93,36 @@ def tui_lines(selected, paused=False):
 # Illustrative MTR TUI view (default `followit mtr` on a TTY, without --rdns).
 tui_output = tui_lines(0)
 
+trace_tui_hops = [
+    ("192.168.1.1", "1.032 ms", "1.148 ms"),
+    ("10.24.0.1", "3.774 ms", "3.912 ms"),
+    ("198.51.100.17", "8.310 ms", "8.560 ms"),
+    ("203.0.113.9", "12.002 ms", "12.184 ms"),
+    (TARGET, "15.702 ms", "16.041 ms"),
+]
+
+
+def trace_tui_lines(selected):
+    lines = [
+        f"followit trace  {TARGET}  protocol: icmp  probes: 2  running",
+        "",
+        f"{'TTL':>3}  Probes",
+    ]
+    for i, (host, rtt1, rtt2) in enumerate(trace_tui_hops):
+        marker = f">{i + 1:2d}" if i == selected else f"{i + 1:3d}"
+        lines.append(f"{marker:>3}  {host}  {rtt1}  {rtt2}")
+    host, rtt1, rtt2 = trace_tui_hops[selected]
+    lines += [
+        "",
+        f"TTL {selected + 1} probes: #1 {host} {rtt1}, #2 {host} {rtt2}",
+        "",
+        "↑/↓/j/k select  q/ctrl+c quit  (rDNS off)",
+    ]
+    return lines
+
+
+trace_tui_output = trace_tui_lines(0)
+
 
 def base_window():
     im = Image.new("RGB", (W, H), OUTER)
@@ -140,10 +170,12 @@ def render_frame(command=None, typed_chars=None, output_lines=(), show_cursor=Fa
 
 # (command, output lines, final hold ms, typing frame ms, output reveal ms)
 scenes = [
-    # Default trace with no subcommand: waits for probes, then prints the full grouped output.
-    (f"sudo followit {TARGET}", trace_output, 1800, 35, 0),
+    # Report trace: waits for probes, then prints the full grouped output.
+    (f"sudo followit trace --report {TARGET}", trace_output, 1800, 35, 0),
     # Streaming trace prints each hop line as it completes.
     (f"sudo followit trace --stream -q 2 -w 1s {TARGET}", trace_output, 2500, 35, 130),
+    # Interactive trace TUI (also the default for a single target on a TTY).
+    (f"sudo followit trace --tui -q 2 {TARGET}", trace_tui_output, 2600, 35, 45),
     # --report waits for all cycles and then prints the final table at once.
     (f"sudo followit mtr --report -c 5 {TARGET}", mtr_output, 3000, 35, 0),
     (f"sudo followit ping -c 4 {TARGET}", ping_output, 2900, 35, 120),
@@ -153,13 +185,13 @@ scenes = [
 frames = []
 delays = []
 
-# Poster first frame: default trace complete.
+# Poster first frame: report trace complete.
 frames.append(render_frame(scenes[0][0], None, scenes[0][1]))
 delays.append(scenes[0][2])
 
-# Animate --stream, --report, ping, TUI interactions, then default trace so the
-# loop returns seamlessly to the completed default-trace poster frame.
-for idx in (1, 2, 3, 4, 0):
+# Animate --stream, trace TUI, --report, ping, MTR TUI, then --report trace again
+# so the loop returns seamlessly to the completed report poster frame.
+for idx in (1, 2, 3, 4, 5, 0):
     cmd, output, hold_ms, type_ms, reveal_ms = scenes[idx]
     frames.append(render_frame(cmd, 0, (), show_cursor=True))
     delays.append(250)
@@ -168,8 +200,8 @@ for idx in (1, 2, 3, 4, 0):
         delays.append(type_ms)
     frames.append(render_frame(cmd, len(cmd), (), show_cursor=False))
     delays.append(180)
-    if idx in (0, 2):
-        # Default trace and mtr --report block until probes/cycles finish and
+    if idx in (0, 3):
+        # Report trace and mtr --report block until probes/cycles finish and
         # then print their complete result at once (not line by line).
         delays[-1] = 900 if idx == 0 else 1600
         frames.append(render_frame(cmd, None, output))
@@ -178,8 +210,15 @@ for idx in (1, 2, 3, 4, 0):
     for k in range(1, len(output) + 1):
         frames.append(render_frame(cmd, None, output[:k]))
         delays.append(reveal_ms)
-    if idx == 4:
-        # TUI interaction: move the selected hop down with j/↓, then pause and resume.
+    if idx == 2:
+        # Trace TUI interaction: move the selected hop down with j/↓.
+        delays[-1] = 650
+        for selected in (1, 2, 3, 4):
+            frames.append(render_frame(cmd, None, trace_tui_lines(selected)))
+            delays.append(300)
+        delays.append(1400)
+    elif idx == 5:
+        # MTR TUI interaction: move the selected hop down with j/↓, then pause and resume.
         delays[-1] = 650
         for selected in (1, 2, 3, 4):
             frames.append(render_frame(cmd, None, tui_lines(selected)))

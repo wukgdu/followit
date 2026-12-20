@@ -14,8 +14,9 @@ import (
 // HopStats holds cumulative MTR statistics for one TTL.
 type HopStats struct {
 	TTL       int
-	Hosts     []string          // distinct responder IPs, sorted as strings
-	Hostnames map[string]string // IP -> hostname when reverse DNS succeeded
+	Hosts     []string                    // distinct responder IPs, sorted as strings
+	Hostnames map[string]string           // IP -> hostname when reverse DNS succeeded
+	MPLS      map[string][]MPLSStackEntry // responder IP -> MPLS stack from ICMP extensions (always collected when present)
 	Sent      int
 	Recv      int
 	LossPct   float64
@@ -100,6 +101,7 @@ func convertMTRReport(rep mtr.Report, target string, addr net.IP, protocol Proto
 			TTL:       h.TTL,
 			Hosts:     hosts,
 			Hostnames: make(map[string]string),
+			MPLS:      convertMPLSMap(h.MPLS),
 			Sent:      h.Sent,
 			Recv:      h.Recv,
 			LossPct:   h.LossPct,

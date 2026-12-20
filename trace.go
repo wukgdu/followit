@@ -52,7 +52,8 @@ type Probe struct {
 	Hostname string        // reverse DNS name when ResolveRDNS succeeded
 	RTT      time.Duration // round-trip time; 0 on timeout/error
 	Status   ProbeStatus
-	Err      error // non-nil only for StatusError
+	MPLS     []MPLSStackEntry // MPLS label stack from ICMP extensions; nil when none arrived
+	Err      error            // non-nil only for StatusError
 }
 
 // Hop groups all probes sent with one TTL.
@@ -419,7 +420,7 @@ func cloneIP(ip net.IP) net.IP {
 }
 
 func resultToProbe(res probe.Result, hostname string) Probe {
-	p := Probe{Hostname: hostname}
+	p := Probe{Hostname: hostname, MPLS: convertMPLS(res.MPLS)}
 	switch res.Outcome {
 	case probe.OutcomeTimeout:
 		p.Status = StatusTimeout

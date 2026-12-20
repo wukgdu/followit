@@ -52,6 +52,7 @@ type Notification struct {
 	Peer    net.IP
 	RTT     time.Duration
 	TTL     int // received IP TTL / IPv6 Hop Limit when available; 0 if unknown
+	MPLS    []MPLSStackEntry
 	Err     error
 }
 
@@ -356,7 +357,7 @@ func (e *Engine) Close() {
 		e.wg.Wait()
 		e.mu.Lock()
 		for p := range e.active {
-			_, _ = e.completeLocked(p, OutcomeError, nil, 0, errEngineClosed)
+			_, _ = e.completeLocked(p, OutcomeError, nil, 0, nil, errEngineClosed)
 		}
 		e.mu.Unlock()
 	})
@@ -407,7 +408,7 @@ func (e *Engine) failSocketRead(fam Family, err error) {
 	famErr := e.familyErr[fam]
 	for p := range e.active {
 		if p.family == fam {
-			_, _ = e.completeLocked(p, OutcomeError, nil, 0, famErr)
+			_, _ = e.completeLocked(p, OutcomeError, nil, 0, nil, famErr)
 		}
 	}
 }
@@ -670,12 +671,12 @@ func (e *Engine) removePendingLocked(p *Pending) {
 	p.active = false
 }
 
-func (e *Engine) completeLocked(p *Pending, outcome Outcome, peer net.IP, ttl int, err error) (Notification, bool) {
+func (e *Engine) completeLocked(p *Pending, outcome Outcome, peer net.IP, ttl int, mpls []MPLSStackEntry, err error) (Notification, bool) {
 	if !p.active {
 		return Notification{}, false
 	}
 	e.removePendingLocked(p)
-	n := Notification{Outcome: outcome, Peer: cloneIP(NormalizeIP(peer)), TTL: ttl, Err: err}
+	n := Notification{Outcome: outcome, Peer: cloneIP(NormalizeIP(peer)), TTL: ttl, MPLS: cloneMPLS(mpls), Err: err}
 	if outcome != OutcomeError && p.sentValid.Load() {
 		diff := e.now().UnixNano() - p.sentAt.Load()
 		if diff > 0 {
@@ -694,7 +695,7 @@ func (e *Engine) completeLocked(p *Pending, outcome Outcome, peer net.IP, ttl in
 func (e *Engine) Complete(p *Pending, outcome Outcome, peer net.IP) (Notification, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.completeLocked(p, outcome, peer, 0, nil)
+	return e.completeLocked(p, outcome, peer, 0, nil, nil)
 }
 
 // Unregister removes a pending probe and releases its identifiers. Late

@@ -39,6 +39,7 @@ type Result struct {
 	Addr    net.IP
 	RTT     time.Duration
 	TTL     int // received IP TTL / IPv6 Hop Limit when available
+	MPLS    []engine.MPLSStackEntry
 	Err     error
 	Sent    bool // true when the probe was actually put on the wire
 }
@@ -424,6 +425,9 @@ func notificationToResult(n engine.Notification, sent bool) Result {
 		return Result{Outcome: OutcomeError, Err: n.Err, Sent: sent}
 	}
 	res := Result{Sent: sent, Addr: n.Peer, RTT: n.RTT, TTL: n.TTL}
+	if len(n.MPLS) > 0 {
+		res.MPLS = append([]engine.MPLSStackEntry(nil), n.MPLS...)
+	}
 	switch n.Outcome {
 	case engine.OutcomeHop:
 		res.Outcome = OutcomeHop

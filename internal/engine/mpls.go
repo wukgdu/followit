@@ -1,0 +1,125 @@
+package engine
+
+import "encoding/binary"
+
+// MPLSStackEntry is one MPLS label stack entry carried in an ICMP extension
+// object (RFC 4950).
+type MPLSStackEntry struct {
+	Label uint32 // 20-bit label
+	TC    uint8  // 3-bit traffic class (formerly EXP)
+	S     bool   // bottom-of-stack bit
+	TTL   uint8  // 8-bit MPLS TTL
+}
+
+// ExtractMPLS returns the MPLS label stacks found in the ICMP extension
+// structure of a raw ICMPv4 or ICMPv6 Time Exceeded / Destination Unreachable
+// message. raw starts at the ICMP header. It returns nil when no valid
+// extension structure or MPLS Label Stack Object (Class-Num 1, C-Type 1) is
+// present. Both RFC 4884 length attributes and the legacy fixed 128-octet
+// original-datagram layout are accepted.
+func ExtractMPLS(raw []byte, fam Family) []MPLSStackEntry {
+	if len(raw) < 8 {
+		return nil
+	}
+	var extOff int
+	switch fam {
+	case FamilyV4:
+		length := int(raw[5]) // RFC 4884 Length in 32-bit words
+		if length == 0 {
+			extOff = 8 + 128 // legacy fixed 128-octet original datagram
+			if len(raw) < extOff+8 {
+				return nil
+			}
+		} else {
+			extOff = 8 + length*4
+		}
+	case FamilyV6:
+		length := int(raw[4]) // RFC 4884 Length in 64-bit words
+		if length == 0 {
+			extOff = 8 + 128
+			if len(raw) < extOff+8 {
+				return nil
+			}
+		} else {
+			extOff = 8 + length*8
+		}
+	default:
+		return nil
+	}
+	if extOff < 8 || extOff+4 > len(raw) {
+		return nil
+	}
+	return parseMPLSExtension(raw[extOff:])
+}
+
+func parseMPLSExtension(ext []byte) []MPLSStackEntry {
+	if len(ext) < 4 {
+		return nil
+	}
+	// Extension header: 4-bit version (must be 2), 12 reserved bits, checksum.
+	if ext[0]>>4 != 2 || ext[0]&0x0f != 0 || ext[1] != 0 {
+		return nil
+	}
+	if !extensionChecksumValid(ext) {
+		return nil
+	}
+	var labels []MPLSStackEntry
+	for off := 4; off+4 <= len(ext); {
+		objLen := int(binary.BigEndian.Uint16(ext[off : off+2]))
+		classNum := ext[off+2]
+		cType := ext[off+3]
+		if objLen < 4 || objLen%4 != 0 || off+objLen > len(ext) {
+			break
+		}
+		if classNum == 1 && cType == 1 { // MPLS Label Stack Object
+			payload := ext[off+4 : off+objLen]
+			if len(payload) == 0 || len(payload)%4 != 0 {
+				break
+			}
+			for i := 0; i+4 <= len(payload); i += 4 {
+				v := binary.BigEndian.Uint32(payload[i : i+4])
+				labels = append(labels, MPLSStackEntry{
+					Label: v >> 12,
+					TC:    uint8((v >> 9) & 0x7),
+					S:     (v>>8)&0x1 != 0,
+					TTL:   uint8(v),
+				})
+			}
+		}
+		off += objLen
+	}
+	return labels
+}
+
+func extensionChecksumValid(ext []byte) bool {
+	stored := binary.BigEndian.Uint16(ext[2:4])
+	if stored == 0 {
+		return true // RFC 4884: zero means no checksum was transmitted
+	}
+	var sum uint32
+	for i := 0; i+1 < len(ext); i += 2 {
+		if i == 2 { // checksum field treated as zero while computing
+			continue
+		}
+		sum += uint32(binary.BigEndian.Uint16(ext[i : i+2]))
+		if sum > 0xffff {
+			sum = (sum & 0xffff) + (sum >> 16)
+		}
+	}
+	if len(ext)%2 != 0 {
+		sum += uint32(ext[len(ext)-1]) << 8
+		if sum > 0xffff {
+			sum = (sum & 0xffff) + (sum >> 16)
+		}
+	}
+	return ^uint16(sum) == stored
+}
+
+func cloneMPLS(entries []MPLSStackEntry) []MPLSStackEntry {
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]MPLSStackEntry, len(entries))
+	copy(out, entries)
+	return out
+}

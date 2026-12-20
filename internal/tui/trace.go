@@ -41,6 +41,7 @@ type traceModel struct {
 	opt          followit.Options
 	rdnsEnabled  bool
 	showHostname bool
+	showMPLS     bool
 
 	firstHop       int
 	maxHops        int
@@ -364,7 +365,7 @@ func renderTraceHopRow(row traceHopRow, selected, showHostnames bool) string {
 	return fmt.Sprintf("%3s  %s", ttl, strings.Join(tokens, "  "))
 }
 
-func traceDetailLines(row traceHopRow, showHostnames bool, width int) []string {
+func traceDetailLines(row traceHopRow, showHostnames bool, width int, showMPLS bool) []string {
 	entries := make([]string, 0, len(row.cells))
 	for q, cell := range row.cells {
 		if cell.state == traceCellPending {
@@ -390,7 +391,27 @@ func traceDetailLines(row traceHopRow, showHostnames bool, width int) []string {
 	if len(entries) > 0 {
 		text = fmt.Sprintf("TTL %d probes: %s", row.ttl, strings.Join(entries, ", "))
 	}
-	return wrapWords(text, width, "  ")
+	lines := wrapWords(text, width, "  ")
+	if showMPLS {
+		seen := make(map[string]struct{})
+		for _, cell := range row.cells {
+			if cell.state != traceCellDone || len(cell.probe.MPLS) == 0 {
+				continue
+			}
+			addr := "unknown"
+			if cell.probe.Addr != nil {
+				addr = cell.probe.Addr.String()
+			}
+			stack := formatMPLSStack(cell.probe.MPLS)
+			key := addr + "\x00" + stack
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			lines = append(lines, wrapWords(fmt.Sprintf("[MPLS: %s %s]", addr, stack), width, "  ")...)
+		}
+	}
+	return lines
 }
 
 func (m *traceModel) viewString() string {
@@ -405,7 +426,7 @@ func (m *traceModel) viewString() string {
 	}
 	var detail []string
 	if visible > 0 {
-		detail = traceDetailLines(m.rows[selected], showHostnames, m.width)
+		detail = traceDetailLines(m.rows[selected], showHostnames, m.width, m.showMPLS)
 	}
 	var status []string
 	if m.doneErr != nil {
@@ -440,7 +461,7 @@ func (m *traceModel) viewString() string {
 // RunTrace starts an interactive single-target trace TUI. Probe results update
 // their TTL/query cells as they arrive while rows remain ordered by TTL. The
 // final view is written to out after leaving the alternate screen.
-func RunTrace(ctx context.Context, target string, opt followit.Options, out io.Writer) error {
+func RunTrace(ctx context.Context, target string, opt followit.Options, out io.Writer, showMPLS bool) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -451,6 +472,7 @@ func RunTrace(ctx context.Context, target string, opt followit.Options, out io.W
 		return err
 	}
 	m := newTraceModel(target, opt, events)
+	m.showMPLS = showMPLS
 	prog := tea.NewProgram(m, tea.WithContext(ctx), tea.WithoutSignalHandler())
 	finalModel, runErr := prog.Run()
 	final := m

@@ -8,10 +8,10 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-success)](README.md#limitations-and-notes)
 
-![followit terminal demo: default trace, trace --stream, MTR report, ping and MTR TUI](assets/demo.gif)
+![followit terminal demo: trace --report, trace --stream, trace --tui, MTR report, ping and MTR TUI](assets/demo.gif)
 
-*Illustrative terminal output: default trace, `trace --stream`, `mtr --report`,
-`ping`, and interactive MTR TUI.*
+*Illustrative terminal output: `trace --report`, `trace --stream`, `trace --tui`,
+`mtr --report`, `ping`, and interactive MTR TUI.*
 
 `followit` is a pure-Go traceroute, MTR and ICMP ping tool, provided both as an
 embeddable Go library and as a CLI with a terminal UI (Bubble Tea v2). It sends
@@ -126,14 +126,17 @@ sudo followit ping www.baidu.com
 sudo followit ping -c 4 -i 1s 8.8.8.8
 
 # Traceroute (default ICMP; "trace" subcommand optional)
+# On a TTY with one target, the full-screen trace TUI opens by default.
 sudo followit 8.8.8.8
-sudo followit trace example.com 8.8.8.8
+sudo followit trace --report --show-mpls 8.8.8.8  # report with MPLS labels (default off)
+sudo followit trace --report 8.8.8.8     # wait, then print the final grouped report
+sudo followit trace example.com 8.8.8.8  # multiple targets use report mode by default
 sudo followit trace -p udp 8.8.8.8 8.8.4.4
 sudo followit trace -p tcp --port 443 example.com
 sudo followit trace -6 2606:4700:4700::1111
 sudo followit trace --sequential -m 20 example.com
 sudo followit trace --stream www.baidu.com  # print each hop as it completes
-sudo followit trace --tui www.baidu.com     # interactive full-screen trace TUI
+sudo followit trace --tui www.baidu.com     # explicit TUI (default on TTY for one target)
 
 # MTR: on a TTY with a single target, the Bubble Tea v2 TUI starts by default
 sudo followit mtr 8.8.8.8
@@ -179,9 +182,32 @@ followit help [command]
 | `--parallel int` | `32` | global maximum in-flight probes across all targets |
 | `--sequential` | off | disable multi-TTL concurrency (traditional hop-by-hop) |
 | `--rdns` | off | enable reverse DNS PTR lookups (default off: zero DNS queries) |
+| `--show-mpls` | off | show MPLS label stacks from ICMP extension objects (RFC 4950) in CLI text/TUI output; default off (library results always collect labels) |
 | `--source string` | empty | optional local source IP literal; its family must match the target |
 | `--payload-size int` | `56` | payload bytes for ICMP/UDP (minimum 8: 4-byte key + 4-byte per-engine token) |
 | `-h, --help` | | show help |
+
+`--show-mpls` parses RFC 4884 multi-part ICMP extensions and RFC 4950 MPLS Label
+Stack Objects (Class-Num 1, C-Type 1) from ICMP/ICMPv6 Time Exceeded and
+Destination Unreachable replies. Both the compliant RFC 4884 length attribute
+(32-bit words for ICMPv4, 64-bit words for ICMPv6) and the legacy fixed
+128-octet original-datagram layout are accepted; extension version 2 and its
+checksum are validated (an all-zero checksum is allowed). Each label stack entry
+is reported as `[MPLS: Label=<n> TC=<n> S=<0|1> TTL=<n>, ...]`, ordered as
+received from the outermost label. Multiple entries in one stack are nested
+labels on that probe/responder (each has its own MPLS TTL); they are not
+multiple probes — the last entry has `S=1` (bottom of stack), earlier entries
+have `S=0`. Trace prints bracketed MPLS lines below the corresponding
+hop/probe (`[MPLS: <responder-ip> ...]`), MTR prints the same form below the
+affected hop for each responder IP, and the TUI selected-hop details show them
+as separate `[MPLS: <responder-ip> ...]` lines below the probes/hosts line.
+
+MPLS parsing is always active in the engine: library calls always populate
+`Probe.MPLS` / `HopStats.MPLS` when extension data is present, and library
+`FormatTrace` / `FormatTraceHop` / `FormatMTRString` render those fields.
+`--show-mpls` is a CLI-only display toggle (default off): when omitted, the CLI
+passes copies without MPLS metadata to its text/TUI renderers; when set, the
+labels are shown. It does not change the library results.
 
 Only `-flag` / `--flag` / `-flag=value` forms are supported for booleans (no
 `-flag true`), per Go's standard `flag` package.
@@ -198,8 +224,15 @@ meanings.
 
 | Flag | Default | Description |
 |---|---|---|
-| `--stream` | off | print one classic traceroute line per hop in ascending TTL order as each hop finishes (single target only); without it, the same grouped output is printed after all probes finish |
-| `--tui` | off | force the interactive trace TUI (single target, requires a TTY) |
+| `--report` | non-TTY or multiple targets | wait for all probes to finish, then print the final grouped trace in target order; explicit flag forces report mode |
+| `--stream` | off | print one classic traceroute line per hop in ascending TTL order as each hop finishes (single target only) |
+| `--tui` | single target on a TTY | interactive full-screen trace TUI (single target, requires a TTY); explicit flag forces TUI mode |
+
+Trace mode selection: with one target on a TTY and no explicit mode flag,
+`trace` opens the TUI. Non-TTY runs, pipes, files, CI and multiple targets use
+report output. `--report`, `--stream` and `--tui` are mutually exclusive;
+`--stream` rejects multiple targets and `--tui` rejects non-TTY or multiple
+targets with exit code `2`.
 
 Streaming output prints the trace header and then one line per hop in ascending
 TTL order, with all of that hop's probes on that line using the same formatting
@@ -209,22 +242,24 @@ target IP (`followit to host (ip), ...`) just like `FormatTrace`. A hop line is
 printed once that hop's probes finish; higher-TTL hops that complete earlier
 are buffered until all lower TTLs have been printed, so TTLs never appear out of
 order. If a lower TTL is slow or times out, higher-TTL lines wait for it.
-Multi-target traces keep the default grouped output; `trace --stream` rejects
-multiple targets with exit code `2`. Interrupting with `Ctrl+C` stops the
-stream gracefully without printing a cancellation error (exit code `0`); any
-lines already printed remain on stdout.
+Multi-target traces use report output; `trace --stream` rejects multiple
+targets with exit code `2`. Interrupting with `Ctrl+C` stops the stream
+gracefully without printing a cancellation error (exit code `0`); any lines
+already printed remain on stdout.
 
-`trace --tui` is the interactive counterpart: it requires one target and a TTY,
-cannot be combined with `--stream`, and leaves the default trace behavior
-unchanged. The table starts with the first TTL row and grows as higher TTL
-probes finish; each `EventProbe` fills its TTL/query cell as soon as it
-arrives, so high-TTL probes can appear immediately without waiting for lower
-TTLs. Pending cells show `…`, timeouts `*`, and errors `!E`. Once a probe
+`trace --tui` is the interactive counterpart (and the default for a single
+target on a TTY): it requires one target and a TTY, cannot be combined with
+`--report` or `--stream`, and is described below. The table starts with the
+first TTL row and grows as higher TTL probes finish; each `EventProbe` fills its
+TTL/query cell as soon as it arrives, so high-TTL probes can appear immediately
+without waiting for lower TTLs. Pending cells show `…`, timeouts `*`, and errors `!E`. Once a probe
 reaches the destination, rows above the destination TTL are removed so the
 table shrinks to the discovered path length. Keys are `↑`/`↓` or `j`/`k` to
 select a TTL, `n` to toggle hostname/IP when `--rdns` is enabled, and
-`q`/`Ctrl+C` to quit; the table scrolls as a viewport and the final TUI view
-remains on the normal screen after exit.
+`q`/`Ctrl+C` to quit; the table scrolls as a viewport as the selection moves,
+and the final TUI view remains on the normal screen after exit. The TUI also
+stays open after completion so the selected-hop details and scrollback can be
+inspected; press `q` or `Ctrl+C` to exit.
 
 ### MTR flags
 
@@ -335,7 +370,10 @@ move through hops.
 `q`/`Ctrl+C`) over TTL rows; it has no pause/reset controls because a trace is
 one-shot. Pending probes show `…`, timeouts `*`, errors `!E`, and rows appear
 as TTLs are discovered and are removed above the destination; selected-hop
-probe details appear below the table.
+probe details appear below the table and the viewport follows the selected hop
+so taller outputs can be scrolled with `↑`/`↓`/`j`/`k`. It stays open after
+completion until `q`/`Ctrl+C` is pressed, then reprints the final view on the
+normal screen.
 
 The TUI supports one target at a time and only consumes the public root-package
 API (`MTRMonitor`, `MTRReport`, `TraceStreamReliable`).
@@ -356,6 +394,7 @@ results, err := followit.Trace(ctx, []string{"8.8.8.8", "example.com"}, followit
     Timeout:   3 * time.Second,
     Parallel:  32,
     // ResolveRDNS defaults to false (no reverse DNS queries).
+    // Probe.MPLS / HopStats.MPLS carry MPLS labels automatically when present.
 })
 ```
 
@@ -624,7 +663,7 @@ extension headers. Malformed/truncated packets are ignored and fuzzed.
 
 - IPv6 quoted packets that are non-first fragments cannot expose transport
   headers and are ignored.
-- Not in v1: ASN/GeoIP/WHOIS enrichment, MPLS/ICMP extension parsing, PMTU /
+- Not in v1: ASN/GeoIP/WHOIS enrichment, non-MPLS ICMP extension objects, PMTU /
   tracepath, JSON/CSV export, multi-target TUI, active Paris-style ECMP
   probing, daemon/config files, MCP server, Web UI, auto-update, remote probe
   networks.

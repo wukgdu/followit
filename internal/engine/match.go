@@ -43,10 +43,10 @@ func (e *Engine) HandleICMPWithTTL(fam Family, data []byte, peer net.IP, ttl int
 				e.handleEchoReply(fam, msg, peer, ttl)
 			case ipv4.ICMPTypeTimeExceeded:
 				if msg.Code == 0 || msg.Code == 1 {
-					e.handleError(fam, msg, peer, ttl, true, msg.Code)
+					e.handleError(fam, msg, peer, ttl, true, msg.Code, ExtractMPLS(data, fam))
 				}
 			case ipv4.ICMPTypeDestinationUnreachable:
-				e.handleError(fam, msg, peer, ttl, false, msg.Code)
+				e.handleError(fam, msg, peer, ttl, false, msg.Code, ExtractMPLS(data, fam))
 			}
 		}
 	case FamilyV6:
@@ -57,10 +57,10 @@ func (e *Engine) HandleICMPWithTTL(fam Family, data []byte, peer net.IP, ttl int
 				e.handleEchoReply(fam, msg, peer, ttl)
 			case ipv6.ICMPTypeTimeExceeded:
 				if msg.Code == 0 || msg.Code == 1 {
-					e.handleError(fam, msg, peer, ttl, true, msg.Code)
+					e.handleError(fam, msg, peer, ttl, true, msg.Code, ExtractMPLS(data, fam))
 				}
 			case ipv6.ICMPTypeDestinationUnreachable:
-				e.handleError(fam, msg, peer, ttl, false, msg.Code)
+				e.handleError(fam, msg, peer, ttl, false, msg.Code, ExtractMPLS(data, fam))
 			}
 		}
 	}
@@ -95,10 +95,10 @@ func (e *Engine) handleEchoReply(fam Family, msg *icmp.Message, peer net.IP, ttl
 	if int(p.seq) != echo.Seq || !peer.Equal(p.target) {
 		return
 	}
-	_, _ = e.completeLocked(p, OutcomeDestination, peer, ttl, nil)
+	_, _ = e.completeLocked(p, OutcomeDestination, peer, ttl, nil, nil)
 }
 
-func (e *Engine) handleError(fam Family, msg *icmp.Message, peer net.IP, ttl int, timeExceeded bool, code int) {
+func (e *Engine) handleError(fam Family, msg *icmp.Message, peer net.IP, ttl int, timeExceeded bool, code int, mpls []MPLSStackEntry) {
 	var raw []byte
 	switch body := msg.Body.(type) {
 	case *icmp.TimeExceeded:
@@ -168,7 +168,7 @@ func (e *Engine) handleError(fam Family, msg *icmp.Message, peer net.IP, ttl int
 			outcome = OutcomeUnreachable
 		}
 	}
-	_, _ = e.completeLocked(p, outcome, peer, ttl, nil)
+	_, _ = e.completeLocked(p, outcome, peer, ttl, mpls, nil)
 }
 
 func isPortUnreachableCode(fam Family, code int) bool {

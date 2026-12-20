@@ -3,6 +3,7 @@ package followit
 import (
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -92,6 +93,35 @@ func FormatTraceHop(w io.Writer, hop Hop) {
 		}
 	}
 	fmt.Fprintf(w, "%2d  %s\n", hop.TTL, strings.Join(tokens, "  "))
+	writeTraceMPLS(w, hop.Probes)
+}
+
+func writeTraceMPLS(w io.Writer, probes []Probe) {
+	type group struct {
+		addr  string
+		stack string
+	}
+	var groups []group
+	seen := make(map[string]struct{})
+	for _, p := range probes {
+		if len(p.MPLS) == 0 {
+			continue
+		}
+		addr := "unknown"
+		if p.Addr != nil {
+			addr = p.Addr.String()
+		}
+		stack := formatMPLSStack(p.MPLS)
+		key := addr + "\x00" + stack
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		groups = append(groups, group{addr: addr, stack: stack})
+	}
+	for _, g := range groups {
+		fmt.Fprintf(w, "   [MPLS: %s %s]\n", g.addr, g.stack)
+	}
 }
 
 func truncateRunes(s string, max int) string {
@@ -161,6 +191,18 @@ func FormatMTRString(r *MTRReport) string {
 		fmt.Fprintf(&b, "%3d  %s  %5.1f%%  %4d  %8.3f  %8.3f  %8.3f  %8.3f  %8.3f\n",
 			h.TTL, padRight(labels[i], hostWidth), h.LossPct, h.Sent,
 			ms(h.Last), ms(h.Avg), ms(h.Best), ms(h.Worst), ms(h.StDev))
+		if len(h.MPLS) > 0 {
+			hosts := make([]string, 0, len(h.MPLS))
+			for ip := range h.MPLS {
+				hosts = append(hosts, ip)
+			}
+			sort.Strings(hosts)
+			for _, ip := range hosts {
+				if stack := formatMPLSStack(h.MPLS[ip]); stack != "" {
+					fmt.Fprintf(&b, "     [MPLS: %s %s]\n", ip, stack)
+				}
+			}
+		}
 	}
 	return b.String()
 }

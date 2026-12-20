@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wukgdu/followit/internal/engine"
 	"github.com/wukgdu/followit/internal/probe"
 )
 
@@ -15,6 +16,7 @@ type HopAccumulator struct {
 	ttl       int
 	hosts     map[string]struct{}
 	hostnames map[string]string
+	mpls      map[string][]engine.MPLSStackEntry
 
 	sent int
 	recv int
@@ -71,6 +73,14 @@ func (a *HopAccumulator) Add(res probe.Result) {
 		if _, ok := a.hosts[ip]; !ok {
 			a.hosts[ip] = struct{}{}
 		}
+		if len(res.MPLS) > 0 {
+			if a.mpls == nil {
+				a.mpls = make(map[string][]engine.MPLSStackEntry)
+			}
+			stack := make([]engine.MPLSStackEntry, len(res.MPLS))
+			copy(stack, res.MPLS)
+			a.mpls[ip] = stack
+		}
 	}
 	if !a.hasBest || rtt < a.best {
 		a.best = rtt
@@ -103,10 +113,20 @@ func (a *HopAccumulator) Snapshot() HopStats {
 	for k, v := range a.hostnames {
 		hostnames[k] = v
 	}
+	var mpls map[string][]engine.MPLSStackEntry
+	if len(a.mpls) > 0 {
+		mpls = make(map[string][]engine.MPLSStackEntry, len(a.mpls))
+		for ip, stack := range a.mpls {
+			cp := make([]engine.MPLSStackEntry, len(stack))
+			copy(cp, stack)
+			mpls[ip] = cp
+		}
+	}
 	st := HopStats{
 		TTL:       a.ttl,
 		Hosts:     hosts,
 		Hostnames: hostnames,
+		MPLS:      mpls,
 		Sent:      a.sent,
 		Recv:      a.recv,
 		Last:      a.last,

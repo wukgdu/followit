@@ -1,0 +1,263 @@
+package engine
+
+import (
+	"encoding/binary"
+	"net"
+	"testing"
+)
+
+func testMPLSLSE(label uint32, tc uint8, s bool, ttl uint8) []byte {
+	v := (label&0xfffff)<<12 | uint32(tc&7)<<9 | uint32(ttl)
+	if s {
+		v |= 1 << 8
+	}
+	b := make([]byte, 4)
+	binary.BigEndian.PutUint32(b, v)
+	return b
+}
+
+func testExtensionObject(classNum, cType byte, payload []byte) []byte {
+	b := make([]byte, 4+len(payload))
+	binary.BigEndian.PutUint16(b[:2], uint16(len(b)))
+	b[2] = classNum
+	b[3] = cType
+	copy(b[4:], payload)
+	return b
+}
+
+func testExtensionChecksum(ext []byte) uint16 {
+	var sum uint32
+	for i := 0; i+1 < len(ext); i += 2 {
+		if i == 2 {
+			continue
+		}
+		sum += uint32(binary.BigEndian.Uint16(ext[i : i+2]))
+		if sum > 0xffff {
+			sum = (sum & 0xffff) + (sum >> 16)
+		}
+	}
+	if len(ext)%2 != 0 {
+		sum += uint32(ext[len(ext)-1]) << 8
+		if sum > 0xffff {
+			sum = (sum & 0xffff) + (sum >> 16)
+		}
+	}
+	return ^uint16(sum)
+}
+
+func testExtension(checksum bool, objects ...[]byte) []byte {
+	ext := []byte{0x20, 0x00, 0x00, 0x00}
+	for _, obj := range objects {
+		ext = append(ext, obj...)
+	}
+	if checksum {
+		binary.BigEndian.PutUint16(ext[2:4], testExtensionChecksum(ext))
+	}
+	return ext
+}
+
+func testMPLSExtension(checksum bool, labels ...[]byte) []byte {
+	var payload []byte
+	for _, l := range labels {
+		payload = append(payload, l...)
+	}
+	return testExtension(checksum, testExtensionObject(1, 1, payload))
+}
+
+func testRawICMPWithExtension(fam Family, typ, code byte, lengthAttr byte, originalLen int, ext []byte) []byte {
+	raw := make([]byte, 8)
+	raw[0] = typ
+	raw[1] = code
+	if fam == FamilyV4 {
+		raw[5] = lengthAttr
+	} else {
+		raw[4] = lengthAttr
+	}
+	orig := make([]byte, originalLen)
+	// Put a recognizable IPv4/IPv6 header start in the original datagram.
+	if fam == FamilyV4 {
+		orig[0] = 0x45
+	} else {
+		orig[0] = 0x60
+	}
+	raw = append(raw, orig...)
+	raw = append(raw, ext...)
+	return raw
+}
+
+func TestExtractMPLSIPv4AndIPv6(t *testing.T) {
+	stack := append(testMPLSLSE(100048, 0, false, 1), testMPLSLSE(100016, 0, true, 3)...)
+	ext := testMPLSExtension(true, stack[:4], stack[4:])
+	want := []MPLSStackEntry{
+		{Label: 100048, TC: 0, S: false, TTL: 1},
+		{Label: 100016, TC: 0, S: true, TTL: 3},
+	}
+
+	// IPv4 RFC 4884 Length attribute in 32-bit words: 128 bytes = 32.
+	raw4 := testRawICMPWithExtension(FamilyV4, 11, 0, 32, 128, ext)
+	got := ExtractMPLS(raw4, FamilyV4)
+	if len(got) != len(want) {
+		t.Fatalf("IPv4 labels = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("IPv4 label %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+
+	// IPv4 with a longer compliant original datagram: 160 bytes = 40 words.
+	rawLong := testRawICMPWithExtension(FamilyV4, 11, 0, 40, 160, ext)
+	if got := ExtractMPLS(rawLong, FamilyV4); len(got) != 2 {
+		t.Fatalf("IPv4 long labels = %+v", got)
+	}
+
+	// IPv4 legacy/non-compliant sender: no length attribute, fixed 128 bytes.
+	rawLegacy := testRawICMPWithExtension(FamilyV4, 3, 3, 0, 128, ext)
+	if got := ExtractMPLS(rawLegacy, FamilyV4); len(got) != 2 {
+		t.Fatalf("IPv4 legacy labels = %+v", got)
+	}
+
+	// IPv6 RFC 4884 Length attribute in 64-bit words: 128 bytes = 16.
+	raw6 := testRawICMPWithExtension(FamilyV6, 3, 0, 16, 128, ext)
+	got6 := ExtractMPLS(raw6, FamilyV6)
+	if len(got6) != len(want) {
+		t.Fatalf("IPv6 labels = %+v, want %+v", got6, want)
+	}
+	for i := range want {
+		if got6[i] != want[i] {
+			t.Fatalf("IPv6 label %d = %+v, want %+v", i, got6[i], want[i])
+		}
+	}
+
+	// IPv6 legacy layout.
+	raw6Legacy := testRawICMPWithExtension(FamilyV6, 3, 0, 0, 128, ext)
+	if got := ExtractMPLS(raw6Legacy, FamilyV6); len(got) != 2 {
+		t.Fatalf("IPv6 legacy labels = %+v", got)
+	}
+}
+
+func TestExtractMPLSObjectsAndValidation(t *testing.T) {
+	lse := testMPLSLSE(0xfffff, 7, true, 255)
+	unknown := testExtensionObject(7, 2, []byte{1, 2, 3, 4})
+	// Unknown objects before and after the MPLS object are ignored.
+	ext := testExtension(true, unknown, testExtensionObject(1, 1, lse), unknown)
+	raw := testRawICMPWithExtension(FamilyV4, 11, 1, 32, 128, ext)
+	got := ExtractMPLS(raw, FamilyV4)
+	want := MPLSStackEntry{Label: 0xfffff, TC: 7, S: true, TTL: 255}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("labels = %+v, want %+v", got, want)
+	}
+
+	// Zero checksum is accepted (means no checksum transmitted).
+	rawZero := testRawICMPWithExtension(FamilyV4, 11, 0, 32, 128, testExtension(false, testExtensionObject(1, 1, lse)))
+	if got := ExtractMPLS(rawZero, FamilyV4); len(got) != 1 || got[0] != want {
+		t.Fatalf("zero-checksum labels = %+v", got)
+	}
+
+	// Invalid extension version, reserved bits, and checksum are rejected.
+	badVersion := append([]byte(nil), ext...)
+	badVersion[0] = 0x10
+	if got := ExtractMPLS(testRawICMPWithExtension(FamilyV4, 11, 0, 32, 128, badVersion), FamilyV4); got != nil {
+		t.Fatalf("bad version parsed labels: %+v", got)
+	}
+	badReserved := append([]byte(nil), ext...)
+	badReserved[1] = 1
+	if got := ExtractMPLS(testRawICMPWithExtension(FamilyV4, 11, 0, 32, 128, badReserved), FamilyV4); got != nil {
+		t.Fatalf("bad reserved parsed labels: %+v", got)
+	}
+	badChecksum := append([]byte(nil), ext...)
+	badChecksum[2] ^= 0xff
+	if got := ExtractMPLS(testRawICMPWithExtension(FamilyV4, 11, 0, 32, 128, badChecksum), FamilyV4); got != nil {
+		t.Fatalf("bad checksum parsed labels: %+v", got)
+	}
+
+	// Truncated/short inputs and malformed object lengths never panic.
+	validRaw := testRawICMPWithExtension(FamilyV4, 11, 0, 32, 128, ext)
+	for n := 0; n < len(validRaw); n++ {
+		_ = ExtractMPLS(validRaw[:n], FamilyV4)
+	}
+	for _, bad := range [][]byte{
+		{0x20, 0, 0, 0},
+		testExtension(true, testExtensionObject(1, 1, nil)),
+		testExtension(true, testExtensionObject(1, 1, []byte{1, 2, 3})),
+		func() []byte {
+			obj := testExtensionObject(1, 1, lse)
+			obj[0], obj[1] = 0, 3 // object length too small
+			return testExtension(true, obj)
+		}(),
+		func() []byte {
+			obj := testExtensionObject(1, 1, lse)
+			obj[1] = 200 // object extends past extension
+			return testExtension(true, obj)
+		}(),
+	} {
+		if got := ExtractMPLS(testRawICMPWithExtension(FamilyV4, 11, 0, 32, 128, bad), FamilyV4); got != nil {
+			t.Fatalf("malformed extension parsed labels: %+v", got)
+		}
+	}
+}
+
+func TestHandleICMPDeliversMPLS(t *testing.T) {
+	e := newTestEngine(t, nil)
+	defer e.Close()
+	target := mustIP(t, "8.8.8.8")
+	router := mustIP(t, "192.0.2.1")
+	p, err := e.RegisterICMP(target, FamilyV4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted := icmpQuotedFor(true, 1, target, e.id, p.seq, 0, 0)
+	orig := make([]byte, 128)
+	copy(orig, quoted)
+	lse := testMPLSLSE(100048, 2, true, 9)
+	ext := testMPLSExtension(true, lse)
+	raw := make([]byte, 8)
+	raw[0] = 11 // Time Exceeded
+	raw[1] = 0
+	raw[5] = 32 // 128-byte original datagram
+	raw = append(raw, orig...)
+	raw = append(raw, ext...)
+	e.HandleICMPWithTTL(FamilyV4, raw, router, 64)
+	n := waitNotify(t, p, OutcomeHop)
+	want := MPLSStackEntry{Label: 100048, TC: 2, S: true, TTL: 9}
+	if len(n.MPLS) != 1 || n.MPLS[0] != want {
+		t.Fatalf("notification MPLS = %+v, want %+v", n.MPLS, want)
+	}
+
+	// IPv6 ICMPv6 Time Exceeded uses byte 4 as the 64-bit-word Length.
+	p6, err := e.RegisterICMP(target, FamilyV6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted6 := icmpQuotedFor(false, 58, target, e.id, p6.seq, 0, 0)
+	orig6 := make([]byte, 128)
+	copy(orig6, quoted6)
+	raw6 := make([]byte, 8)
+	raw6[0] = 3 // ICMPv6 Time Exceeded
+	raw6[1] = 0
+	raw6[4] = 16 // 128 bytes = 16 * 8
+	raw6 = append(raw6, orig6...)
+	raw6 = append(raw6, ext...)
+	e.HandleICMP(FamilyV6, raw6, net.ParseIP("2001:db8::1"))
+	n6 := waitNotify(t, p6, OutcomeHop)
+	if len(n6.MPLS) != 1 || n6.MPLS[0] != want {
+		t.Fatalf("ICMPv6 notification MPLS = %+v, want %+v", n6.MPLS, want)
+	}
+}
+
+func FuzzExtractMPLS(f *testing.F) {
+	lse := testMPLSLSE(100048, 2, true, 9)
+	ext := testMPLSExtension(true, lse)
+	f.Add(testRawICMPWithExtension(FamilyV4, 11, 0, 32, 128, ext), uint8(4))
+	f.Add(testRawICMPWithExtension(FamilyV6, 3, 0, 16, 128, ext), uint8(6))
+	f.Add(testRawICMPWithExtension(FamilyV4, 3, 3, 0, 128, ext), uint8(4))
+	f.Add([]byte{}, uint8(4))
+	f.Fuzz(func(t *testing.T, raw []byte, fam uint8) {
+		switch fam & 1 {
+		case 0:
+			_ = ExtractMPLS(raw, FamilyV4)
+		default:
+			_ = ExtractMPLS(raw, FamilyV6)
+		}
+	})
+}

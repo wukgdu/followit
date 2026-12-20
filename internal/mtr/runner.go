@@ -16,6 +16,7 @@ type HopStats struct {
 	TTL       int
 	Hosts     []string
 	Hostnames map[string]string
+	MPLS      map[string][]engine.MPLSStackEntry
 	Sent      int
 	Recv      int
 	LossPct   float64

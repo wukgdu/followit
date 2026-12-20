@@ -71,6 +71,7 @@ type commonFlags struct {
 	payloadSize int
 	sequential  bool
 	rdns        bool
+	showMPLS    bool
 	source      string
 }
 
@@ -112,6 +113,7 @@ func registerCommon(fs *flag.FlagSet, defaultQueries int, defaultTimeout time.Du
 	registerIntAlias(fs, &cf.payloadSize, 56, "payload-size")
 	registerBoolAlias(fs, &cf.sequential, false, "sequential")
 	registerBoolAlias(fs, &cf.rdns, false, "rdns")
+	registerBoolAlias(fs, &cf.showMPLS, false, "show-mpls")
 	registerStringAlias(fs, &cf.source, "", "source")
 	return cf
 }
@@ -129,6 +131,7 @@ func traceMTRCommonUsage() string {
       --parallel int       global maximum in-flight probes (default 32)
       --sequential         disable multi-TTL concurrency (traditional hop-by-hop)
       --rdns               enable reverse DNS lookup (default off; no DNS when off)
+      --show-mpls          show MPLS label stacks from ICMP extensions (default off)
       --source string      optional local source IP literal
       --payload-size int   payload bytes for ICMP/UDP (default 56, minimum 8)
   -h, --help               show this help
@@ -166,8 +169,10 @@ Flags must precede targets. Use "--" before a target that starts with "-".
 
 `+traceMTRCommonUsage()+`
 Trace flags:
+      --report           print the final grouped trace after all probes finish
+                         (default when not a TTY or with multiple targets)
       --stream           print one line per hop in TTL order as hops complete (single target only)
-      --tui              force the interactive trace TUI (single target, requires a TTY)
+      --tui              interactive full-screen trace TUI (default on a TTY for one target)
 
 MTR flags:
   -c, --cycles int       cycles to run (TUI/stream default 0 = until canceled; report default 10)
@@ -203,8 +208,10 @@ Trace the network path to each target. Results are printed in target order.
 
 `+traceMTRCommonUsage()+`
 Trace flags:
+      --report           print the final grouped trace after all probes finish
+                         (default when not a TTY or with multiple targets)
       --stream           print one line per hop in TTL order as hops complete (single target only)
-      --tui              force the interactive trace TUI (single target, requires a TTY)
+      --tui              interactive full-screen trace TUI (default on a TTY for one target)
 `)
 }
 
@@ -340,10 +347,12 @@ func buildCommonOptions(cf *commonFlags) (followit.Options, error) {
 }
 
 type traceConfig struct {
-	stream  bool
-	tui     bool
-	targets []string
-	opt     followit.Options
+	report   bool
+	stream   bool
+	tui      bool
+	showMPLS bool
+	targets  []string
+	opt      followit.Options
 }
 
 func parseTraceArgs(args []string) (traceConfig, bool, error) {
@@ -351,7 +360,8 @@ func parseTraceArgs(args []string) (traceConfig, bool, error) {
 	fs := flag.NewFlagSet("followit trace", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	cf := registerCommon(fs, 3, 3*time.Second)
-	var streamMode, tuiMode bool
+	var reportMode, streamMode, tuiMode bool
+	registerBoolAlias(fs, &reportMode, false, "report")
 	registerBoolAlias(fs, &streamMode, false, "stream")
 	registerBoolAlias(fs, &tuiMode, false, "tui")
 	if err := fs.Parse(args); err != nil {
@@ -366,6 +376,12 @@ func parseTraceArgs(args []string) (traceConfig, bool, error) {
 	}
 	if len(targets) == 0 {
 		return cfg, false, errors.New("missing target")
+	}
+	if reportMode && streamMode {
+		return cfg, false, errors.New("--report and --stream are mutually exclusive")
+	}
+	if reportMode && tuiMode {
+		return cfg, false, errors.New("--report and --tui are mutually exclusive")
 	}
 	if streamMode && tuiMode {
 		return cfg, false, errors.New("--stream and --tui are mutually exclusive")
@@ -383,8 +399,10 @@ func parseTraceArgs(args []string) (traceConfig, bool, error) {
 	if err != nil {
 		return cfg, false, err
 	}
+	cfg.report = reportMode
 	cfg.stream = streamMode
 	cfg.tui = tuiMode
+	cfg.showMPLS = cf.showMPLS
 	cfg.targets = targets
 	cfg.opt = opt
 	return cfg, false, nil
@@ -408,10 +426,11 @@ func traceStreamHeader(target string, addr net.IP, opt followit.Options) string 
 }
 
 type traceStreamPrinter struct {
-	out     io.Writer
-	pending map[int]followit.Hop
-	nextTTL int
-	reached bool
+	out      io.Writer
+	pending  map[int]followit.Hop
+	nextTTL  int
+	reached  bool
+	showMPLS bool
 }
 
 func newTraceStreamPrinter(out io.Writer, opt followit.Options) *traceStreamPrinter {
@@ -456,7 +475,7 @@ func (p *traceStreamPrinter) handle(ev followit.Event) {
 			return
 		}
 		delete(p.pending, p.nextTTL)
-		followit.FormatTraceHop(p.out, hop)
+		followit.FormatTraceHop(p.out, traceHopForDisplay(hop, p.showMPLS))
 		p.nextTTL++
 		if hopHasDestination(hop) {
 			p.reached = true
@@ -472,6 +491,7 @@ type traceStreamOutput struct {
 	opt           followit.Options
 	printer       *traceStreamPrinter
 	headerWritten bool
+	showMPLS      bool
 }
 
 func newTraceStreamOutput(out io.Writer, target string, opt followit.Options) *traceStreamOutput {
@@ -512,7 +532,7 @@ func (o *traceStreamOutput) handle(ev followit.Event) error {
 	return nil
 }
 
-func runTraceStream(ctx context.Context, target string, opt followit.Options, stdout, stderr io.Writer) int {
+func runTraceStream(ctx context.Context, target string, opt followit.Options, stdout, stderr io.Writer, showMPLS bool) int {
 	ch, err := followit.TraceStreamReliable(ctx, []string{target}, opt)
 	if err != nil {
 		printError(stderr, "", err)
@@ -522,6 +542,8 @@ func runTraceStream(ctx context.Context, target string, opt followit.Options, st
 		return 1
 	}
 	out := newTraceStreamOutput(stdout, target, opt)
+	out.showMPLS = showMPLS
+	out.printer.showMPLS = showMPLS
 	failed := false
 	for ev := range ch {
 		if err := out.handle(ev); err != nil {
@@ -535,6 +557,21 @@ func runTraceStream(ctx context.Context, target string, opt followit.Options, st
 	return 0
 }
 
+func traceModeFor(cfg traceConfig, tty bool) string {
+	switch {
+	case cfg.report:
+		return "report"
+	case cfg.stream:
+		return "stream"
+	case cfg.tui:
+		return "tui"
+	case tty && len(cfg.targets) == 1:
+		return "tui"
+	default:
+		return "report"
+	}
+}
+
 func runTrace(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cfg, help, err := parseTraceArgs(args)
 	if help {
@@ -544,11 +581,13 @@ func runTrace(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	if err != nil {
 		return usageError(stderr, err, usageTrace)
 	}
-	if cfg.tui {
-		if !isTerminal(stdin) || !isTerminal(stdout) {
+	isTTY := isTerminal(stdin) && isTerminal(stdout)
+	mode := traceModeFor(cfg, isTTY)
+	if mode == "tui" {
+		if !isTTY {
 			return usageError(stderr, errors.New("--tui requires a terminal (TTY)"), usageTrace)
 		}
-		if err := tui.RunTrace(ctx, cfg.targets[0], cfg.opt, stdout); err != nil {
+		if err := tui.RunTrace(ctx, cfg.targets[0], cfg.opt, stdout, cfg.showMPLS); err != nil {
 			printError(stderr, "", err)
 			if errors.Is(err, followit.ErrInvalidArg) {
 				return 2
@@ -557,8 +596,8 @@ func runTrace(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		}
 		return 0
 	}
-	if cfg.stream {
-		return runTraceStream(ctx, cfg.targets[0], cfg.opt, stdout, stderr)
+	if mode == "stream" {
+		return runTraceStream(ctx, cfg.targets[0], cfg.opt, stdout, stderr, cfg.showMPLS)
 	}
 	results, err := followit.Trace(ctx, cfg.targets, cfg.opt)
 	if err != nil {
@@ -579,7 +618,7 @@ func runTrace(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		if printed {
 			fmt.Fprintln(stdout)
 		}
-		followit.FormatTrace(stdout, r)
+		followit.FormatTrace(stdout, traceResultForDisplay(r, cfg.showMPLS))
 		printed = true
 		if r.Err != nil {
 			failed = true
@@ -876,9 +915,10 @@ func runPing(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 }
 
 type mtrConfig struct {
-	mode    string
-	targets []string
-	opt     followit.MTROptions
+	mode     string
+	targets  []string
+	opt      followit.MTROptions
+	showMPLS bool
 }
 
 func parseMTRArgs(args []string, stdin io.Reader, stdout io.Writer) (mtrConfig, bool, error) {
@@ -959,6 +999,7 @@ func parseMTRArgs(args []string, stdin io.Reader, stdout io.Writer) (mtrConfig, 
 	}
 	cfg.mode = mode
 	cfg.targets = targets
+	cfg.showMPLS = cf.showMPLS
 	cfg.opt = followit.MTROptions{
 		Options:  baseOpt,
 		Cycles:   cycles,
@@ -997,7 +1038,7 @@ func runMTR(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 			if printed {
 				fmt.Fprintln(stdout)
 			}
-			followit.FormatMTR(stdout, r)
+			followit.FormatMTR(stdout, mtrReportForDisplay(r, cfg.showMPLS))
 			printed = true
 			if r.Err != nil {
 				failed = true
@@ -1029,7 +1070,7 @@ func runMTR(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 				if printedAny {
 					fmt.Fprintln(stdout)
 				}
-				followit.FormatMTR(stdout, snap.Report)
+				followit.FormatMTR(stdout, mtrReportForDisplay(snap.Report, cfg.showMPLS))
 				printedAny = true
 				lastPrinted = snap.Cycle
 			}
@@ -1046,7 +1087,7 @@ func runMTR(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		return 0
 
 	case "tui":
-		if err := tui.RunWithOutput(ctx, cfg.targets[0], cfg.opt, stdout); err != nil {
+		if err := tui.RunWithOutput(ctx, cfg.targets[0], cfg.opt, stdout, cfg.showMPLS); err != nil {
 			printError(stderr, "", err)
 			if errors.Is(err, followit.ErrInvalidArg) {
 				return 2

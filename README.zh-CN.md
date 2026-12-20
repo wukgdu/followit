@@ -10,10 +10,10 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-success)](README.md#limitations-and-notes)
 
-![followit 终端演示：默认 trace、trace --stream、MTR report、ping 与 MTR TUI](assets/demo.gif)
+![followit 终端演示：trace --report、trace --stream、trace --tui、MTR report、ping 与 MTR TUI](assets/demo.gif)
 
-*示意图：默认 trace、`trace --stream`、`mtr --report`、`ping` 与 MTR TUI 交互
-（终端输出为示意）。*
+*示意图：`trace --report`、`trace --stream`、`trace --tui`、`mtr --report`、
+`ping` 与 MTR TUI 交互（终端输出为示意）。*
 
 `followit` 既是可嵌入的 Go 库，也是带终端 TUI（Bubble Tea v2）的 CLI。
 它直接通过 raw socket 发送和接收 ICMP、UDP、TCP 探测包，不调用系统
@@ -34,6 +34,10 @@
   每轮完成时立即输出；严格参数校验与 `0`/`1`/`2` 退出码方便自动化。
 - **内置交互 TUI**：`trace --tui` 和 `followit mtr` 提供实时表格、响应者详情、
   暂停/重置以及可选 rDNS 切换（Bubble Tea v2）。
+- **MPLS 标签栈显示（CLI opt-in）**：底层始终解析 RFC 4884 / RFC 4950 扩展，
+  库调用始终可在 `Probe.MPLS` / `HopStats.MPLS` 得到标签栈；CLI 的
+  `--show-mpls` 仅控制是否在 trace/MTR 文本及 TUI 选中跳详情中显示
+  `Label=<n> TC=<n> S=<0|1> TTL=<n>`（最外层标签在前），默认不显示。
 - **可嵌入的 Go 库**：`Trace`、`TraceStream`、`TraceStreamReliable`、`Ping`、
   `MTR`、`MTRStream`、`MTRMonitor` 与文本格式化函数；核心包仅依赖标准库、
   `golang.org/x/net` 和 `golang.org/x/sys`。
@@ -68,13 +72,15 @@
   该跳的多次 probe（host/RTT、`*`、`!E`）放在同一行（高 TTL 先返回会等待低
   TTL，不会乱序）；头部在目标解析后输出并包含解析后的 `(IP)`（与
   `FormatTrace` 一致），`Ctrl+C` 中断时优雅停止、不打印取消错误（退出码 0）；
-  默认仍在全部探测结束后输出经典按跳合并格式。
-- Trace 支持 `--tui`（单目标，需 TTY，不能与 `--stream` 同用）：全屏交互界面，
-  初始只显示第一跳，随着高 TTL probe 完成逐步增加行；probe 到达即填入对应
-  TTL/query 单元格（高 TTL 先到无需等待低 TTL）；到达目标后隐藏高于目标 TTL
-  的行，表格收缩到实际路径长度。支持 `↑`/`↓` 或 `j`/`k` 选择跳、`n` 切换
-  hostname/IP、`q`/`Ctrl+C` 退出；pending 显示 `…`、超时 `*`、错误 `!E`，
-  退出后保留最终界面。
+  `--report` 在全部探测结束后输出经典按跳合并格式（非 TTY/多目标默认）。
+- Trace 支持 `--tui`（TTY 单目标默认模式，也可显式指定；不能与
+  `--report`/`--stream` 同用）：全屏交互界面，初始只显示第一跳，随着高 TTL
+  probe 完成逐步增加行；probe 到达即填入对应 TTL/query 单元格（高 TTL 先到无需
+  等待低 TTL）；到达目标后隐藏高于目标 TTL 的行，表格收缩到实际路径长度。
+  支持 `↑`/`↓` 或 `j`/`k` 选择跳、`n` 切换 hostname/IP、`q`/`Ctrl+C` 退出；
+  pending 显示 `…`、超时 `*`、错误 `!E`。选中跳的 probe 详情显示在表格下方，
+  表格视口跟随选中跳滚动，可用 `↑`/`↓`/`j`/`k` 翻页；完成后 TUI 保持打开，
+  按 `q`/`Ctrl+C` 退出后保留最终界面。
 - 协议：ICMP/ICMPv6、UDP、TCP；IPv4 与 IPv6；多目标、多 TTL 并发（全局
   `Parallel` 限制）以及 `Sequential` 逐跳顺序模式。
 - 精确回包归属：共享 raw ICMP 接收器；ICMP 使用随机 Echo ID + 每 engine 随机
@@ -218,17 +224,37 @@ Azure 虚拟机会阻断入站 ICMP，因此会自动 skip，可在本地或 sel
 sudo followit ping -c 4 www.baidu.com       # ICMP ping，4 次
 sudo followit ping -c 4 -i 1s 8.8.8.8
 sudo followit ping -c 4 --max-in-flight 8 8.8.8.8
-sudo followit 8.8.8.8
-sudo followit trace -p udp 8.8.8.8 8.8.4.4
+sudo followit 8.8.8.8                        # TTY 单目标默认进入 trace TUI
+sudo followit trace --report 8.8.8.8         # 等待全部探测结束后输出 grouped report
+sudo followit trace --report --show-mpls 8.8.8.8 # report + 显示 MPLS 标签栈（默认关闭）
+sudo followit trace --report -p udp 8.8.8.8 8.8.4.4
 sudo followit trace -p tcp --port 443 example.com
 sudo followit trace -6 2606:4700:4700::1111
 sudo followit trace --stream www.baidu.com   # 按 TTL 顺序每跳输出一行
-sudo followit trace --tui www.baidu.com      # 全屏交互式 trace TUI
+sudo followit trace --tui www.baidu.com      # 显式 TUI（TTY 单目标默认即 TUI）
 sudo followit mtr 8.8.8.8                    # TTY 单目标默认进入 TUI
 sudo followit mtr --report -c 10 8.8.8.8 8.8.4.4
 sudo followit mtr --stream -c 5 8.8.8.8
 sudo followit --rdns example.com             # 开启反向 DNS
 ```
+
+trace 模式选择：TTY 上单目标且未显式指定模式时默认进入 TUI；非 TTY、管道、
+文件、CI 和多目标默认使用 `--report` 输出。`--report` / `--stream` / `--tui`
+互斥；`--stream` 只支持单目标，`--tui` 要求 TTY 且单目标，否则退出码 2。
+
+`--show-mpls` 是 CLI 输出显示开关（默认 off），解析本身始终进行：ICMP/ICMPv6
+Time Exceeded / Destination Unreachable 中 RFC 4884 扩展结构里的 RFC 4950
+MPLS Label Stack Object（Class-Num 1、C-Type 1）会始终进入库的
+`Probe.MPLS` / `HopStats.MPLS`，库格式化函数在字段非空时也会输出；支持
+RFC 4884 长度字段（ICMPv4 按 32-bit word、ICMPv6 按 64-bit word）以及旧式
+固定 128 字节 original datagram 布局，并校验扩展版本 2 与 checksum（全零
+checksum 视为未发送）。每个标签以
+`[MPLS: Label=<n> TC=<n> S=<0|1> TTL=<n>, ...]` 形式输出，顺序为从最外层标签
+开始；同一栈里的多个条目是嵌套标签（各自有 MPLS TTL），不是多个 probe，最后
+一条 `S=1` 表示栈底，前面 `S=0`。CLI 打开 `--show-mpls` 后，trace 在对应跳下
+追加 `[MPLS: <响应者IP> ...]` 行，MTR 在每个响应者 IP 的跳行下使用同样格式；
+TUI 选中跳详情也把 `[MPLS: <响应者IP> ...]` 单独显示在 probes/hosts 行下方。
+关闭时仅在 CLI 显示副本中隐藏 MPLS，不改变库调用结果。
 
 完整 flag 表、退出码、TUI 按键语义、库示例、隐私说明、平台矩阵和限制请
 参阅英文 [README.md](README.md)。更新记录见 [CHANGELOG.md](CHANGELOG.md)，

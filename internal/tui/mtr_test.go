@@ -522,7 +522,7 @@ func TestReportTableDynamicWidthAndDetailWrap(t *testing.T) {
 		"10.0.0.5", "10.0.0.6", "10.0.0.7", "10.0.0.8",
 	}
 	r.Hops[0].Hostnames = map[string]string{}
-	lines := hopDetailLines(r.Hops[0], false, 40)
+	lines := hopDetailLines(r.Hops[0], false, 40, true)
 	if len(lines) < 2 {
 		t.Fatalf("expected detail to wrap, got %q", lines)
 	}

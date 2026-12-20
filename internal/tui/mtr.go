@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,7 @@ type model struct {
 	target       string
 	rdnsEnabled  bool
 	showHostname bool
+	showMPLS     bool
 
 	snaps <-chan *followit.MTRSnapshot
 	stop  chan struct{}
@@ -310,7 +312,7 @@ func reportTable(r *followit.MTRReport, showHostnames bool, width, selected int)
 	return b.String()
 }
 
-func hopDetailLines(h followit.HopStats, showHostnames bool, width int) []string {
+func hopDetailLines(h followit.HopStats, showHostnames bool, width int, showMPLS bool) []string {
 	text := fmt.Sprintf("TTL %d hosts: (none)", h.TTL)
 	if len(h.Hosts) > 0 {
 		entries := make([]string, len(h.Hosts))
@@ -319,7 +321,20 @@ func hopDetailLines(h followit.HopStats, showHostnames bool, width int) []string
 		}
 		text = fmt.Sprintf("TTL %d hosts: %s", h.TTL, strings.Join(entries, ", "))
 	}
-	return wrapWords(text, width, "  ")
+	lines := wrapWords(text, width, "  ")
+	if showMPLS && len(h.MPLS) > 0 {
+		ips := make([]string, 0, len(h.MPLS))
+		for ip := range h.MPLS {
+			ips = append(ips, ip)
+		}
+		sort.Strings(ips)
+		for _, ip := range ips {
+			if stack := formatMPLSStack(h.MPLS[ip]); stack != "" {
+				lines = append(lines, wrapWords(fmt.Sprintf("[MPLS: %s %s]", ip, stack), width, "  ")...)
+			}
+		}
+	}
+	return lines
 }
 
 func (m *model) viewString() string {
@@ -340,7 +355,7 @@ func (m *model) viewString() string {
 	}
 	var detail []string
 	if m.report != nil && len(m.report.Hops) > 0 {
-		detail = hopDetailLines(m.report.Hops[selected], showHostnames, m.width)
+		detail = hopDetailLines(m.report.Hops[selected], showHostnames, m.width, m.showMPLS)
 	}
 	var status []string
 	if m.doneErr != nil {
@@ -385,12 +400,12 @@ func writeFinalView(w io.Writer, m *model) {
 // the final TUI view (viewString) is reprinted to stdout after leaving the
 // alternate screen so it remains visible in terminal scrollback.
 func Run(ctx context.Context, target string, opt followit.MTROptions) error {
-	return RunWithOutput(ctx, target, opt, os.Stdout)
+	return RunWithOutput(ctx, target, opt, os.Stdout, true)
 }
 
 // RunWithOutput is Run with the final TUI view written to out after the
 // alternate screen is left. Passing nil discards the final view.
-func RunWithOutput(ctx context.Context, target string, opt followit.MTROptions, out io.Writer) error {
+func RunWithOutput(ctx context.Context, target string, opt followit.MTROptions, out io.Writer, showMPLS bool) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -399,6 +414,7 @@ func RunWithOutput(ctx context.Context, target string, opt followit.MTROptions, 
 		return err
 	}
 	m := newModel(target, opt.ResolveRDNS, mon.Snapshots())
+	m.showMPLS = showMPLS
 	m.onPause = mon.Pause
 	m.onResume = mon.Resume
 	m.onReset = mon.Reset
