@@ -2,6 +2,8 @@ package engine
 
 import "encoding/binary"
 
+const maxMPLSLabels = 32
+
 // MPLSStackEntry is one MPLS label stack entry carried in an ICMP extension
 // object (RFC 4950).
 type MPLSStackEntry struct {
@@ -76,7 +78,7 @@ func parseMPLSExtension(ext []byte) []MPLSStackEntry {
 			if len(payload) == 0 || len(payload)%4 != 0 {
 				break
 			}
-			for i := 0; i+4 <= len(payload); i += 4 {
+			for i := 0; i+4 <= len(payload) && len(labels) < maxMPLSLabels; i += 4 {
 				v := binary.BigEndian.Uint32(payload[i : i+4])
 				labels = append(labels, MPLSStackEntry{
 					Label: v >> 12,
@@ -84,6 +86,9 @@ func parseMPLSExtension(ext []byte) []MPLSStackEntry {
 					S:     (v>>8)&0x1 != 0,
 					TTL:   uint8(v),
 				})
+			}
+			if len(labels) >= maxMPLSLabels {
+				return labels
 			}
 		}
 		off += objLen

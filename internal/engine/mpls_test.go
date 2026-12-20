@@ -136,6 +136,23 @@ func TestExtractMPLSIPv4AndIPv6(t *testing.T) {
 	}
 }
 
+func TestExtractMPLSLabelCap(t *testing.T) {
+	var lses [][]byte
+	for i := 0; i < maxMPLSLabels+20; i++ {
+		s := i == maxMPLSLabels+19
+		lses = append(lses, testMPLSLSE(uint32(100+i), 0, s, 1))
+	}
+	ext := testMPLSExtension(true, lses...)
+	raw := testRawICMPWithExtension(FamilyV4, 11, 0, 32, 128, ext)
+	got := ExtractMPLS(raw, FamilyV4)
+	if len(got) != maxMPLSLabels {
+		t.Fatalf("labels = %d, want cap %d", len(got), maxMPLSLabels)
+	}
+	if got[0].Label != 100 || got[len(got)-1].Label != uint32(100+maxMPLSLabels-1) {
+		t.Fatalf("capped label bounds = %+v", got)
+	}
+}
+
 func TestExtractMPLSObjectsAndValidation(t *testing.T) {
 	lse := testMPLSLSE(0xfffff, 7, true, 255)
 	unknown := testExtensionObject(7, 2, []byte{1, 2, 3, 4})

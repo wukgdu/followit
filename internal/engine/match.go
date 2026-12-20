@@ -43,10 +43,10 @@ func (e *Engine) HandleICMPWithTTL(fam Family, data []byte, peer net.IP, ttl int
 				e.handleEchoReply(fam, msg, peer, ttl)
 			case ipv4.ICMPTypeTimeExceeded:
 				if msg.Code == 0 || msg.Code == 1 {
-					e.handleError(fam, msg, peer, ttl, true, msg.Code, ExtractMPLS(data, fam))
+					e.handleError(fam, msg, peer, ttl, true, msg.Code, data)
 				}
 			case ipv4.ICMPTypeDestinationUnreachable:
-				e.handleError(fam, msg, peer, ttl, false, msg.Code, ExtractMPLS(data, fam))
+				e.handleError(fam, msg, peer, ttl, false, msg.Code, data)
 			}
 		}
 	case FamilyV6:
@@ -57,10 +57,10 @@ func (e *Engine) HandleICMPWithTTL(fam Family, data []byte, peer net.IP, ttl int
 				e.handleEchoReply(fam, msg, peer, ttl)
 			case ipv6.ICMPTypeTimeExceeded:
 				if msg.Code == 0 || msg.Code == 1 {
-					e.handleError(fam, msg, peer, ttl, true, msg.Code, ExtractMPLS(data, fam))
+					e.handleError(fam, msg, peer, ttl, true, msg.Code, data)
 				}
 			case ipv6.ICMPTypeDestinationUnreachable:
-				e.handleError(fam, msg, peer, ttl, false, msg.Code, ExtractMPLS(data, fam))
+				e.handleError(fam, msg, peer, ttl, false, msg.Code, data)
 			}
 		}
 	}
@@ -98,7 +98,7 @@ func (e *Engine) handleEchoReply(fam Family, msg *icmp.Message, peer net.IP, ttl
 	_, _ = e.completeLocked(p, OutcomeDestination, peer, ttl, nil, nil)
 }
 
-func (e *Engine) handleError(fam Family, msg *icmp.Message, peer net.IP, ttl int, timeExceeded bool, code int, mpls []MPLSStackEntry) {
+func (e *Engine) handleError(fam Family, msg *icmp.Message, peer net.IP, ttl int, timeExceeded bool, code int, rawICMP []byte) {
 	var raw []byte
 	switch body := msg.Body.(type) {
 	case *icmp.TimeExceeded:
@@ -116,47 +116,15 @@ func (e *Engine) handleError(fam Family, msg *icmp.Message, peer net.IP, ttl int
 		return
 	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if e.closed {
+		e.mu.Unlock()
 		return
 	}
-	var p *Pending
-	switch quoted.Protocol {
-	case 1, 58:
-		if (fam == FamilyV4 && quoted.Protocol != 1) || (fam == FamilyV6 && quoted.Protocol != 58) {
-			return
-		}
-		if quoted.ICMPID != e.id {
-			return
-		}
-		p = e.icmpBySeq[icmpSeqKey{seq: quoted.ICMPSeq, target: addrKey(quoted.DstIP)}]
-		if p == nil || !p.active || p.kind != kindICMP || p.family != fam {
-			return
-		}
-	case 17:
-		key := udpTupleKey{
-			srcPort: quoted.SrcPort,
-			dstPort: quoted.DstPort,
-			target:  addrKey(quoted.DstIP),
-		}
-		p = e.udpByTuple[key]
-		if p == nil || !p.active || p.kind != kindUDP || p.family != fam {
-			return
-		}
-	case 6:
-		key := tcpTupleKey{
-			srcPort: quoted.SrcPort,
-			dstPort: quoted.DstPort,
-			target:  addrKey(quoted.DstIP),
-		}
-		p = e.tcpByTuple[key]
-		if p == nil || !p.active || p.kind != kindTCP || p.family != fam {
-			return
-		}
-	default:
+	p := e.matchErrorPendingLocked(fam, quoted)
+	if p == nil {
+		e.mu.Unlock()
 		return
 	}
-
 	var outcome Outcome
 	if timeExceeded {
 		outcome = OutcomeHop
@@ -168,7 +136,59 @@ func (e *Engine) handleError(fam Family, msg *icmp.Message, peer net.IP, ttl int
 			outcome = OutcomeUnreachable
 		}
 	}
+	e.mu.Unlock()
+
+	// Parse extensions only after a real pending probe matched this error, so
+	// unrelated ICMP traffic on the raw socket cannot trigger MPLS allocations.
+	mpls := ExtractMPLS(rawICMP, fam)
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return
+	}
 	_, _ = e.completeLocked(p, outcome, peer, ttl, mpls, nil)
+}
+
+func (e *Engine) matchErrorPendingLocked(fam Family, quoted *Quoted) *Pending {
+	switch quoted.Protocol {
+	case 1, 58:
+		if (fam == FamilyV4 && quoted.Protocol != 1) || (fam == FamilyV6 && quoted.Protocol != 58) {
+			return nil
+		}
+		if quoted.ICMPID != e.id {
+			return nil
+		}
+		p := e.icmpBySeq[icmpSeqKey{seq: quoted.ICMPSeq, target: addrKey(quoted.DstIP)}]
+		if p == nil || !p.active || p.kind != kindICMP || p.family != fam {
+			return nil
+		}
+		return p
+	case 17:
+		key := udpTupleKey{
+			srcPort: quoted.SrcPort,
+			dstPort: quoted.DstPort,
+			target:  addrKey(quoted.DstIP),
+		}
+		p := e.udpByTuple[key]
+		if p == nil || !p.active || p.kind != kindUDP || p.family != fam {
+			return nil
+		}
+		return p
+	case 6:
+		key := tcpTupleKey{
+			srcPort: quoted.SrcPort,
+			dstPort: quoted.DstPort,
+			target:  addrKey(quoted.DstIP),
+		}
+		p := e.tcpByTuple[key]
+		if p == nil || !p.active || p.kind != kindTCP || p.family != fam {
+			return nil
+		}
+		return p
+	default:
+		return nil
+	}
 }
 
 func isPortUnreachableCode(fam Family, code int) bool {

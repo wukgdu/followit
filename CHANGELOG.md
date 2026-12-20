@@ -39,6 +39,12 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - External full-path integration tests, CI workflow, test fixtures and README
   examples now target `8.8.8.8`.
 
+### Fixed
+
+- MPLS extension parsing now caps label stacks at 32 entries and runs only
+  after an ICMP error matches a pending probe, so unrelated ICMP traffic on the
+  raw socket cannot trigger unbounded label allocation.
+
 ## [0.4.3] - 2026-12-19
 
 ### Added
