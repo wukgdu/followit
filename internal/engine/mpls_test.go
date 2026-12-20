@@ -153,6 +153,35 @@ func TestExtractMPLSLabelCap(t *testing.T) {
 	}
 }
 
+func TestExtractMPLSSingleObjectAndBottomOfStack(t *testing.T) {
+	// Only the first MPLS object is used; later MPLS objects are ignored.
+	first := testExtensionObject(1, 1, append(testMPLSLSE(1, 0, false, 1), testMPLSLSE(2, 0, true, 2)...))
+	second := testExtensionObject(1, 1, testMPLSLSE(3, 0, true, 3))
+	ext := testExtension(true, first, second)
+	raw := testRawICMPWithExtension(FamilyV4, 11, 0, 32, 128, ext)
+	got := ExtractMPLS(raw, FamilyV4)
+	if len(got) != 2 || got[0].Label != 1 || got[1].Label != 2 {
+		t.Fatalf("multiple MPLS objects = %+v, want only first object's stack", got)
+	}
+
+	// Entries after S=1 are ignored even within the same object.
+	extra := testExtensionObject(1, 1, append(testMPLSLSE(7, 0, true, 1), testMPLSLSE(8, 0, true, 2)...))
+	raw = testRawICMPWithExtension(FamilyV4, 11, 0, 32, 128, testExtension(true, extra))
+	got = ExtractMPLS(raw, FamilyV4)
+	if len(got) != 1 || got[0].Label != 7 {
+		t.Fatalf("entries after S=1 = %+v, want only label 7", got)
+	}
+
+	// An incomplete first object without S=1 is not concatenated with a
+	// second object.
+	incomplete := testExtensionObject(1, 1, testMPLSLSE(9, 0, false, 1))
+	raw = testRawICMPWithExtension(FamilyV4, 11, 0, 32, 128, testExtension(true, incomplete, second))
+	got = ExtractMPLS(raw, FamilyV4)
+	if len(got) != 1 || got[0].Label != 9 {
+		t.Fatalf("incomplete first object = %+v, want only label 9", got)
+	}
+}
+
 func TestExtractMPLSObjectsAndValidation(t *testing.T) {
 	lse := testMPLSLSE(0xfffff, 7, true, 255)
 	unknown := testExtensionObject(7, 2, []byte{1, 2, 3, 4})

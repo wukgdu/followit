@@ -76,20 +76,24 @@ func parseMPLSExtension(ext []byte) []MPLSStackEntry {
 		if classNum == 1 && cType == 1 { // MPLS Label Stack Object
 			payload := ext[off+4 : off+objLen]
 			if len(payload) == 0 || len(payload)%4 != 0 {
-				break
+				return nil
 			}
-			for i := 0; i+4 <= len(payload) && len(labels) < maxMPLSLabels; i += 4 {
+			for i := 0; i+4 <= len(payload); i += 4 {
 				v := binary.BigEndian.Uint32(payload[i : i+4])
-				labels = append(labels, MPLSStackEntry{
+				entry := MPLSStackEntry{
 					Label: v >> 12,
 					TC:    uint8((v >> 9) & 0x7),
 					S:     (v>>8)&0x1 != 0,
 					TTL:   uint8(v),
-				})
+				}
+				labels = append(labels, entry)
+				if entry.S || len(labels) >= maxMPLSLabels {
+					return labels
+				}
 			}
-			if len(labels) >= maxMPLSLabels {
-				return labels
-			}
+			// RFC 4950 defines a single MPLS Label Stack Object per message;
+			// ignore any additional MPLS objects after the first valid one.
+			return labels
 		}
 		off += objLen
 	}

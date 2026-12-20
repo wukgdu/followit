@@ -44,6 +44,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - MPLS extension parsing now caps label stacks at 32 entries and runs only
   after an ICMP error matches a pending probe, so unrelated ICMP traffic on the
   raw socket cannot trigger unbounded label allocation.
+- MPLS extension parsing now uses only the first MPLS Label Stack Object and
+  stops at the bottom-of-stack (`S=1`) entry, ignoring malformed extra objects
+  or entries.
 
 ## [0.4.3] - 2026-12-19
 
