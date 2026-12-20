@@ -136,6 +136,46 @@ func TestExtractMPLSIPv4AndIPv6(t *testing.T) {
 	}
 }
 
+func TestExtensionChecksumFixedVectors(t *testing.T) {
+	// Independent fixed vector: extension header version 2 + one MPLS object
+	// (Length=8, Class=1, C-Type=1) with LSE Label=100048, TC=0, S=1, TTL=1.
+	// Word sum with checksum zeroed: 0x2000 + 0x0008 + 0x0101 + 0x186d + 0x0101
+	// = 0x3a77; one's complement checksum = 0xc588.
+	valid := []byte{
+		0x20, 0x00, 0xc5, 0x88,
+		0x00, 0x08, 0x01, 0x01,
+		0x18, 0x6d, 0x01, 0x01,
+	}
+	if !extensionChecksumValid(valid) {
+		t.Fatal("known-valid fixed checksum vector rejected")
+	}
+	got := parseMPLSExtension(valid)
+	want := MPLSStackEntry{Label: 100048, TC: 0, S: true, TTL: 1}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("fixed vector parsed = %+v, want %+v", got, want)
+	}
+
+	bad := append([]byte(nil), valid...)
+	bad[10] ^= 0x01
+	if extensionChecksumValid(bad) {
+		t.Fatal("corrupted fixed vector accepted")
+	}
+	badRaw := testRawICMPWithExtension(FamilyV4, 11, 0, 32, 128, bad)
+	if got := ExtractMPLS(badRaw, FamilyV4); got != nil {
+		t.Fatalf("corrupted fixed raw vector parsed labels: %+v", got)
+	}
+	goodRaw := testRawICMPWithExtension(FamilyV4, 11, 0, 32, 128, valid)
+	if got := ExtractMPLS(goodRaw, FamilyV4); len(got) != 1 || got[0] != want {
+		t.Fatalf("valid fixed raw vector parsed labels: %+v", got)
+	}
+
+	zero := append([]byte(nil), valid...)
+	zero[2], zero[3] = 0, 0
+	if !extensionChecksumValid(zero) {
+		t.Fatal("zero checksum should mean omitted")
+	}
+}
+
 func TestExtractMPLSLabelCap(t *testing.T) {
 	var lses [][]byte
 	for i := 0; i < maxMPLSLabels+20; i++ {
