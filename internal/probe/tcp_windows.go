@@ -86,18 +86,84 @@ func tuneWindowsLoopbackConnect(h windows.Handle) {
 	)
 }
 
-const windowsConnectPollMillis = 20
+const (
+	windowsConnectPollMillis = 20
+	windowsConnectCancelWait = 100 * time.Millisecond
+)
+
+// windowsConnectResources owns the socket, event and pinned OVERLAPPED for one
+// ConnectEx attempt. Normally release closes them after waitWindowsConnect has
+// observed completion. If cancellation fails and the operation stays pending
+// past the bounded grace period, detach hands ownership to a background
+// goroutine so the probe can return without freeing memory still in use by
+// Winsock.
+type windowsConnectResources struct {
+	socket     windows.Handle
+	event      windows.Handle
+	overlapped *windows.Overlapped
+	pinner     runtime.Pinner
+	detached   bool
+}
+
+func (r *windowsConnectResources) release() {
+	if r == nil || r.detached {
+		return
+	}
+	r.closeOwned()
+}
+
+func (r *windowsConnectResources) closeOwned() {
+	if r.event != 0 {
+		_ = windows.CloseHandle(r.event)
+	}
+	if r.socket != 0 {
+		_ = windows.Closesocket(r.socket)
+	}
+	r.pinner.Unpin()
+}
+
+func (r *windowsConnectResources) detach() {
+	r.detached = true
+	go func() {
+		// The caller must not close/unpin while ConnectEx may still be writing
+		// to the OVERLAPPED or event. Wait for the OS to finish the operation,
+		// reap its result, then release the resources.
+		_, _ = windows.WaitForSingleObject(r.event, windows.INFINITE)
+		var qty, flags uint32
+		_ = windows.WSAGetOverlappedResult(r.socket, r.overlapped, &qty, false, &flags)
+		r.closeOwned()
+	}()
+}
+
+// cancelWindowsConnect asks Winsock to cancel the ConnectEx operation and
+// waits at most windowsConnectCancelWait for completion. If CancelIoEx fails
+// (other than ERROR_NOT_FOUND, which normally means it already completed) or
+// the operation does not finish within the grace period, cleanup is detached
+// to a background goroutine and false is returned.
+func cancelWindowsConnect(resources *windowsConnectResources) bool {
+	_ = windows.CancelIoEx(resources.socket, resources.overlapped)
+	res, err := windows.WaitForSingleObject(
+		resources.event,
+		uint32(windowsConnectCancelWait/time.Millisecond),
+	)
+	if err == nil && res == windows.WAIT_OBJECT_0 {
+		return true
+	}
+	resources.detach()
+	return false
+}
 
 // waitWindowsConnect waits for an overlapped ConnectEx operation to finish,
-// cancelling it with CancelIoEx when ctx ends. It always waits for the
-// canceled operation to complete and retrieves its final result before
-// returning so the caller can safely close the socket and unpin overlapped.
-func waitWindowsConnect(ctx context.Context, h, event windows.Handle, overlapped *windows.Overlapped) error {
+// cancelling it with CancelIoEx when ctx ends. When cancellation succeeds it
+// waits for completion and retrieves the final result before returning so the
+// caller can safely close the socket and unpin overlapped. If cancellation
+// cannot make the operation complete promptly, cleanup is detached to a
+// background goroutine so the caller is not blocked past the probe deadline.
+func waitWindowsConnect(ctx context.Context, resources *windowsConnectResources) error {
 	for {
-		res, err := windows.WaitForSingleObject(event, windowsConnectPollMillis)
+		res, err := windows.WaitForSingleObject(resources.event, windowsConnectPollMillis)
 		if err != nil {
-			_ = windows.CancelIoEx(h, overlapped)
-			_, _ = windows.WaitForSingleObject(event, windows.INFINITE)
+			_ = cancelWindowsConnect(resources)
 			return os.NewSyscallError("WaitForSingleObject", err)
 		}
 		if res == windows.WAIT_OBJECT_0 {
@@ -109,17 +175,13 @@ func waitWindowsConnect(ctx context.Context, h, event windows.Handle, overlapped
 		// CancelIoEx may report ERROR_NOT_FOUND if connect completed just
 		// before cancellation; in both cases wait for the completion event
 		// before reading the result or closing the socket.
-		if err := windows.CancelIoEx(h, overlapped); err != nil && !errors.Is(err, windows.ERROR_NOT_FOUND) {
-			// Keep waiting for the operation to finish before cleanup; the
-			// operation may already have completed or will time out in Winsock.
-		}
-		if _, err := windows.WaitForSingleObject(event, windows.INFINITE); err != nil {
-			return os.NewSyscallError("WaitForSingleObject", err)
+		if !cancelWindowsConnect(resources) {
+			return ctx.Err()
 		}
 		break
 	}
 	var qty, flags uint32
-	err := windows.WSAGetOverlappedResult(h, overlapped, &qty, false, &flags)
+	err := windows.WSAGetOverlappedResult(resources.socket, resources.overlapped, &qty, false, &flags)
 	if ctxErr := ctx.Err(); ctxErr != nil && err != nil {
 		return ctxErr
 	}
@@ -159,6 +221,8 @@ func startTCPAttempt(
 			resultCh <- err
 			return
 		}
+		resources := new(windowsConnectResources)
+		defer resources.release()
 		domain := windows.AF_INET
 		if fam == engine.FamilyV6 {
 			domain = windows.AF_INET6
@@ -171,7 +235,7 @@ func startTCPAttempt(
 			resultCh <- os.NewSyscallError("socket", err)
 			return
 		}
-		defer func() { _ = windows.Closesocket(h) }()
+		resources.socket = h
 		if err := probeCtx.Err(); err != nil {
 			resultCh <- err
 			return
@@ -211,11 +275,9 @@ func startTCPAttempt(
 			resultCh <- os.NewSyscallError("CreateEvent", err)
 			return
 		}
-		defer windows.CloseHandle(event)
-		overlapped := &windows.Overlapped{HEvent: event}
-		var pinner runtime.Pinner
-		pinner.Pin(overlapped)
-		defer pinner.Unpin()
+		resources.event = event
+		resources.overlapped = &windows.Overlapped{HEvent: event}
+		resources.pinner.Pin(resources.overlapped)
 
 		if err := probeCtx.Err(); err != nil {
 			resultCh <- err
@@ -224,7 +286,7 @@ func startTCPAttempt(
 		// Mark the send timestamp immediately before ConnectEx so RTT does not
 		// include socket tuning, event creation or pinning setup.
 		onSent(pend)
-		if err := windows.ConnectEx(h, sa, nil, 0, nil, overlapped); err != nil {
+		if err := windows.ConnectEx(h, sa, nil, 0, nil, resources.overlapped); err != nil {
 			if !errors.Is(err, windows.ERROR_IO_PENDING) {
 				if ctxErr := probeCtx.Err(); ctxErr != nil {
 					resultCh <- ctxErr
@@ -233,7 +295,7 @@ func startTCPAttempt(
 				}
 				return
 			}
-			if err := waitWindowsConnect(probeCtx, h, event, overlapped); err != nil {
+			if err := waitWindowsConnect(probeCtx, resources); err != nil {
 				resultCh <- err
 				return
 			}

@@ -20,6 +20,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Windows TCP `ConnectEx` cancellation now waits at most a bounded grace period
+  before detaching resource cleanup to a background goroutine, preventing a
+  failed `CancelIoEx` from blocking probes/MTR cycles for the full OS connect
+  timeout while still keeping the socket/event/overlapped alive until I/O ends.
 - ICMP error matching and probe completion in the shared engine are now atomic
   again: MPLS extension parsing stays under the engine lock, so a probe timeout
   cannot unregister and discard an already-matched error reply in between.
