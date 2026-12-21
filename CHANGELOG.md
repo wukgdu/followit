@@ -6,6 +6,12 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking API change**: removed exported sentinel errors `ErrUnsupported`
+  and `ErrCanceled`, which were never returned by any code path; downstream
+  code that references these identifiers must remove those references.
+
 ### Fixed
 
 - `FirstHop > MaxHops` is now rejected with `ErrInvalidArg` (and CLI exit
