@@ -950,11 +950,11 @@ func parseMTRArgs(args []string, stdin io.Reader, stdout io.Writer) (mtrConfig, 
 	cf := registerCommon(fs, 1, time.Second)
 	cycles := 0
 	interval := time.Second
-	rediscoveryThreshold := 3
+	rediscoveryThreshold := followit.DefaultRediscoveryThreshold
 	var reportMode, streamMode, tuiMode bool
 	registerIntAlias(fs, &cycles, 0, "c", "cycles")
 	registerDurationAlias(fs, &interval, time.Second, "i", "interval")
-	registerIntAlias(fs, &rediscoveryThreshold, 3, "rediscovery-threshold")
+	registerIntAlias(fs, &rediscoveryThreshold, followit.DefaultRediscoveryThreshold, "rediscovery-threshold")
 	registerBoolAlias(fs, &reportMode, false, "report")
 	registerBoolAlias(fs, &streamMode, false, "stream")
 	registerBoolAlias(fs, &tuiMode, false, "tui")
@@ -986,8 +986,8 @@ func parseMTRArgs(args []string, stdin io.Reader, stdout io.Writer) (mtrConfig, 
 	if interval <= 0 {
 		return cfg, false, fmt.Errorf("%w: interval must be greater than 0", followit.ErrInvalidArg)
 	}
-	if rediscoveryThreshold < 1 || rediscoveryThreshold > 100 {
-		return cfg, false, fmt.Errorf("%w: rediscovery threshold must be between 1 and 100", followit.ErrInvalidArg)
+	if rediscoveryThreshold < 1 || rediscoveryThreshold > followit.MaxRediscoveryThreshold {
+		return cfg, false, fmt.Errorf("%w: rediscovery threshold must be between 1 and %d", followit.ErrInvalidArg, followit.MaxRediscoveryThreshold)
 	}
 	if visitedAny(fs, "P", "port") && cf.port < 1 {
 		return cfg, false, fmt.Errorf("%w: port must be between 1 and 65535", followit.ErrInvalidArg)

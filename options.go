@@ -103,7 +103,8 @@ type MTROptions struct {
 	Interval time.Duration // wait between cycles, default 1s
 	// RediscoveryThreshold is the number of consecutive completed cycles
 	// without any destination response before a full-range path rediscovery
-	// scan runs. Default 3; valid explicit range 1..100.
+	// scan runs. Default DefaultRediscoveryThreshold; valid explicit range
+	// 1..MaxRediscoveryThreshold.
 	RediscoveryThreshold int
 }
 
@@ -113,9 +114,13 @@ const (
 	// maxPayloadSizeV6 is the protocol ceiling without extension headers.
 	// IPv6 source fragmentation adds an 8-byte Fragment header, leaving at
 	// most 65519 bytes of payload data; path MTU limits may lower it further.
-	maxPayloadSizeV6            = 65527 // 65535 IPv6 payload length - ICMPv6/UDP header(8)
-	maxRediscoveryThreshold     = 100
-	defaultRediscoveryThreshold = 3
+	maxPayloadSizeV6 = 65527 // 65535 IPv6 payload length - ICMPv6/UDP header(8)
+	// DefaultRediscoveryThreshold is the default number of consecutive MTR
+	// cycles without a destination response before full-range rediscovery.
+	DefaultRediscoveryThreshold = 3
+	// MaxRediscoveryThreshold is the maximum accepted explicit MTR rediscovery
+	// threshold.
+	MaxRediscoveryThreshold = 100
 )
 
 func maxPayloadSizeForIPVersion(v IPVersion) int {
@@ -238,11 +243,11 @@ func normalizeMTROptions(opt MTROptions) (MTROptions, error) {
 	if opt.Interval == 0 {
 		opt.Interval = time.Second
 	}
-	if opt.RediscoveryThreshold < 0 || opt.RediscoveryThreshold > maxRediscoveryThreshold {
-		return opt, fmt.Errorf("%w: rediscovery threshold must be between 1 and %d", ErrInvalidArg, maxRediscoveryThreshold)
+	if opt.RediscoveryThreshold < 0 || opt.RediscoveryThreshold > MaxRediscoveryThreshold {
+		return opt, fmt.Errorf("%w: rediscovery threshold must be between 1 and %d", ErrInvalidArg, MaxRediscoveryThreshold)
 	}
 	if opt.RediscoveryThreshold == 0 {
-		opt.RediscoveryThreshold = defaultRediscoveryThreshold
+		opt.RediscoveryThreshold = DefaultRediscoveryThreshold
 	}
 	o, err := normalizeOptions(opt.Options, true)
 	if err != nil {
