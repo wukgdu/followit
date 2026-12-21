@@ -633,6 +633,10 @@ extension headers. Malformed/truncated packets are ignored and fuzzed.
 
 - **Raw socket privileges**: no unprivileged ICMP (`udp4`/`udp6`) or Linux
   `IP_RECVERR` backend in v1.
+- **Trace scheduling footprint**: concurrent trace pre-schedules up to
+  `(MaxHops - FirstHop + 1) × Queries` goroutines per target (`Queries` is
+  capped at 100); many targets multiply this count, although actual in-flight
+  probes remain limited by `--parallel`.
 - **Concurrent probing vs ICMP rate limiting**: concurrent multi-TTL probes
   can trigger router ICMP rate limiting, which shows up as timeouts on far
   hops. Use `--sequential` or lower `--parallel` to mitigate. MTR intermediate

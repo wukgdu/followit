@@ -173,7 +173,9 @@ ephemeral 池，极端本机负载下仍可能出现绑定冲突/重试或临时
 重新分配该端口会触发额外重试；每个在途 UDP 探测会占用一个本地临时源端口；
 极端并发或较长超时下，每引擎隔离可能耗尽 UDP 目的端口池；16 位随机 ICMP Echo
 ID 在极多并发进程下仍有理论碰撞概率，但同时还有每 engine 随机 32 位 payload
-token 与 key/seq 校验兜底。
+token 与 key/seq 校验兜底。并发 trace 会为每个目标预启动最多
+`(MaxHops-FirstHop+1) × Queries` 个 goroutine（`Queries` 上限 100），多目标时
+总量随目标数增长，但实际在途探测仍受 `Parallel` 限制。
 
 **NAT/中间盒对 ICMP 引用头的改写**：UDP 探测按引用包中的
 `(源端口, 目的端口, 目标 IP)` 元组匹配回包，这假设 NAT/连接跟踪设备在 ICMP
