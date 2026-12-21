@@ -108,8 +108,11 @@ type MTROptions struct {
 }
 
 const (
-	maxQueries                  = 100
-	maxPayloadSizeV4            = 65507 // 65535 - IPv4 header(20) - ICMP/UDP header(8)
+	maxQueries       = 100
+	maxPayloadSizeV4 = 65507 // 65535 - IPv4 header(20) - ICMP/UDP header(8)
+	// maxPayloadSizeV6 is the protocol ceiling without extension headers.
+	// IPv6 source fragmentation adds an 8-byte Fragment header, leaving at
+	// most 65519 bytes of payload data; path MTU limits may lower it further.
 	maxPayloadSizeV6            = 65527 // 65535 IPv6 payload length - ICMPv6/UDP header(8)
 	maxRediscoveryThreshold     = 100
 	defaultRediscoveryThreshold = 3
