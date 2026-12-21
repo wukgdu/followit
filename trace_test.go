@@ -340,6 +340,20 @@ func TestTraceRDNSFillWithoutBlockingProbe(t *testing.T) {
 	}
 }
 
+func TestTraceStateCleansUpCancelEntries(t *testing.T) {
+	opt := normalizedOpt(t, Options{MaxHops: 4, Queries: 3, Parallel: 2})
+	s := newTraceState("t", normalizeIP(net.ParseIP("192.0.2.1")), time.Now(), opt, nil, nil)
+	s.runConcurrent(context.Background(), func(ctx context.Context, ttl int) probe.Result {
+		return probe.Result{Outcome: probe.OutcomeTimeout, Sent: true}
+	}, make(chan struct{}, 2))
+	s.mu.Lock()
+	left := len(s.cancels)
+	s.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("cancels map retained %d TTL entries after probe completion", left)
+	}
+}
+
 func TestTraceStreamRDNSFillsEventHostnames(t *testing.T) {
 	target := normalizeIP(net.ParseIP("8.8.8.8"))
 	opt := normalizedOpt(t, Options{MaxHops: 1, Queries: 2, ResolveRDNS: true})

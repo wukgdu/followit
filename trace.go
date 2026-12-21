@@ -364,6 +364,10 @@ func traceStream(ctx context.Context, targets []string, opt Options, reliablePro
 
 type probeFunc func(ctx context.Context, ttl int) probe.Result
 
+type cancelEntry struct {
+	cancel context.CancelFunc
+}
+
 type probeSlot struct {
 	probe Probe
 	set   bool
@@ -382,7 +386,7 @@ type traceState struct {
 	mu           sync.Mutex
 	slots        map[int][]probeSlot
 	hopRemaining map[int]int
-	cancels      map[int][]context.CancelFunc
+	cancels      map[int][]*cancelEntry
 	reachedTTL   int
 	ips          map[string]struct{}
 	fatalErr     error
@@ -401,7 +405,7 @@ func newTraceState(target string, addr net.IP, started time.Time, opt Options, n
 		nr:           nr,
 		slots:        make(map[int][]probeSlot),
 		hopRemaining: make(map[int]int),
-		cancels:      make(map[int][]context.CancelFunc),
+		cancels:      make(map[int][]*cancelEntry),
 		ips:          make(map[string]struct{}),
 	}
 	for ttl := s.first; ttl <= s.max; ttl++ {
@@ -486,10 +490,27 @@ func (s *traceState) noteDestination(ttl int) {
 	s.reachedTTL = ttl
 	for t, cancels := range s.cancels {
 		if t > ttl {
-			for _, cancel := range cancels {
-				cancel()
+			for _, entry := range cancels {
+				entry.cancel()
 			}
 		}
+	}
+}
+
+func (s *traceState) removeCancel(ttl int, entry *cancelEntry) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := s.cancels[ttl]
+	for i, e := range list {
+		if e == entry {
+			list = append(list[:i], list[i+1:]...)
+			break
+		}
+	}
+	if len(list) == 0 {
+		delete(s.cancels, ttl)
+	} else {
+		s.cancels[ttl] = list
 	}
 }
 
@@ -559,8 +580,10 @@ func (s *traceState) runConcurrent(ctx context.Context, run probeFunc, sem chan 
 					s.mu.Unlock()
 					return
 				}
-				s.cancels[ttl] = append(s.cancels[ttl], pcancel)
+				entry := &cancelEntry{cancel: pcancel}
+				s.cancels[ttl] = append(s.cancels[ttl], entry)
 				s.mu.Unlock()
+				defer s.removeCancel(ttl, entry)
 
 				if !acquireSem(pctx, sem) {
 					if err := ctx.Err(); err != nil {
