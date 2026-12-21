@@ -448,7 +448,7 @@ func RunWithOutput(ctx context.Context, target string, opt followit.MTROptions, 
 		return fm.finalErr
 	}
 	if runErr != nil {
-		if ctx.Err() != nil || errors.Is(runErr, tea.ErrProgramKilled) && ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return nil
 		}
 		if errors.Is(runErr, tea.ErrInterrupted) {
