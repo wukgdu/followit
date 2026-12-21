@@ -106,9 +106,11 @@ type Runner struct {
 	rediscover   bool
 }
 
-// NewRunner creates a Runner.
+// defaultRediscoveryThreshold is the number of consecutive destination-missed
+// cycles before a full-range rediscovery scan starts.
 const defaultRediscoveryThreshold = 3
 
+// NewRunner creates a Runner.
 func NewRunner(cfg Config) *Runner {
 	if cfg.FirstHop <= 0 {
 		cfg.FirstHop = 1
