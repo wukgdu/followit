@@ -202,6 +202,23 @@ func TestModelDoneErrorsAndStreamClosed(t *testing.T) {
 	if !isQuitCmd(cmd) || !errors.Is(m3.finalErr, boom) {
 		t.Fatalf("error done: quit=%v finalErr=%v", isQuitCmd(cmd), m3.finalErr)
 	}
+	// After the session is done, pause/reset controls are disabled because the
+	// monitor control channel is already closed.
+	md, _, _, _, resets := newTestModel(true)
+	md.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	md.Update(snapshotMsg{snap: &followit.MTRSnapshot{Cycle: 2, Report: sampleReport(), Done: true}})
+	reportBefore := md.report
+	cycleBefore := md.cycle
+	md.Update(keyMsg('p', 0, "p"))
+	md.Update(keyMsg(tea.KeySpace, 0, " "))
+	md.Update(keyMsg('r', 0, "r"))
+	if md.paused || md.report != reportBefore || md.cycle != cycleBefore || atomic.LoadInt32(resets) != 0 {
+		t.Fatalf("done model accepted pause/reset: paused=%v report=%p cycle=%d resets=%d",
+			md.paused, md.report, md.cycle, atomic.LoadInt32(resets))
+	}
+	if !strings.Contains(md.titleLine(), "done") || strings.Contains(md.titleLine(), "paused") {
+		t.Fatalf("done title changed: %q", md.titleLine())
+	}
 	// Nil snapshot and stream closed are no-ops.
 	m4, _, _, _, _ := newTestModel(false)
 	if nm, c := m4.Update(snapshotMsg{snap: nil}); nm != m4 || c != nil {
@@ -308,15 +325,27 @@ func TestWriteFinalView(t *testing.T) {
 			t.Fatalf("final view missing %q:\n%s", want, out.String())
 		}
 	}
-	// After reset the final view is the current waiting screen, not an old table.
+	// After completion reset is ignored, so the final view keeps the completed table.
 	m.Update(keyMsg('r', 0, "r"))
 	out.Reset()
 	writeFinalView(&out, m)
-	if got := out.String(); !strings.Contains(got, "Waiting for first cycle") || strings.Contains(got, "Loss%") {
-		t.Fatalf("reset final view = %q", got)
+	if got := out.String(); !strings.Contains(got, "Completed cycles") ||
+		!strings.Contains(got, "Loss%") || strings.Contains(got, "Waiting for first cycle") {
+		t.Fatalf("reset after done should be ignored: %q", got)
 	}
 	if strings.Contains(out.String(), "Target:") {
 		t.Fatalf("final view should not use report formatting: %q", out.String())
+	}
+
+	// Before completion reset still returns to the waiting screen.
+	m2, _, _, _, _ := newTestModel(true)
+	m2.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m2.Update(snapshotMsg{snap: &followit.MTRSnapshot{Cycle: 1, Report: sampleReport()}})
+	m2.Update(keyMsg('r', 0, "r"))
+	out.Reset()
+	writeFinalView(&out, m2)
+	if got := out.String(); !strings.Contains(got, "Waiting for first cycle") || strings.Contains(got, "Loss%") {
+		t.Fatalf("reset before done view = %q", got)
 	}
 }
 

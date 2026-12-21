@@ -119,6 +119,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) togglePause() {
+	if m.done {
+		return
+	}
 	if m.paused {
 		m.paused = false
 		if m.onResume != nil {
@@ -133,6 +136,9 @@ func (m *model) togglePause() {
 }
 
 func (m *model) reset() {
+	if m.done {
+		return
+	}
 	m.report = nil
 	m.cycle = 0
 	m.selected = 0
@@ -208,8 +214,7 @@ func (m *model) titleLine() string {
 	state := "running"
 	if m.done {
 		state = "done"
-	}
-	if m.paused {
+	} else if m.paused {
 		state = "paused"
 	}
 	return fmt.Sprintf("followit mtr  %s%s  protocol: %s  cycle: %d  %s",

@@ -46,6 +46,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- MTR TUI pause/reset keys are now ignored after the session has completed
+  (and the title shows `done` rather than `paused`), avoiding a reset UI stuck
+  at "Waiting for first cycle..." because the monitor's control channel is
+  already closed.
 - Queries and payload sizes are now bounded: `Queries` must be ≤ 100 and
   `PayloadSize` must be in 8..65507 in both library option normalization and
   CLI parsing, preventing excessive goroutine/buffer allocation (for example
