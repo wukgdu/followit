@@ -83,13 +83,3 @@ func resolveTarget(ctx context.Context, target string, v IPVersion) (net.IP, err
 	}
 	return nil, fmt.Errorf("%w: %s has no usable address", ErrNoAddress, target)
 }
-
-func familyForIP(ip net.IP) int {
-	if ip == nil {
-		return 0
-	}
-	if ip.To4() != nil {
-		return 4
-	}
-	return 6
-}

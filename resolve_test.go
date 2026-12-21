@@ -74,7 +74,4 @@ func TestNormalizeAndMatchIP(t *testing.T) {
 	if matchIPVersion(v4, IPAny) == nil || matchIPVersion(v6, IPAny) == nil {
 		t.Fatal("IPAny should accept both families")
 	}
-	if familyForIP(v4) != 4 || familyForIP(v6) != 6 || familyForIP(nil) != 0 {
-		t.Fatal("familyForIP mismatch")
-	}
 }
