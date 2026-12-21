@@ -219,7 +219,7 @@ errors (exit code `2`): negative values, explicit zero for flags whose valid
 range starts at 1 (`-f`, `-m`, `-q`, `-w`, `-P`, `--parallel`, `--payload-size`,
 `-i`, ping `--max-in-flight`), and out-of-range values (`-m` above `255`, `-P`
 above `65535`, `-q` above `100`, `--payload-size` below `8` or above
-`65507`). Ping `-c/--count` and MTR
+`65507`, and `-f` greater than `-m`). Ping `-c/--count` and MTR
 `-c/--cycles` still accept `0` with their documented continuous/until-interrupted
 meanings.
 

@@ -51,13 +51,9 @@ func TestNormalizeTraceOptionsDefaults(t *testing.T) {
 	if tcp.Port != 80 {
 		t.Fatalf("TCP default port = %d", tcp.Port)
 	}
-	// FirstHop > MaxHops converges to MaxHops while zero fields keep defaults.
-	conv, err := normalizeTraceOptions(Options{FirstHop: 50, MaxHops: 10})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if conv.FirstHop != 10 || conv.MaxHops != 10 || conv.Queries != 3 || conv.Timeout != 3*time.Second || conv.Parallel != 32 || conv.PayloadSize != 56 || conv.Port != 0 {
-		t.Fatalf("converged = %+v", conv)
+	// FirstHop > MaxHops is rejected instead of silently clamping.
+	if _, err := normalizeTraceOptions(Options{FirstHop: 50, MaxHops: 10}); !errors.Is(err, ErrInvalidArg) {
+		t.Fatalf("FirstHop > MaxHops err = %v, want ErrInvalidArg", err)
 	}
 	// Explicit values are preserved.
 	exp, err := normalizeTraceOptions(Options{
@@ -110,6 +106,7 @@ func TestNormalizeOptionErrors(t *testing.T) {
 		{Protocol: Protocol(42)},
 		{IPVersion: IPVersion(3)},
 		{FirstHop: -1},
+		{FirstHop: 31, MaxHops: 30},
 		{MaxHops: -1},
 		{MaxHops: 256},
 		{Queries: -1},

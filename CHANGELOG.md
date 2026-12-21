@@ -46,6 +46,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `FirstHop > MaxHops` is now rejected with `ErrInvalidArg` (and CLI exit
+  code 2) instead of being silently clamped to `MaxHops`.
 - MTR path rediscovery now emits a transient status snapshot
   (`MTRSnapshot.Rediscovering=true`, `Report=nil`, not counted as a cycle)
   before the full-range discovery scan starts; `mtr --stream` prints a

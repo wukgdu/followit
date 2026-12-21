@@ -299,6 +299,9 @@ func buildCommonOptions(cf *commonFlags) (followit.Options, error) {
 	if cf.maxHops < 1 || cf.maxHops > 255 {
 		return followit.Options{}, fmt.Errorf("%w: max hops must be between 1 and 255", followit.ErrInvalidArg)
 	}
+	if cf.firstHop > cf.maxHops {
+		return followit.Options{}, fmt.Errorf("%w: first hop must not exceed max hops", followit.ErrInvalidArg)
+	}
 	if cf.queries < 1 {
 		return followit.Options{}, fmt.Errorf("%w: queries must be at least 1", followit.ErrInvalidArg)
 	}

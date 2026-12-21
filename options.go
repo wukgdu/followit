@@ -132,7 +132,7 @@ func normalizeOptions(opt Options, forMTR bool) (Options, error) {
 		opt.MaxHops = 30
 	}
 	if opt.FirstHop > opt.MaxHops {
-		opt.FirstHop = opt.MaxHops
+		return opt, fmt.Errorf("%w: first hop must not exceed max hops", ErrInvalidArg)
 	}
 	if opt.Queries < 0 {
 		return opt, fmt.Errorf("%w: queries must not be negative", ErrInvalidArg)
