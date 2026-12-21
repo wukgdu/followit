@@ -1017,6 +1017,37 @@ func parseMTRArgs(args []string, stdin io.Reader, stdout io.Writer) (mtrConfig, 
 	return cfg, false, nil
 }
 
+func writeMTRStream(stdout io.Writer, ch <-chan *followit.MTRSnapshot, showMPLS bool) error {
+	lastPrintedCycle := -1
+	printedAny := false
+	for snap := range ch {
+		if snap == nil {
+			continue
+		}
+		if snap.Report != nil && snap.Cycle > 0 {
+			// Non-Done snapshots are independent completed cycles; do not compare
+			// their cycle number with previous ones because a path-length
+			// rediscovery resets cycle numbering back to 1. Only the final Done
+			// snapshot is suppressed when it duplicates the last printed cycle.
+			print := !snap.Done || !printedAny || snap.Cycle != lastPrintedCycle
+			if print {
+				if printedAny {
+					fmt.Fprintln(stdout)
+				}
+				followit.FormatMTR(stdout, mtrReportForDisplay(snap.Report, showMPLS))
+				printedAny = true
+				lastPrintedCycle = snap.Cycle
+			}
+		}
+		if snap.Done && snap.Err != nil &&
+			!errors.Is(snap.Err, context.Canceled) &&
+			!errors.Is(snap.Err, context.DeadlineExceeded) {
+			return snap.Err
+		}
+	}
+	return nil
+}
+
 func runMTR(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cfg, help, err := parseMTRArgs(args, stdin, stdout)
 	if help {
@@ -1068,29 +1099,8 @@ func runMTR(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 			}
 			return 1
 		}
-		lastPrinted := -1
-		printedAny := false
-		failed := false
-		for snap := range ch {
-			if snap == nil {
-				continue
-			}
-			if snap.Report != nil && snap.Cycle > 0 && snap.Cycle != lastPrinted {
-				if printedAny {
-					fmt.Fprintln(stdout)
-				}
-				followit.FormatMTR(stdout, mtrReportForDisplay(snap.Report, cfg.showMPLS))
-				printedAny = true
-				lastPrinted = snap.Cycle
-			}
-			if snap.Done {
-				if snap.Err != nil && !errors.Is(snap.Err, context.Canceled) && !errors.Is(snap.Err, context.DeadlineExceeded) {
-					failed = true
-					printError(stderr, cfg.targets[0], snap.Err)
-				}
-			}
-		}
-		if failed {
+		if err := writeMTRStream(stdout, ch, cfg.showMPLS); err != nil {
+			printError(stderr, cfg.targets[0], err)
 			return 1
 		}
 		return 0

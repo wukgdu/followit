@@ -46,6 +46,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `mtr --stream` no longer drops a cycle report when automatic path-length
+  rediscovery resets the cycle counter to 1: non-Done cycle snapshots are
+  always printed, and only the final Done snapshot is suppressed when it
+  duplicates the last cycle.
 - MTR TUI pause/reset keys are now ignored after the session has completed
   (and the title shows `done` rather than `paused`), avoiding a reset UI stuck
   at "Waiting for first cycle..." because the monitor's control channel is
