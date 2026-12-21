@@ -85,7 +85,9 @@
 - 协议：ICMP/ICMPv6、UDP、TCP；IPv4 与 IPv6；多目标、多 TTL 并发（全局
   `Parallel` 限制）以及 `Sequential` 逐跳顺序模式。
 - 精确回包归属：共享 raw ICMP 接收器；ICMP 使用随机 Echo ID + 每 engine 随机
-  起始值的单调递增 32 位 key/seq + 每 engine 随机 4 字节 payload token；UDP 绑定独立本地源端口，等待期间保持 socket
+  起始值的单调递增 32 位 key/seq + 每 engine 随机 4 字节 payload token；
+  Echo Reply 只接受响应源 IP 严格等于已解析目标 IP 的回包（多宿主目标从另一
+  接口地址回复时可能显示超时）；UDP 绑定独立本地源端口，等待期间保持 socket
   打开，并按 `(引用源端口, 引用目的端口, 引用目标 IP)` 匹配；TCP 先对 socket
   做 `bind(port=0)`，通过 `getsockname` 读取内核分配的实际本地源端口，按
   `(源端口, 目的端口, 目标 IP)` 注册 pending 后再开始 connect。Unix/macOS 在

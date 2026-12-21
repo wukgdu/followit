@@ -617,6 +617,10 @@ extension headers. Malformed/truncated packets are ignored and fuzzed.
   hops. Use `--sequential` or lower `--parallel` to mitigate. MTR intermediate
   hop loss can also be caused by router ICMP rate limiting; followit does not
   draw conclusions from it.
+- **ICMP Echo Reply source matching**: Echo Replies are accepted only when the
+  responder address exactly matches the resolved target address (`peer.Equal`
+  against the target IP). A multi-homed target that replies from a different
+  interface address may therefore appear as a timeout.
 - **TCP is best-effort**: it relies on the host kernel's `connect` behavior,
   cannot bypass local firewalls, and filtered ports simply wait for the probe
   timeout. Windows TCP behavior remains experimental, including the overlapped
