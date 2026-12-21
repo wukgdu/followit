@@ -416,10 +416,13 @@ func (m *MTRMonitor) Close() {
 }
 
 // MTRStream runs a single-target MTR session and sends one deep-copied
-// snapshot after each completed cycle. When the session ends (Cycles reached,
-// cancellation or error) a final snapshot with Done=true is sent and the
-// channel is closed. Snapshot sends respect ctx cancellation so a consumer that
-// stops reading cannot block the producer forever once ctx is canceled.
+// snapshot after each completed cycle. A transient status snapshot with
+// Rediscovering=true (and Report=nil) is sent when a full-range path
+// rediscovery scan starts; it is not counted as a cycle. When the session ends
+// (Cycles reached, cancellation or error) a final snapshot with Done=true is
+// sent and the channel is closed. Snapshot sends respect ctx cancellation so a
+// consumer that stops reading cannot block the producer forever once ctx is
+// canceled.
 //
 // The session opens the engine and resolves the target before returning, so
 // permission and address errors are reported synchronously. With Cycles <= 0

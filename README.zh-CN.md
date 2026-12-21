@@ -185,7 +185,8 @@ connect 成功/RST 判断，不受此影响）。排查这类中间盒环境时�
 
 ## 权限
 
-v1 仅使用 raw ICMP socket：
+v1 的探测后端仅使用 raw ICMP socket（不支持无特权 ping socket 或
+`IP_RECVERR` 后端）；探测协议支持 ICMP/ICMPv6、UDP 和 TCP。需要以下权限之一：
 
 - Linux：root（`sudo`）或 `sudo setcap cap_net_raw+ep <followit路径>`。
   请把下面示例中的 `/path/to/followit` 替换为你实际安装、解压或编译出的

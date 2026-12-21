@@ -71,8 +71,9 @@ go build -o followit ./cmd/followit
 
 ## Permissions
 
-`followit` v1 uses raw ICMP sockets only (no unprivileged ping sockets or
-`IP_RECVERR` backend). You need one of:
+`followit` v1 uses only raw ICMP sockets as its probing backend (no
+unprivileged ping sockets or `IP_RECVERR` backend); probe protocols are
+ICMP/ICMPv6, UDP and TCP. You need one of:
 
 - **Linux**: run as root (`sudo followit ...`), or grant the capability once.
   Use the actual path to the binary (replace `/path/to/followit` below with
