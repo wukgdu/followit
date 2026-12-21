@@ -194,6 +194,19 @@ func TestParsePingArgsAliasesAndDefaults(t *testing.T) {
 			t.Fatalf("parsePingArgs(%v) help=%v err=%v, want invalid arg", args, help, err)
 		}
 	}
+	cfg, _, err = parsePingArgs([]string{"-6", "--payload-size", "65527", "::1"})
+	if err != nil || cfg.opt.IPVersion != followit.IPv6 || cfg.opt.PayloadSize != 65527 {
+		t.Fatalf("ping IPv6 max payload parse = %+v, %v", cfg, err)
+	}
+	for _, args := range [][]string{
+		{"--payload-size", "65508", "8.8.8.8"},
+		{"-4", "--payload-size", "65508", "8.8.8.8"},
+		{"-6", "--payload-size", "65528", "::1"},
+	} {
+		if _, _, err := parsePingArgs(args); err == nil || !errors.Is(err, followit.ErrInvalidArg) {
+			t.Fatalf("parsePingArgs(%v) err = %v, want overflow", args, err)
+		}
+	}
 	if _, help, err := parsePingArgs([]string{"-h"}); !help || err != nil {
 		t.Fatalf("ping -h = help %v err %v", help, err)
 	}
@@ -426,6 +439,19 @@ func TestParseTraceArgsAliasesAndDefaults(t *testing.T) {
 	if cfg.opt.Queries != 3 || cfg.opt.Timeout != 3*time.Second || cfg.opt.MaxHops != 30 || cfg.opt.Parallel != 32 || cfg.opt.PayloadSize != 56 {
 		t.Fatalf("trace defaults = %+v", cfg.opt)
 	}
+	cfg, _, err = parseTraceArgs([]string{"-6", "--payload-size", "65527", "::1"})
+	if err != nil || cfg.opt.IPVersion != followit.IPv6 || cfg.opt.PayloadSize != 65527 {
+		t.Fatalf("trace IPv6 max payload parse = %+v, %v", cfg, err)
+	}
+	for _, args := range [][]string{
+		{"--payload-size", "65508", "8.8.8.8"},
+		{"-4", "--payload-size", "65508", "8.8.8.8"},
+		{"-6", "--payload-size", "65528", "::1"},
+	} {
+		if _, _, err := parseTraceArgs(args); err == nil || !errors.Is(err, followit.ErrInvalidArg) {
+			t.Fatalf("parseTraceArgs(%v) err = %v, want overflow", args, err)
+		}
+	}
 	cfg, _, err = parseTraceArgs([]string{"--stream", "8.8.8.8"})
 	if err != nil || !cfg.stream || cfg.tui || len(cfg.targets) != 1 || cfg.targets[0] != "8.8.8.8" {
 		t.Fatalf("--stream parse = %+v err=%v", cfg, err)
@@ -611,6 +637,18 @@ func TestParseMTRArgsModesCyclesAndAliases(t *testing.T) {
 		cfg.opt.Queries != 1 || cfg.opt.Timeout != time.Second {
 		t.Fatalf("non-TTY default cfg = %+v", cfg)
 	}
+	cfg, help, err = parse("-6", "--payload-size", "65527", "::1")
+	if help || err != nil || cfg.opt.IPVersion != followit.IPv6 || cfg.opt.PayloadSize != 65527 {
+		t.Fatalf("mtr IPv6 max payload parse = %+v help=%v err=%v", cfg, help, err)
+	}
+	for _, args := range [][]string{
+		{"--payload-size", "65508", "8.8.8.8"},
+		{"-6", "--payload-size", "65528", "::1"},
+	} {
+		if _, _, err := parse(args...); err == nil || !errors.Is(err, followit.ErrInvalidArg) {
+			t.Fatalf("parseMTRArgs(%v) err = %v, want overflow", args, err)
+		}
+	}
 	// Explicit cycles respected, including 0 (run until canceled).
 	for _, tc := range []struct {
 		args       []string
@@ -739,6 +777,8 @@ func TestBuildCommonOptionsAndVisitedHelpers(t *testing.T) {
 		{"payload zero", func(cf *commonFlags) { cf.payloadSize = 0 }, true},
 		{"payload negative", func(cf *commonFlags) { cf.payloadSize = -1 }, true},
 		{"payload too large", func(cf *commonFlags) { cf.payloadSize = 65508 }, true},
+		{"payload v6 max", func(cf *commonFlags) { cf.ipv6 = true; cf.payloadSize = 65527 }, false},
+		{"payload v6 too large", func(cf *commonFlags) { cf.ipv6 = true; cf.payloadSize = 65528 }, true},
 		{"max hops too large", func(cf *commonFlags) { cf.maxHops = 300 }, true},
 		{"max hops negative", func(cf *commonFlags) { cf.maxHops = -1 }, true},
 		{"max hops zero", func(cf *commonFlags) { cf.maxHops = 0 }, true},

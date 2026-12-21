@@ -20,6 +20,11 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `PayloadSize` validation now matches the address family: IPv4/auto keeps the
+  65507-byte maximum while explicit IPv6 (`-6/--ipv6` or `IPVersion: IPv6`)
+  accepts up to 65527 bytes (the IPv6 payload-length limit minus the 8-byte
+  ICMPv6/UDP header), rejecting larger values as `ErrInvalidArg`/usage errors
+  instead of failing probes with `EMSGSIZE`.
 - Windows TCP `ConnectEx` cancellation now waits at most a bounded grace period
   before detaching resource cleanup to a background goroutine, preventing a
   failed `CancelIoEx` from blocking probes/MTR cycles for the full OS connect

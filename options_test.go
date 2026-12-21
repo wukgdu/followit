@@ -89,6 +89,18 @@ func TestNormalizeMTROptionsDefaults(t *testing.T) {
 	if max, err := normalizeTraceOptions(Options{Queries: 100, PayloadSize: 65507}); err != nil || max.Queries != 100 || max.PayloadSize != 65507 {
 		t.Fatalf("maximum queries/payload rejected: %+v, %v", max, err)
 	}
+	if max6, err := normalizeTraceOptions(Options{IPVersion: IPv6, PayloadSize: 65527}); err != nil || max6.PayloadSize != 65527 {
+		t.Fatalf("maximum IPv6 payload rejected: %+v, %v", max6, err)
+	}
+	if _, err := normalizeTraceOptions(Options{IPVersion: IPv4, PayloadSize: 65508}); !errors.Is(err, ErrInvalidArg) {
+		t.Fatalf("IPv4 payload above limit err = %v", err)
+	}
+	if _, err := normalizeTraceOptions(Options{PayloadSize: 65508}); !errors.Is(err, ErrInvalidArg) {
+		t.Fatalf("auto-family payload above IPv4 limit err = %v", err)
+	}
+	if maxMTR, err := normalizeMTROptions(MTROptions{Options: Options{IPVersion: IPv6, PayloadSize: 65527}}); err != nil || maxMTR.PayloadSize != 65527 {
+		t.Fatalf("MTR maximum IPv6 payload rejected: %+v, %v", maxMTR, err)
+	}
 	exp, err := normalizeMTROptions(MTROptions{Options: Options{PayloadSize: 8}, Cycles: 4, Interval: 50 * time.Millisecond})
 	if err != nil || exp.Cycles != 4 || exp.Interval != 50*time.Millisecond {
 		t.Fatalf("MTR explicit = %+v, %v", exp, err)
@@ -116,6 +128,8 @@ func TestNormalizeOptionErrors(t *testing.T) {
 		{PayloadSize: -1},
 		{PayloadSize: 7},
 		{PayloadSize: 65508},
+		{IPVersion: IPv6, PayloadSize: 65528},
+		{IPVersion: IPv4, PayloadSize: 65508},
 		{Port: -1},
 		{Port: 70000},
 		{Source: "not-an-ip"},

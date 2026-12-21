@@ -91,7 +91,7 @@ type Options struct {
 	Parallel    int           // global in-flight probe limit, default 32
 	Sequential  bool          // false: concurrent multi-TTL probing; true: hop-by-hop
 	Port        int           // UDP default 33434; TCP default 80; ignored for ICMP
-	PayloadSize int           // probe payload bytes, default 56 (range 8..65507)
+	PayloadSize int           // probe payload bytes, default 56 (range 8..65507 IPv4/auto; 8..65527 IPv6-only)
 	ResolveRDNS bool          // optional reverse DNS; default false (no queries)
 	Source      string        // optional local source IP literal
 }
@@ -104,9 +104,17 @@ type MTROptions struct {
 }
 
 const (
-	maxQueries     = 100
-	maxPayloadSize = 65507
+	maxQueries       = 100
+	maxPayloadSizeV4 = 65507 // 65535 - IPv4 header(20) - ICMP/UDP header(8)
+	maxPayloadSizeV6 = 65527 // 65535 IPv6 payload length - ICMPv6/UDP header(8)
 )
+
+func maxPayloadSizeForIPVersion(v IPVersion) int {
+	if v == IPv6 {
+		return maxPayloadSizeV6
+	}
+	return maxPayloadSizeV4
+}
 
 func normalizeOptions(opt Options, forMTR bool) (Options, error) {
 	switch opt.Protocol {
@@ -170,8 +178,8 @@ func normalizeOptions(opt Options, forMTR bool) (Options, error) {
 		opt.PayloadSize = 56
 	} else if opt.PayloadSize < 8 {
 		return opt, fmt.Errorf("%w: payload size must be at least 8 bytes", ErrInvalidArg)
-	} else if opt.PayloadSize > maxPayloadSize {
-		return opt, fmt.Errorf("%w: payload size must not exceed %d bytes", ErrInvalidArg, maxPayloadSize)
+	} else if limit := maxPayloadSizeForIPVersion(opt.IPVersion); opt.PayloadSize > limit {
+		return opt, fmt.Errorf("%w: payload size must not exceed %d bytes", ErrInvalidArg, limit)
 	}
 	if opt.Port < 0 || opt.Port > 65535 {
 		return opt, fmt.Errorf("%w: port must be between 1 and 65535", ErrInvalidArg)

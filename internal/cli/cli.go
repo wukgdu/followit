@@ -99,6 +99,13 @@ func registerDurationAlias(fs *flag.FlagSet, p *time.Duration, def time.Duration
 	}
 }
 
+func maxPayloadSizeForIPVersion(ipv followit.IPVersion) int {
+	if ipv == followit.IPv6 {
+		return 65527
+	}
+	return 65507
+}
+
 func registerCommon(fs *flag.FlagSet, defaultQueries int, defaultTimeout time.Duration) *commonFlags {
 	cf := &commonFlags{}
 	registerStringAlias(fs, &cf.protocol, "icmp", "p", "protocol")
@@ -133,7 +140,7 @@ func traceMTRCommonUsage() string {
       --rdns               enable reverse DNS lookup (default off; no DNS when off)
       --show-mpls          show MPLS label stacks from ICMP extensions (default off)
       --source string      optional local source IP literal
-      --payload-size int   payload bytes for ICMP/UDP (default 56, range 8..65507)
+      --payload-size int   payload bytes for ICMP/UDP (default 56, range 8..65507; 8..65527 IPv6-only)
   -h, --help               show this help
 `
 }
@@ -148,7 +155,7 @@ func pingFlagsUsage() string {
   -4, --ipv4                force IPv4
   -6, --ipv6                force IPv6 (mutually exclusive with -4/--ipv4)
       --source string       optional local source IP literal
-      --payload-size int    ICMP Echo data bytes (default 56, range 8..65507)
+      --payload-size int    ICMP Echo data bytes (default 56, range 8..65507; 8..65527 IPv6-only)
       --sequential          wait for each reply/timeout before sending the next request
   -h, --help                show this help
 `
@@ -314,17 +321,17 @@ func buildCommonOptions(cf *commonFlags) (followit.Options, error) {
 	if cf.parallel < 1 {
 		return followit.Options{}, fmt.Errorf("%w: parallel must be at least 1", followit.ErrInvalidArg)
 	}
-	if cf.payloadSize < 8 {
-		return followit.Options{}, fmt.Errorf("%w: payload size must be at least 8 bytes", followit.ErrInvalidArg)
-	}
-	if cf.payloadSize > 65507 {
-		return followit.Options{}, fmt.Errorf("%w: payload size must not exceed 65507 bytes", followit.ErrInvalidArg)
-	}
 	ipv := followit.IPAny
 	if cf.ipv4 {
 		ipv = followit.IPv4
 	} else if cf.ipv6 {
 		ipv = followit.IPv6
+	}
+	if cf.payloadSize < 8 {
+		return followit.Options{}, fmt.Errorf("%w: payload size must be at least 8 bytes", followit.ErrInvalidArg)
+	}
+	if limit := maxPayloadSizeForIPVersion(ipv); cf.payloadSize > limit {
+		return followit.Options{}, fmt.Errorf("%w: payload size must not exceed %d bytes", followit.ErrInvalidArg, limit)
 	}
 	if cf.source != "" {
 		src := net.ParseIP(cf.source)
@@ -704,17 +711,17 @@ func parsePingArgs(args []string) (pingConfig, bool, error) {
 	if maxInFlight < 1 {
 		return cfg, false, fmt.Errorf("%w: max in-flight must be at least 1", followit.ErrInvalidArg)
 	}
-	if payloadSize < 8 {
-		return cfg, false, fmt.Errorf("%w: payload size must be at least 8 bytes", followit.ErrInvalidArg)
-	}
-	if payloadSize > 65507 {
-		return cfg, false, fmt.Errorf("%w: payload size must not exceed 65507 bytes", followit.ErrInvalidArg)
-	}
 	ipv := followit.IPAny
 	if ipv4 {
 		ipv = followit.IPv4
 	} else if ipv6 {
 		ipv = followit.IPv6
+	}
+	if payloadSize < 8 {
+		return cfg, false, fmt.Errorf("%w: payload size must be at least 8 bytes", followit.ErrInvalidArg)
+	}
+	if limit := maxPayloadSizeForIPVersion(ipv); payloadSize > limit {
+		return cfg, false, fmt.Errorf("%w: payload size must not exceed %d bytes", followit.ErrInvalidArg, limit)
 	}
 	if source != "" {
 		src := net.ParseIP(source)

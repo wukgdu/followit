@@ -192,7 +192,7 @@ followit help [command]
 | `--rdns` | off | enable reverse DNS PTR lookups (default off: zero DNS queries) |
 | `--show-mpls` | off | show MPLS label stacks from ICMP extension objects (RFC 4950) in CLI text/TUI output; default off (library results always collect labels) |
 | `--source string` | empty | optional local source IP literal; its family must match the target |
-| `--payload-size int` | `56` | payload bytes for ICMP/UDP (range 8–65507: 4-byte key + 4-byte per-engine token) |
+| `--payload-size int` | `56` | payload bytes for ICMP/UDP (range 8–65507 for IPv4/auto; 8–65527 with IPv6-only `-6`; includes 4-byte key + 4-byte per-engine token) |
 | `-h, --help` | | show help |
 
 `--show-mpls` parses RFC 4884 multi-part ICMP extensions and RFC 4950 MPLS Label
@@ -227,7 +227,8 @@ errors (exit code `2`): negative values, explicit zero for flags whose valid
 range starts at 1 (`-f`, `-m`, `-q`, `-w`, `-P`, `--parallel`, `--payload-size`,
 `-i`, ping `--max-in-flight`), and out-of-range values (`-m` above `255`, `-P`
 above `65535`, `-q` above `100`, `--payload-size` below `8` or above
-`65507`, and `-f` greater than `-m`). Ping `-c/--count` and MTR
+`65507` (or above `65527` with `-6/--ipv6`), and `-f` greater than `-m`).
+Ping `-c/--count` and MTR
 `-c/--cycles` still accept `0` with their documented continuous/until-interrupted
 meanings.
 
@@ -312,7 +313,7 @@ Non-TTY single-target `mtr` without flags also uses report mode with 10 cycles.
 | `-4, --ipv4` | off | force IPv4 |
 | `-6, --ipv6` | off | force IPv6 (mutually exclusive with `-4`) |
 | `--source string` | empty | optional local source IP literal; its family must match the target |
-| `--payload-size int` | `56` | ICMP Echo data bytes (range 8–65507: 4-byte key + 4-byte per-engine token) |
+| `--payload-size int` | `56` | ICMP Echo data bytes (range 8–65507 for IPv4/auto; 8–65527 with IPv6-only `-6`; includes 4-byte key + 4-byte per-engine token) |
 | `--sequential` | off | wait for each probe's reply or timeout before waiting the interval and sending the next request |
 | `-h, --help` | | show help |
 
