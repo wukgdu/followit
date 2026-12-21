@@ -29,7 +29,7 @@ func checkTwoHop(t *testing.T, router, target string, opt followit.Options, sequ
 	defer cancel()
 	results, err := followit.Trace(ctx, []string{target}, opt)
 	if err != nil {
-		if errors.Is(err, followit.ErrPermission) || errors.Is(err, followit.ErrUnsupported) {
+		if errors.Is(err, followit.ErrPermission) {
 			t.Skipf("raw sockets unavailable: %v", err)
 		}
 		t.Fatalf("Trace error: %v", err)

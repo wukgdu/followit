@@ -2,6 +2,7 @@ package followit
 
 import (
 	"bytes"
+	"errors"
 	"net"
 	"strings"
 	"testing"
@@ -37,7 +38,7 @@ func TestFormatTrace(t *testing.T) {
 				TTL: 3,
 				Probes: []Probe{
 					{Addr: ip("93.184.216.34"), RTT: 8123 * time.Microsecond, Status: StatusDestination},
-					{Status: StatusError, Err: ErrCanceled},
+					{Status: StatusError, Err: errors.New("canceled")},
 					{Status: StatusTimeout},
 				},
 			},

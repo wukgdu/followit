@@ -30,8 +30,7 @@ func TestPermissionErrorWrapping(t *testing.T) {
 	if wrapPermission(plain) != plain {
 		t.Fatal("unrelated error should be unchanged")
 	}
-	if !errors.Is(ErrNoAddress, ErrNoAddress) || !errors.Is(ErrUnsupported, ErrUnsupported) ||
-		!errors.Is(ErrCanceled, ErrCanceled) || !errors.Is(ErrReadFailed, ErrReadFailed) {
+	if !errors.Is(ErrNoAddress, ErrNoAddress) || !errors.Is(ErrReadFailed, ErrReadFailed) {
 		t.Fatal("sentinel identity failed")
 	}
 }

@@ -11,11 +11,9 @@ import (
 
 // Sentinel errors returned (wrapped where useful) by the package.
 var (
-	ErrPermission  = errors.New("followit: permission denied (need root/admin or CAP_NET_RAW)")
-	ErrNoAddress   = errors.New("followit: no usable address for target")
-	ErrUnsupported = errors.New("followit: unsupported protocol or option on this platform")
-	ErrCanceled    = errors.New("followit: canceled")
-	ErrInvalidArg  = errors.New("followit: invalid argument")
+	ErrPermission = errors.New("followit: permission denied (need root/admin or CAP_NET_RAW)")
+	ErrNoAddress  = errors.New("followit: no usable address for target")
+	ErrInvalidArg = errors.New("followit: invalid argument")
 	// ErrReadFailed reports that a raw ICMP receiver read loop failed after
 	// retrying; pending and future probes on that address family return it,
 	// and TraceResult.Err, PingResult.Err and MTRReport.Err propagate it as a

@@ -19,7 +19,7 @@ func remoteSkipRawUnavailable(t *testing.T, err error) {
 	if err == nil {
 		return
 	}
-	if errors.Is(err, followit.ErrPermission) || errors.Is(err, followit.ErrUnsupported) {
+	if errors.Is(err, followit.ErrPermission) {
 		t.Skipf("raw sockets unavailable: %v", err)
 	}
 }

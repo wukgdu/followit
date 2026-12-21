@@ -75,7 +75,7 @@ func TestIntegrationLoopbackAllProtocols(t *testing.T) {
 					defer cancel()
 					results, err := followit.Trace(ctx, []string{fam.ip}, opt)
 					if err != nil {
-						if errors.Is(err, followit.ErrPermission) || errors.Is(err, followit.ErrUnsupported) {
+						if errors.Is(err, followit.ErrPermission) {
 							t.Skipf("raw sockets unavailable: %v", err)
 						}
 						t.Fatalf("Trace error: %v", err)
@@ -136,13 +136,13 @@ func TestIntegrationLoopbackPing(t *testing.T) {
 				},
 			})
 			if err != nil {
-				if errors.Is(err, followit.ErrPermission) || errors.Is(err, followit.ErrUnsupported) {
+				if errors.Is(err, followit.ErrPermission) {
 					t.Skipf("raw sockets unavailable: %v", err)
 				}
 				t.Fatalf("Ping error: %v", err)
 			}
 			if res.Err != nil {
-				if errors.Is(res.Err, followit.ErrPermission) || errors.Is(res.Err, followit.ErrUnsupported) {
+				if errors.Is(res.Err, followit.ErrPermission) {
 					t.Skipf("raw sockets unavailable: %v", res.Err)
 				}
 				t.Fatalf("Ping target error: %v", res.Err)
@@ -188,7 +188,7 @@ func TestIntegrationLoopbackMTR(t *testing.T) {
 					Interval: 10 * time.Millisecond,
 				})
 				if err != nil {
-					if errors.Is(err, followit.ErrPermission) || errors.Is(err, followit.ErrUnsupported) {
+					if errors.Is(err, followit.ErrPermission) {
 						t.Skipf("raw sockets unavailable: %v", err)
 					}
 					t.Fatalf("MTR error: %v", err)
@@ -222,7 +222,7 @@ func TestIntegrationLoopbackMTRStream(t *testing.T) {
 		Interval: 10 * time.Millisecond,
 	})
 	if err != nil {
-		if errors.Is(err, followit.ErrPermission) || errors.Is(err, followit.ErrUnsupported) {
+		if errors.Is(err, followit.ErrPermission) {
 			t.Skipf("raw sockets unavailable: %v", err)
 		}
 		t.Fatalf("MTRStream error: %v", err)
@@ -265,7 +265,7 @@ func TestIntegrationConcurrentTracesSameTarget(t *testing.T) {
 				for i := 0; i < 2; i++ {
 					out := <-ch
 					if out.err != nil {
-						if errors.Is(out.err, followit.ErrPermission) || errors.Is(out.err, followit.ErrUnsupported) {
+						if errors.Is(out.err, followit.ErrPermission) {
 							t.Skipf("raw sockets unavailable: %v", out.err)
 						}
 						t.Fatalf("concurrent Trace error: %v", out.err)
@@ -306,7 +306,7 @@ func TestIntegrationEngineLifecycleNoGoroutineLeak(t *testing.T) {
 	opt.Queries = 1
 	results, err := followit.Trace(context.Background(), []string{"127.0.0.1"}, opt)
 	if err != nil {
-		if errors.Is(err, followit.ErrPermission) || errors.Is(err, followit.ErrUnsupported) {
+		if errors.Is(err, followit.ErrPermission) {
 			t.Skipf("raw sockets unavailable: %v", err)
 		}
 		t.Fatal(err)
