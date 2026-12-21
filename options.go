@@ -5,6 +5,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"github.com/wukgdu/followit/internal/mtr"
 )
 
 // Protocol selects the probe protocol.
@@ -117,7 +119,7 @@ const (
 	maxPayloadSizeV6 = 65527 // 65535 IPv6 payload length - ICMPv6/UDP header(8)
 	// DefaultRediscoveryThreshold is the default number of consecutive MTR
 	// cycles without a destination response before full-range rediscovery.
-	DefaultRediscoveryThreshold = 3
+	DefaultRediscoveryThreshold = mtr.DefaultRediscoveryThreshold
 	// MaxRediscoveryThreshold is the maximum accepted explicit MTR rediscovery
 	// threshold.
 	MaxRediscoveryThreshold = 100
