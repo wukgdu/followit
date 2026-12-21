@@ -263,16 +263,21 @@ func TestExtractMPLSObjectsAndValidation(t *testing.T) {
 		t.Fatalf("zero-checksum labels = %+v", got)
 	}
 
-	// Invalid extension version, reserved bits, and checksum are rejected.
+	// Invalid extension version and checksum are rejected.
 	badVersion := append([]byte(nil), ext...)
 	badVersion[0] = 0x10
 	if got := ExtractMPLS(testRawICMPWithExtension(FamilyV4, 11, 0, 32, 128, badVersion), FamilyV4); got != nil {
 		t.Fatalf("bad version parsed labels: %+v", got)
 	}
-	badReserved := append([]byte(nil), ext...)
-	badReserved[1] = 1
-	if got := ExtractMPLS(testRawICMPWithExtension(FamilyV4, 11, 0, 32, 128, badReserved), FamilyV4); got != nil {
-		t.Fatalf("bad reserved parsed labels: %+v", got)
+	// Nonzero reserved bits are tolerated for non-compliant routers when the
+	// version and checksum are otherwise valid.
+	reserved := append([]byte(nil), ext...)
+	reserved[0] |= 0x0f
+	reserved[1] = 0xa5
+	reserved[2], reserved[3] = 0, 0
+	binary.BigEndian.PutUint16(reserved[2:4], testExtensionChecksum(reserved))
+	if got := ExtractMPLS(testRawICMPWithExtension(FamilyV4, 11, 0, 32, 128, reserved), FamilyV4); len(got) != 1 || got[0] != want {
+		t.Fatalf("nonzero reserved bits parsed labels = %+v, want %+v", got, want)
 	}
 	badChecksum := append([]byte(nil), ext...)
 	badChecksum[2] ^= 0xff

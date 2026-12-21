@@ -29,6 +29,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- ICMP MPLS extension parsing now ignores the 12 reserved header bits instead
+  of dropping the entire extension when a non-compliant router leaves them
+  nonzero; version 2 and checksum validation remain enforced.
 - Removed the deprecated `net.Error.Temporary()` read-error check; transient
   raw-socket errors are recognized via `Timeout()` and explicit retryable
   errno values (`EINTR`, `EAGAIN`, `ENOBUFS`, `ENOMEM`, `EMSGSIZE`).

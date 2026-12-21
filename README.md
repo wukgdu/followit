@@ -200,7 +200,8 @@ Stack Objects (Class-Num 1, C-Type 1) from ICMP/ICMPv6 Time Exceeded and
 Destination Unreachable replies. Both the compliant RFC 4884 length attribute
 (32-bit words for ICMPv4, 64-bit words for ICMPv6) and the legacy fixed
 128-octet original-datagram layout are accepted; extension version 2 and its
-checksum are validated (an all-zero checksum is allowed). Each label stack entry
+checksum are validated (an all-zero checksum is allowed), while nonzero reserved
+bits are ignored for compatibility with non-compliant routers. Each label stack entry
 is reported as `[MPLS: Label=<n> TC=<n> S=<0|1> TTL=<n>, ...]`, ordered as
 received from the outermost label. Multiple entries in one stack are nested
 labels on that probe/responder (each has its own MPLS TTL); they are not

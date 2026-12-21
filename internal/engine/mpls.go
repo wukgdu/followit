@@ -59,7 +59,10 @@ func parseMPLSExtension(ext []byte) []MPLSStackEntry {
 		return nil
 	}
 	// Extension header: 4-bit version (must be 2), 12 reserved bits, checksum.
-	if ext[0]>>4 != 2 || ext[0]&0x0f != 0 || ext[1] != 0 {
+	// RFC 4884 requires senders to zero the reserved bits but does not require
+	// receivers to drop nonzero reserved bits; ignore them for compatibility
+	// with non-compliant routers while still validating version and checksum.
+	if ext[0]>>4 != 2 {
 		return nil
 	}
 	type object struct {
