@@ -42,9 +42,9 @@ func main() {
 		switch ev.Type {
 		case followit.EventTargetResolved:
 			if ev.Addr != nil {
-				fmt.Printf("followit to %s (%s)\n", ev.Target, ev.Addr)
+				fmt.Printf("followit trace  %s (%s)  protocol: icmp  max-hops: 30  probes: 3\n", ev.Target, ev.Addr)
 			} else {
-				fmt.Printf("followit to %s\n", ev.Target)
+				fmt.Printf("followit trace  %s  protocol: icmp  max-hops: 30  probes: 3\n", ev.Target)
 			}
 		case followit.EventHop:
 			// EventHop carries all probes for one TTL in query order. Hops are

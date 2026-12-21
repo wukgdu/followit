@@ -14,6 +14,7 @@ DOT_GREEN = (39, 201, 63)
 
 FONT_REG = "/usr/share/fonts/fira-code/FiraCode-Regular.ttf"
 font = ImageFont.truetype(FONT_REG, 21)
+font_small = ImageFont.truetype(FONT_REG, 19)
 font_title = ImageFont.truetype(FONT_REG, 16)
 font_label = ImageFont.truetype(FONT_REG, 14)
 
@@ -25,7 +26,7 @@ TARGET = "8.8.8.8"
 
 # Exact output shapes matching followit's formatters (plain text, no colors).
 trace_output = [
-    f"followit to {TARGET} ({TARGET}), 30 hops max, 2 probes, icmp",
+    f"followit trace  {TARGET} ({TARGET})  protocol: icmp  max-hops: 30  probes: 2",
     " 1  192.168.1.1  1.032 ms  1.148 ms",
     " 2  10.24.0.1  3.774 ms  3.912 ms",
     " 3  198.51.100.17  8.310 ms  8.560 ms",
@@ -34,7 +35,7 @@ trace_output = [
 ]
 
 mtr_output = [
-    f"Target: {TARGET} ({TARGET})  Protocol: icmp  Cycles: 5",
+    f"followit mtr  {TARGET} ({TARGET})  protocol: icmp  cycles: 5",
     "TTL  Host            Loss%   Snt      Last       Avg      Best      Wrst     StDev",
     "  1  192.168.1.1      0.0%     5     1.032     1.148     0.982     1.402     0.153",
     "  2  10.24.0.1        0.0%     5     3.774     3.912     3.682     4.105     0.154",
@@ -44,6 +45,7 @@ mtr_output = [
 ]
 
 ping_output = [
+    f"followit ping  {TARGET} ({TARGET})  protocol: icmp  payload: 56 bytes",
     f"64 bytes from {TARGET}: icmp_seq=0 ttl=56 time=15.702 ms",
     f"64 bytes from {TARGET}: icmp_seq=1 ttl=56 time=16.041 ms",
     f"64 bytes from {TARGET}: icmp_seq=2 ttl=56 time=15.489 ms",
@@ -74,7 +76,7 @@ tui_hops = [
 def tui_lines(selected, paused=False):
     state = "paused" if paused else "running"
     lines = [
-        f"followit mtr  {TARGET} ({TARGET})  protocol: icmp  cycle: 5  {state}",
+        f"followit mtr  {TARGET} ({TARGET})  protocol: icmp  cycles: 5  state: {state}",
         "",
         f"{'TTL':>3}  {'Host':<16}  {'Loss%':>6}  {'Snt':>4}  {'Last':>8}  {'Avg':>8}  {'Best':>8}  {'Wrst':>8}  {'StDev':>8}",
     ]
@@ -104,7 +106,7 @@ trace_tui_hops = [
 
 def trace_tui_lines(selected):
     lines = [
-        f"followit trace  {TARGET}  protocol: icmp  probes: 2  running",
+        f"followit trace  {TARGET} ({TARGET})  protocol: icmp  max-hops: 30  probes: 2  state: running",
         "",
         f"{'TTL':>3}  Probes",
     ]
@@ -163,7 +165,8 @@ def render_frame(command=None, typed_chars=None, output_lines=(), show_cursor=Fa
         y += LINE_H
     for text in output_lines:
         if text:
-            d.text((X0, y), text, font=font, fill=TEXT)
+            line_font = font_small if font.getlength(text) > W - 2 * X0 else font
+            d.text((X0, y), text, font=line_font, fill=TEXT)
         y += LINE_H
     return im
 

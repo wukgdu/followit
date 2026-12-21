@@ -4,6 +4,26 @@ All notable changes to followit are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Unified all CLI/TUI titles under `followit <command>  target (ip)  key: value ...`
+  with lowercase keys, two-space field separators, and resolved target IPs:
+  `trace --report`/`--stream` now begin with `followit trace` and use
+  `protocol:`, `max-hops:`, `probes:` fields (matching `trace --tui`, which also
+  adds `max-hops:` and `state:`); MTR report/stream titles now begin with
+  `followit mtr` instead of `Target:` and use lowercase `protocol:`/`cycles:`
+  (matching the MTR TUI title, which also uses `cycles:` and `state:`); ping
+  headers now begin with `followit ping` and use `protocol: icmp` and
+  `payload: <n> bytes` instead of `PING ...: <n> data bytes`.
+
+### Fixed
+
+- `trace --tui` title now includes the resolved target IP in parentheses
+  (`followit trace  target (ip) ...`), matching `mtr --tui` and
+  `trace --report`/`--stream` headers.
+
 ## [0.5.1] - 2026-12-21
 
 ### Removed

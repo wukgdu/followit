@@ -427,11 +427,11 @@ func traceStreamHeader(target string, addr net.IP, opt followit.Options) string 
 		queries = 3
 	}
 	if addr != nil {
-		return fmt.Sprintf("followit to %s (%s), %d hops max, %d probes, %s\n",
-			target, addr.String(), maxHops, queries, opt.Protocol.String())
+		return fmt.Sprintf("followit trace  %s (%s)  protocol: %s  max-hops: %d  probes: %d\n",
+			target, addr.String(), opt.Protocol.String(), maxHops, queries)
 	}
-	return fmt.Sprintf("followit to %s, %d hops max, %d probes, %s\n",
-		target, maxHops, queries, opt.Protocol.String())
+	return fmt.Sprintf("followit trace  %s  protocol: %s  max-hops: %d  probes: %d\n",
+		target, opt.Protocol.String(), maxHops, queries)
 }
 
 type traceStreamPrinter struct {
@@ -884,7 +884,8 @@ func runPing(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		if addr != nil {
 			ip = fmt.Sprintf(" (%s)", addr.String())
 		}
-		fmt.Fprintf(stdout, "PING %s%s: %d data bytes\n", cfg.target, ip, payloadSize)
+		fmt.Fprintf(stdout, "followit ping  %s%s  protocol: icmp  payload: %d bytes\n",
+			cfg.target, ip, payloadSize)
 		headerPrinted = true
 	}
 	cfg.opt.OnResolved = func(addr net.IP) {

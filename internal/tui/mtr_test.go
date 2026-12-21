@@ -81,7 +81,7 @@ func newTestModel(rdns bool) (*model, chan *followit.MTRSnapshot, *int32, *int32
 
 func TestModelSnapshotsKeysAndHostnameToggle(t *testing.T) {
 	m, snaps, pauses, resumes, resets := newTestModel(true)
-	if !strings.Contains(m.titleLine(), "dns.google") || !strings.Contains(m.titleLine(), "running") {
+	if !strings.Contains(m.titleLine(), "dns.google") || !strings.Contains(m.titleLine(), "state: running") {
 		t.Fatalf("initial title = %q", m.titleLine())
 	}
 	if !strings.Contains(m.viewString(), "Waiting for first cycle") {
@@ -98,7 +98,7 @@ func TestModelSnapshotsKeysAndHostnameToggle(t *testing.T) {
 	if nextModel != m || nextCmd == nil {
 		t.Fatal("snapshot update should schedule next wait")
 	}
-	if m.cycle != 1 || m.report == nil || !strings.Contains(m.titleLine(), "cycle: 1") {
+	if m.cycle != 1 || m.report == nil || !strings.Contains(m.titleLine(), "cycles: 1") {
 		t.Fatalf("state after snapshot: cycle=%d title=%q", m.cycle, m.titleLine())
 	}
 	view := m.viewString()
@@ -122,7 +122,7 @@ func TestModelSnapshotsKeysAndHostnameToggle(t *testing.T) {
 	}
 	// p pauses, space resumes.
 	m.Update(keyMsg('p', 0, "p"))
-	if !m.paused || atomic.LoadInt32(pauses) != 1 || !strings.Contains(m.titleLine(), "paused") {
+	if !m.paused || atomic.LoadInt32(pauses) != 1 || !strings.Contains(m.titleLine(), "state: paused") {
 		t.Fatalf("pause failed: paused=%v pauses=%d", m.paused, atomic.LoadInt32(pauses))
 	}
 	m.Update(keyMsg(tea.KeySpace, 0, " "))
@@ -229,7 +229,7 @@ func TestModelDoneErrorsAndStreamClosed(t *testing.T) {
 		t.Fatalf("done model accepted pause/reset: paused=%v report=%p cycle=%d resets=%d",
 			md.paused, md.report, md.cycle, atomic.LoadInt32(resets))
 	}
-	if !strings.Contains(md.titleLine(), "done") || strings.Contains(md.titleLine(), "paused") {
+	if !strings.Contains(md.titleLine(), "state: done") || strings.Contains(md.titleLine(), "state: paused") {
 		t.Fatalf("done title changed: %q", md.titleLine())
 	}
 	// Nil snapshot and stream closed are no-ops.
@@ -305,8 +305,8 @@ func TestModelViewSizingAndTruncation(t *testing.T) {
 	if reportTable(nil, false, 0, -1) != "" || followit.FormatMTRString(nil) != "" {
 		t.Fatal("reportTable nil should be empty")
 	}
-	if got := reportTable(sampleReport(), false, 0, -1); strings.Contains(got, "Target:") {
-		t.Fatalf("reportTable should not include a Target line: %q", got)
+	if got := reportTable(sampleReport(), false, 0, -1); strings.Contains(got, "followit mtr") || strings.Contains(got, "dns.google") {
+		t.Fatalf("reportTable should not include a title line: %q", got)
 	}
 }
 
@@ -346,8 +346,8 @@ func TestWriteFinalView(t *testing.T) {
 		!strings.Contains(got, "Loss%") || strings.Contains(got, "Waiting for first cycle") {
 		t.Fatalf("reset after done should be ignored: %q", got)
 	}
-	if strings.Contains(out.String(), "Target:") {
-		t.Fatalf("final view should not use report formatting: %q", out.String())
+	if strings.Count(out.String(), "followit mtr  ") != 1 {
+		t.Fatalf("final view should contain exactly one title: %q", out.String())
 	}
 
 	// Before completion reset still returns to the waiting screen.

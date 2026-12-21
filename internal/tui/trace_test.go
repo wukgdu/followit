@@ -80,6 +80,33 @@ func TestTraceModelUpdatesProbesOutOfOrderAndHostnameToggle(t *testing.T) {
 	}
 }
 
+func TestTraceModelTitleIncludesResolvedAddress(t *testing.T) {
+	events := make(chan followit.Event, 2)
+	m := newTraceModel("example.com", followit.Options{Protocol: followit.ProtocolICMP, MaxHops: 2, Queries: 3}, events)
+	if got := m.titleLine(); got != "followit trace  example.com  protocol: icmp  max-hops: 2  probes: 3  state: running" {
+		t.Fatalf("initial title = %q", got)
+	}
+	m.Update(traceEventMsg{ev: followit.Event{
+		Type:   followit.EventTargetResolved,
+		Target: "example.com",
+		Addr:   net.ParseIP("93.184.216.34"),
+	}})
+	if got, want := m.titleLine(), "followit trace  example.com (93.184.216.34)  protocol: icmp  max-hops: 2  probes: 3  state: running"; got != want {
+		t.Fatalf("resolved title = %q, want %q", got, want)
+	}
+	// Result address is also used as a fallback if resolution was only present
+	// on EventTargetDone.
+	m2 := newTraceModel("example.com", followit.Options{Protocol: followit.ProtocolICMP, MaxHops: 1, Queries: 1}, events)
+	m2.Update(traceEventMsg{ev: followit.Event{
+		Type:   followit.EventTargetDone,
+		Target: "example.com",
+		Result: &followit.TraceResult{Target: "example.com", Addr: net.ParseIP("203.0.113.5")},
+	}})
+	if got, want := m2.titleLine(), "followit trace  example.com (203.0.113.5)  protocol: icmp  max-hops: 1  probes: 1  state: done"; got != want {
+		t.Fatalf("fallback done title = %q, want %q", got, want)
+	}
+}
+
 func TestTraceModelReconcileSkippedCompletionAndQuit(t *testing.T) {
 	events := make(chan followit.Event, 8)
 	m := newTraceModel("example.com", followit.Options{

@@ -26,7 +26,7 @@ func main() {
 		Interval: time.Second,
 		Timeout:  3 * time.Second,
 		OnResolved: func(addr net.IP) {
-			fmt.Printf("PING %s (%s): 56 data bytes\n", target, addr.String())
+			fmt.Printf("followit ping  %s (%s)  protocol: icmp  payload: 56 bytes\n", target, addr.String())
 		},
 		OnReply: func(reply followit.PingReply) {
 			switch reply.Status {

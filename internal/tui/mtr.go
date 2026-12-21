@@ -223,7 +223,7 @@ func (m *model) titleLine() string {
 	} else if m.paused {
 		state = "paused"
 	}
-	return fmt.Sprintf("followit mtr  %s%s  protocol: %s  cycle: %d  %s",
+	return fmt.Sprintf("followit mtr  %s%s  protocol: %s  cycles: %d  state: %s",
 		m.target, addr, proto, m.cycle, state)
 }
 

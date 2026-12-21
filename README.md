@@ -157,6 +157,13 @@ followit version
 followit help mtr
 ```
 
+All output titles use the same convention: `followit <command>  target (ip)  ...`
+with lowercase `key: value` fields separated by two spaces, e.g.
+`followit trace  target (ip)  protocol: icmp  max-hops: 30  probes: 3`,
+`followit mtr  target (ip)  protocol: icmp  cycles: 5`, and
+`followit ping  target (ip)  protocol: icmp  payload: 56 bytes`. TUI titles append
+`state: running|paused|done`.
+
 ### Commands
 
 ```text
@@ -242,7 +249,8 @@ Streaming output prints the trace header and then one line per hop in ascending
 TTL order, with all of that hop's probes on that line using the same formatting
 rules as `FormatTrace` (`TTL  host  RTT  RTT ...`, `*` for timeout, `!E` for
 error). The header is emitted after target resolution and includes the resolved
-target IP (`followit to host (ip), ...`) just like `FormatTrace`. A hop line is
+target IP (`followit trace  host (ip)  protocol: icmp  max-hops: 30  probes: 3`)
+just like `FormatTrace`. A hop line is
 printed once that hop's probes finish; higher-TTL hops that complete earlier
 are buffered until all lower TTLs have been printed, so TTLs never appear out of
 order. If a lower TTL is slow or times out, higher-TTL lines wait for it.
@@ -263,8 +271,9 @@ the same responder do not wait again.
 
 `trace --tui` is the interactive counterpart (and the default for a single
 target on a TTY): it requires one target and a TTY, cannot be combined with
-`--report` or `--stream`, and is described below. The table starts with the
-first TTL row and grows as higher TTL probes finish; each `EventProbe` fills its
+`--report` or `--stream`, and is described below. Its title includes the target
+name and resolved IP (`followit trace  target (ip) ...`). The table starts with
+the first TTL row and grows as higher TTL probes finish; each `EventProbe` fills its
 TTL/query cell as soon as it arrives, so high-TTL probes can appear immediately
 without waiting for lower TTLs. Pending cells show `…`, timeouts `*`, and errors `!E`. Once a probe
 reaches the destination, rows above the destination TTL are removed so the

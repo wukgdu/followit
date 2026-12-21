@@ -71,7 +71,7 @@
 - Trace 支持 `--stream`（单目标）：按 TTL 升序，每跳探测完成后输出一行，
   该跳的多次 probe（host/RTT、`*`、`!E`）放在同一行（高 TTL 先返回会等待低
   TTL，不会乱序）；头部在目标解析后输出并包含解析后的 `(IP)`（与
-  `FormatTrace` 一致），`Ctrl+C` 中断时优雅停止、不打印取消错误（退出码 0）；
+  `FormatTrace` 一致，格式为 `followit trace  target (ip)  protocol: icmp  max-hops: 30  probes: 3`），`Ctrl+C` 中断时优雅停止、不打印取消错误（退出码 0）；
   `--report` 在全部探测结束后输出经典按跳合并格式（非 TTY/多目标默认）。
   开启 `--rdns`/`ResolveRDNS` 的 stream 会在发送该 probe/hop 事件前等待对应
   响应者有界 PTR 查询完成，使流式 hostname 与最终结果一致；非 stream 的
@@ -80,7 +80,10 @@
   PTR 查询最多会把下一跳探测推迟解析器超时时间（2s）。失败查询会等待 resolver
   返回或该超时到期；其负结果随后被缓存（30s），同一响应者的后续探测不再等待。
 - Trace 支持 `--tui`（TTY 单目标默认模式，也可显式指定；不能与
-  `--report`/`--stream` 同用）：全屏交互界面，初始只显示第一跳，随着高 TTL
+  `--report`/`--stream` 同用）：全屏交互界面，标题包含目标名、解析后的 IP、
+  协议、最大跳数、probe 数和实时状态
+  （`followit trace  target (ip)  protocol: icmp  max-hops: 30  probes: 3  state: running`）；
+  初始只显示第一跳，随着高 TTL
   probe 完成逐步增加行；probe 到达即填入对应 TTL/query 单元格（高 TTL 先到无需
   等待低 TTL）；到达目标后隐藏高于目标 TTL 的行，表格收缩到实际路径长度。
   支持 `↑`/`↓` 或 `j`/`k` 选择跳、`n` 切换 hostname/IP、`m` 切换选中跳详情中
@@ -263,6 +266,13 @@ sudo followit --rdns example.com             # 开启反向 DNS
 trace 模式选择：TTY 上单目标且未显式指定模式时默认进入 TUI；非 TTY、管道、
 文件、CI 和多目标默认使用 `--report` 输出。`--report` / `--stream` / `--tui`
 互斥；`--stream` 只支持单目标，`--tui` 要求 TTY 且单目标，否则退出码 2。
+
+所有命令的输出标题统一为 `followit <command>  target (ip)  ...`，字段使用
+小写 `key: value` 并以两个空格分隔，例如
+`followit trace  target (ip)  protocol: icmp  max-hops: 30  probes: 3`、
+`followit mtr  target (ip)  protocol: icmp  cycles: 5`、
+`followit ping  target (ip)  protocol: icmp  payload: 56 bytes`；TUI 标题末尾追加
+`state: running|paused|done`。
 
 `--show-mpls` 是 CLI 输出显示开关（默认 off），解析本身始终进行：ICMP/ICMPv6
 Time Exceeded / Destination Unreachable 中 RFC 4884 扩展结构里的 RFC 4950

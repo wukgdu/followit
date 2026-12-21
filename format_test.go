@@ -48,7 +48,7 @@ func TestFormatTrace(t *testing.T) {
 	FormatTrace(&buf, r)
 	out := buf.String()
 	for _, want := range []string{
-		"followit to example.com (93.184.216.34), 30 hops max, 3 probes, icmp",
+		"followit trace  example.com (93.184.216.34)  protocol: icmp  max-hops: 30  probes: 3",
 		" 1  192.168.1.1  0.412 ms  0.380 ms  0.402 ms",
 		" 2  *  router.example (10.0.0.1)  1.500 ms  10.0.0.2  2.500 ms",
 		" 3  93.184.216.34  8.123 ms  !E  *",
@@ -80,14 +80,14 @@ func TestFormatTraceFallbacksAndNil(t *testing.T) {
 	buf.Reset()
 	FormatTrace(&buf, r)
 	out := buf.String()
-	if !strings.Contains(out, "followit to t, 4 hops max, 1 probes, udp") || !strings.Contains(out, " 4  target") {
+	if !strings.Contains(out, "followit trace  t  protocol: udp  max-hops: 4  probes: 1") || !strings.Contains(out, " 4  target") {
 		t.Fatalf("fallback output = %q", out)
 	}
 	// Empty hops fallback values.
 	r2 := &TraceResult{Target: "x", Protocol: ProtocolTCP}
 	buf.Reset()
 	FormatTrace(&buf, r2)
-	if !strings.Contains(buf.String(), "30 hops max, 1 probes, tcp") {
+	if !strings.Contains(buf.String(), "followit trace  x  protocol: tcp  max-hops: 30  probes: 1") {
 		t.Fatalf("empty fallback = %q", buf.String())
 	}
 	if probeDisplayLabel(Probe{Hostname: "only.host"}) != "only.host" ||
@@ -120,7 +120,7 @@ func TestFormatMTR(t *testing.T) {
 	}
 	out := FormatMTRString(r)
 	for _, want := range []string{
-		"Target: example.com (93.184.216.34)  Protocol: icmp  Cycles: 10",
+		"followit mtr  example.com (93.184.216.34)  protocol: icmp  cycles: 10",
 		"TTL", "Host", "Loss%", "Snt", "Last", "Avg", "Best", "Wrst", "StDev",
 		" 1  192.168.1.1", "  0.0%", "10", "1.000", "2.000", "3.000", "0.500",
 		" 2  r1.example, 10.0.0.2", "100.0%",

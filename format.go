@@ -58,9 +58,11 @@ func FormatTrace(w io.Writer, r *TraceResult) {
 		}
 	}
 	if r.Addr != nil {
-		fmt.Fprintf(w, "followit to %s (%s), %d hops max, %d probes, %s\n", r.Target, r.Addr.String(), maxHops, queries, r.Protocol.String())
+		fmt.Fprintf(w, "followit trace  %s (%s)  protocol: %s  max-hops: %d  probes: %d\n",
+			r.Target, r.Addr.String(), r.Protocol.String(), maxHops, queries)
 	} else {
-		fmt.Fprintf(w, "followit to %s, %d hops max, %d probes, %s\n", r.Target, maxHops, queries, r.Protocol.String())
+		fmt.Fprintf(w, "followit trace  %s  protocol: %s  max-hops: %d  probes: %d\n",
+			r.Target, r.Protocol.String(), maxHops, queries)
 	}
 	for _, hop := range r.Hops {
 		FormatTraceHop(w, hop)
@@ -162,7 +164,8 @@ func FormatMTRString(r *MTRReport) string {
 	if r.Addr != nil {
 		addr = fmt.Sprintf(" (%s)", r.Addr.String())
 	}
-	fmt.Fprintf(&b, "Target: %s%s  Protocol: %s  Cycles: %d\n", r.Target, addr, r.Protocol.String(), r.Cycles)
+	fmt.Fprintf(&b, "followit mtr  %s%s  protocol: %s  cycles: %d\n",
+		r.Target, addr, r.Protocol.String(), r.Cycles)
 	labels := make([]string, len(r.Hops))
 	hostWidth := len("Host")
 	for i, h := range r.Hops {

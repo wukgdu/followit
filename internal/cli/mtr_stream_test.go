@@ -31,13 +31,13 @@ func TestWriteMTRStreamPrintsNewCycleOneAfterPathGrowth(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := out.String()
-	if !strings.Contains(got, "Target: old-path") || !strings.Contains(got, "Target: new-path") {
+	if !strings.Contains(got, "followit mtr  old-path") || !strings.Contains(got, "followit mtr  new-path") {
 		t.Fatalf("stream missing a cycle report:\n%s", got)
 	}
 	if strings.Contains(got, "duplicate-final") {
 		t.Fatalf("stream printed duplicate Done report:\n%s", got)
 	}
-	if n := strings.Count(got, "Target:"); n != 2 {
+	if n := strings.Count(got, "followit mtr  "); n != 2 {
 		t.Fatalf("stream printed %d reports, want 2:\n%s", n, got)
 	}
 }
@@ -54,10 +54,10 @@ func TestWriteMTRStreamRediscoveringStatus(t *testing.T) {
 	}
 	got := out.String()
 	if !strings.Contains(got, "Rediscovering path after destination loss...") ||
-		!strings.Contains(got, "Target: before") || !strings.Contains(got, "Target: after") {
+		!strings.Contains(got, "followit mtr  before") || !strings.Contains(got, "followit mtr  after") {
 		t.Fatalf("rediscovering stream output:\n%s", got)
 	}
-	if n := strings.Count(got, "Target:"); n != 2 {
+	if n := strings.Count(got, "followit mtr  "); n != 2 {
 		t.Fatalf("reports after rediscovering = %d, want 2:\n%s", n, got)
 	}
 }
@@ -67,7 +67,7 @@ func TestWriteMTRStreamDoneOnlyAndErrors(t *testing.T) {
 	ch <- &followit.MTRSnapshot{Cycle: 1, Report: testMTRStreamReport("done-only"), Done: true}
 	close(ch)
 	var out bytes.Buffer
-	if err := writeMTRStream(&out, ch, false); err != nil || !strings.Contains(out.String(), "Target: done-only") {
+	if err := writeMTRStream(&out, ch, false); err != nil || !strings.Contains(out.String(), "followit mtr  done-only") {
 		t.Fatalf("Done-only stream output=%q err=%v", out.String(), err)
 	}
 

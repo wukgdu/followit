@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,7 @@ type traceHopRow struct {
 
 type traceModel struct {
 	target       string
+	addr         net.IP
 	opt          followit.Options
 	rdnsEnabled  bool
 	showHostname bool
@@ -271,7 +273,15 @@ func (m *traceModel) handleTraceEvent(ev followit.Event) (tea.Model, tea.Cmd) {
 		return m, waitForTraceEvent(m.events, m.stop)
 	case followit.EventHop:
 		return m, waitForTraceEvent(m.events, m.stop)
+	case followit.EventTargetResolved:
+		if ev.Addr != nil {
+			m.addr = append(net.IP(nil), ev.Addr...)
+		}
+		return m, waitForTraceEvent(m.events, m.stop)
 	case followit.EventTargetDone:
+		if m.addr == nil && ev.Result != nil && ev.Result.Addr != nil {
+			m.addr = append(net.IP(nil), ev.Result.Addr...)
+		}
 		if ev.Result != nil {
 			m.reconcile(ev.Result)
 		}
@@ -301,8 +311,12 @@ func (m *traceModel) titleLine() string {
 	if m.done {
 		state = "done"
 	}
-	return fmt.Sprintf("followit trace  %s  protocol: %s  probes: %d  %s",
-		m.target, m.opt.Protocol.String(), m.queries, state)
+	addr := ""
+	if m.addr != nil {
+		addr = fmt.Sprintf(" (%s)", m.addr.String())
+	}
+	return fmt.Sprintf("followit trace  %s%s  protocol: %s  max-hops: %d  probes: %d  state: %s",
+		m.target, addr, m.opt.Protocol.String(), m.maxHops, m.queries, state)
 }
 
 func traceProbeLabel(p followit.Probe, showHostnames bool) string {

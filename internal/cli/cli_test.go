@@ -446,10 +446,10 @@ func TestParseTraceArgsAliasesAndDefaults(t *testing.T) {
 }
 
 func TestTraceStreamHeader(t *testing.T) {
-	if got := traceStreamHeader("8.8.8.8", nil, followit.Options{}); got != "followit to 8.8.8.8, 30 hops max, 3 probes, icmp\n" {
+	if got := traceStreamHeader("8.8.8.8", nil, followit.Options{}); got != "followit trace  8.8.8.8  protocol: icmp  max-hops: 30  probes: 3\n" {
 		t.Fatalf("default stream header = %q", got)
 	}
-	if got := traceStreamHeader("example.com", net.ParseIP("192.0.2.10"), followit.Options{Protocol: followit.ProtocolTCP, MaxHops: 12, Queries: 2}); got != "followit to example.com (192.0.2.10), 12 hops max, 2 probes, tcp\n" {
+	if got := traceStreamHeader("example.com", net.ParseIP("192.0.2.10"), followit.Options{Protocol: followit.ProtocolTCP, MaxHops: 12, Queries: 2}); got != "followit trace  example.com (192.0.2.10)  protocol: tcp  max-hops: 12  probes: 2\n" {
 		t.Fatalf("resolved stream header = %q", got)
 	}
 }
@@ -473,13 +473,13 @@ func TestTraceStreamOutput(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := out.String(), "followit to example.com (203.0.113.5), 2 hops max, 1 probes, icmp\n"; got != want {
+	if got, want := out.String(), "followit trace  example.com (203.0.113.5)  protocol: icmp  max-hops: 2  probes: 1\n"; got != want {
 		t.Fatalf("resolved header = %q, want %q", got, want)
 	}
 	if err := renderer.handle(hop(1, followit.Probe{Status: followit.StatusHop, Addr: addr, RTT: time.Millisecond})); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := out.String(), "followit to example.com (203.0.113.5), 2 hops max, 1 probes, icmp\n 1  192.0.2.1  1.000 ms\n"; got != want {
+	if got, want := out.String(), "followit trace  example.com (203.0.113.5)  protocol: icmp  max-hops: 2  probes: 1\n 1  192.0.2.1  1.000 ms\n"; got != want {
 		t.Fatalf("stream output = %q, want %q", got, want)
 	}
 	// Cancellation and deadline expiry are graceful and never duplicate the header.
@@ -488,7 +488,7 @@ func TestTraceStreamOutput(t *testing.T) {
 			t.Fatalf("TargetDone(%v) error = %v", err, gotErr)
 		}
 		renderer.printHeader(net.ParseIP("198.51.100.1"))
-		if strings.Count(out.String(), "followit to ") != 1 {
+		if strings.Count(out.String(), "followit trace  ") != 1 {
 			t.Fatalf("header printed more than once:\n%s", out.String())
 		}
 	}
@@ -504,7 +504,7 @@ func TestTraceStreamOutput(t *testing.T) {
 	if err := fallbackOut.handle(hop(1, followit.Probe{Status: followit.StatusTimeout})); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := fallback.String(), "followit to example.com, 2 hops max, 1 probes, icmp\n 1  *\n"; got != want {
+	if got, want := fallback.String(), "followit trace  example.com  protocol: icmp  max-hops: 2  probes: 1\n 1  *\n"; got != want {
 		t.Fatalf("fallback output = %q, want %q", got, want)
 	}
 	var failedOut bytes.Buffer
@@ -787,7 +787,7 @@ func TestRunCLIOptionalLoopbackModes(t *testing.T) {
 		permissionDenied = true
 	} else if code != 0 {
 		t.Fatalf("trace loopback code=%d stdout=%q stderr=%q", code, out, errOut)
-	} else if !strings.Contains(out, "followit to 127.0.0.1") {
+	} else if !strings.Contains(out, "followit trace  127.0.0.1") {
 		t.Fatalf("trace output = %q", out)
 	}
 
@@ -795,7 +795,7 @@ func TestRunCLIOptionalLoopbackModes(t *testing.T) {
 	code, out, errOut = run("ping", "-c", "1", "-i", "1ms", "-w", "200ms", "--yes", "127.0.0.1")
 	if code == 1 && strings.Contains(errOut, "permission denied") {
 		// Non-root runners return the same permission failure as trace.
-	} else if code != 0 || !strings.Contains(out, "PING 127.0.0.1 (127.0.0.1): 56 data bytes") ||
+	} else if code != 0 || !strings.Contains(out, "followit ping  127.0.0.1 (127.0.0.1)  protocol: icmp  payload: 56 bytes") ||
 		!strings.Contains(out, "64 bytes from 127.0.0.1: icmp_seq=1") ||
 		!strings.Contains(out, "1 packets transmitted, 1 received, 0.0% packet loss") ||
 		!strings.Contains(out, "rtt min/avg/max =") {
@@ -806,7 +806,7 @@ func TestRunCLIOptionalLoopbackModes(t *testing.T) {
 	code, out, errOut = run(append([]string{"trace", "--stream"}, baseArgs...)...)
 	if code == 1 && strings.Contains(errOut, "permission denied") {
 		// Non-root runners return the same permission failure as regular trace.
-	} else if code != 0 || !strings.Contains(out, "followit to 127.0.0.1 (127.0.0.1), 1 hops max, 1 probes, icmp") ||
+	} else if code != 0 || !strings.Contains(out, "followit trace  127.0.0.1 (127.0.0.1)  protocol: icmp  max-hops: 1  probes: 1") ||
 		!strings.Contains(out, " 1  ") || !strings.Contains(out, " ms") {
 		t.Fatalf("trace stream code=%d stdout=%q stderr=%q", code, out, errOut)
 	}
@@ -818,7 +818,7 @@ func TestRunCLIOptionalLoopbackModes(t *testing.T) {
 		if code != 1 || !strings.Contains(errOut, "permission denied") {
 			t.Fatalf("mtr report nonroot code=%d stderr=%q", code, errOut)
 		}
-	} else if code != 0 || !strings.Contains(out, "Target: 127.0.0.1") || !strings.Contains(out, "TTL") {
+	} else if code != 0 || !strings.Contains(out, "followit mtr  127.0.0.1 (127.0.0.1)  protocol: icmp") || !strings.Contains(out, "TTL") {
 		t.Fatalf("mtr report code=%d stdout=%q stderr=%q", code, out, errOut)
 	}
 
@@ -828,7 +828,7 @@ func TestRunCLIOptionalLoopbackModes(t *testing.T) {
 		if code != 1 || !strings.Contains(errOut, "permission denied") {
 			t.Fatalf("mtr stream nonroot code=%d stderr=%q", code, errOut)
 		}
-	} else if code != 0 || !strings.Contains(out, "Target: 127.0.0.1") {
+	} else if code != 0 || !strings.Contains(out, "followit mtr  127.0.0.1 (127.0.0.1)  protocol: icmp") {
 		t.Fatalf("mtr stream code=%d stdout=%q stderr=%q", code, out, errOut)
 	}
 }
