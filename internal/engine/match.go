@@ -116,13 +116,12 @@ func (e *Engine) handleError(fam Family, msg *icmp.Message, peer net.IP, ttl int
 		return
 	}
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	if e.closed {
-		e.mu.Unlock()
 		return
 	}
 	p := e.matchErrorPendingLocked(fam, quoted)
 	if p == nil {
-		e.mu.Unlock()
 		return
 	}
 	var outcome Outcome
@@ -136,17 +135,11 @@ func (e *Engine) handleError(fam Family, msg *icmp.Message, peer net.IP, ttl int
 			outcome = OutcomeUnreachable
 		}
 	}
-	e.mu.Unlock()
 
 	// Parse extensions only after a real pending probe matched this error, so
-	// unrelated ICMP traffic on the raw socket cannot trigger MPLS allocations.
+	// unrelated ICMP traffic on the raw socket cannot trigger MPLS allocations,
+	// and keep matching/completion atomic with probe timeout unregistration.
 	mpls := ExtractMPLS(rawICMP, fam)
-
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.closed {
-		return
-	}
 	_, _ = e.completeLocked(p, outcome, peer, ttl, mpls, nil)
 }
 

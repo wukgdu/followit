@@ -20,6 +20,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- ICMP error matching and probe completion in the shared engine are now atomic
+  again: MPLS extension parsing stays under the engine lock, so a probe timeout
+  cannot unregister and discard an already-matched error reply in between.
 - `trace --tui` title now includes the resolved target IP in parentheses
   (`followit trace  target (ip) ...`), matching `mtr --tui` and
   `trace --report`/`--stream` headers.
