@@ -377,6 +377,7 @@ type traceState struct {
 	started             time.Time
 	emit                func(Event)
 	nr                  *nameResolver
+	ctx                 context.Context
 
 	mu           sync.Mutex
 	slots        map[int][]probeSlot
@@ -505,6 +506,12 @@ func (s *traceState) record(ttl, q int, res probe.Result) {
 	hostname := ""
 	if s.nr != nil && s.nr.Enabled() && res.Addr != nil {
 		hostname = s.nr.Trigger(res.Addr)
+		if hostname == "" && s.emit != nil {
+			// Stream consumers cannot be updated after EventHop, so wait for
+			// this responder's bounded rDNS lookup before emitting the event.
+			s.nr.WaitFor(s.ctx, []string{res.Addr.String()})
+			hostname = s.nr.Name(res.Addr)
+		}
 	}
 	p := resultToProbe(res, hostname)
 	s.mu.Lock()
@@ -729,6 +736,7 @@ func (s *traceState) buildResult(ctx context.Context) *TraceResult {
 
 func traceOneTarget(ctx context.Context, target string, addr net.IP, fam engine.Family, opt Options, pr prober, sem chan struct{}, nr *nameResolver, emit func(Event), started time.Time) *TraceResult {
 	s := newTraceState(target, addr, started, opt, nr, emit)
+	s.ctx = ctx
 	run := func(pctx context.Context, ttl int) probe.Result {
 		return pr.Probe(pctx, ttl, addr, fam)
 	}

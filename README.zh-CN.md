@@ -73,6 +73,9 @@
   TTL，不会乱序）；头部在目标解析后输出并包含解析后的 `(IP)`（与
   `FormatTrace` 一致），`Ctrl+C` 中断时优雅停止、不打印取消错误（退出码 0）；
   `--report` 在全部探测结束后输出经典按跳合并格式（非 TTY/多目标默认）。
+  开启 `--rdns`/`ResolveRDNS` 的 stream 会在发送该 probe/hop 事件前等待对应
+  响应者有界 PTR 查询完成，使流式 hostname 与最终结果一致；非 stream 的
+  `Trace` 仍在末尾异步回填 hostname。
 - Trace 支持 `--tui`（TTY 单目标默认模式，也可显式指定；不能与
   `--report`/`--stream` 同用）：全屏交互界面，初始只显示第一跳，随着高 TTL
   probe 完成逐步增加行；probe 到达即填入对应 TTL/query 单元格（高 TTL 先到无需

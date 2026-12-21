@@ -46,6 +46,11 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `trace --stream --rdns` and `TraceStream`/`TraceStreamReliable` streamed
+  probes/hops now wait for the responder's bounded PTR lookup before emitting
+  events, so event/hop hostnames match the final result instead of always
+  appearing empty on the first lookup; non-stream `Trace` still fills names
+  asynchronously at the end.
 - MPLS extension checksum validation now covers only the extension header and
   its length-delimited objects, ignoring any trailing padding bytes after the
   extension structure.

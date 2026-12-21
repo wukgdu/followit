@@ -248,7 +248,11 @@ order. If a lower TTL is slow or times out, higher-TTL lines wait for it.
 Multi-target traces use report output; `trace --stream` rejects multiple
 targets with exit code `2`. Interrupting with `Ctrl+C` stops the stream
 gracefully without printing a cancellation error (exit code `0`); any lines
-already printed remain on stdout.
+already printed remain on stdout. When `--rdns`/`ResolveRDNS` is enabled on a
+stream (`TraceStream`/`TraceStreamReliable` or `trace --stream`), each completed
+probe/hop waits for the responder's bounded PTR lookup before its
+`EventProbe`/`EventHop` is emitted, so streamed hostnames match the final
+result; non-stream `Trace` still fills hostnames asynchronously at the end.
 
 `trace --tui` is the interactive counterpart (and the default for a single
 target on a TTY): it requires one target and a TTY, cannot be combined with

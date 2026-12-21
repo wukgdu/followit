@@ -340,6 +340,60 @@ func TestTraceRDNSFillWithoutBlockingProbe(t *testing.T) {
 	}
 }
 
+func TestTraceStreamRDNSFillsEventHostnames(t *testing.T) {
+	target := normalizeIP(net.ParseIP("8.8.8.8"))
+	opt := normalizedOpt(t, Options{MaxHops: 1, Queries: 2, ResolveRDNS: true})
+	var calls atomic.Int32
+	nr := newTestNames(context.Background(), func(ctx context.Context, addr string) ([]string, error) {
+		calls.Add(1)
+		time.Sleep(10 * time.Millisecond)
+		return []string{"dns.google."}, nil
+	}, time.Second)
+	defer nr.Close()
+	fake := &fakeProber{fn: func(ctx context.Context, ttl int) probe.Result {
+		return probe.Result{Outcome: probe.OutcomeHop, Addr: target, RTT: time.Millisecond, Sent: true}
+	}}
+	var mu sync.Mutex
+	var probes []Probe
+	var hops []Hop
+	emit := func(ev Event) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch ev.Type {
+		case EventProbe:
+			if ev.Probe != nil {
+				probes = append(probes, *ev.Probe)
+			}
+		case EventHop:
+			if ev.Hop != nil {
+				hops = append(hops, *ev.Hop)
+			}
+		}
+	}
+	res := traceOneTarget(context.Background(), "dns.google", target, engine.FamilyV4, opt, fake, make(chan struct{}, 2), nr, emit, time.Now())
+	if res.Err != nil || len(res.Hops) != 1 {
+		t.Fatalf("res = %+v", res)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("lookup calls = %d, want 1", calls.Load())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(probes) != 2 || len(hops) != 1 {
+		t.Fatalf("events: probes=%d hops=%d", len(probes), len(hops))
+	}
+	for _, p := range probes {
+		if p.Hostname != "dns.google" {
+			t.Fatalf("stream probe hostname = %q, want dns.google", p.Hostname)
+		}
+	}
+	for _, p := range hops[0].Probes {
+		if p.Hostname != "dns.google" {
+			t.Fatalf("stream hop hostname = %q, want dns.google", p.Hostname)
+		}
+	}
+}
+
 func TestTracePublicValidationErrors(t *testing.T) {
 	if _, err := Trace(context.Background(), []string{"8.8.8.8"}, Options{Protocol: Protocol(9)}); !errors.Is(err, ErrInvalidArg) {
 		t.Fatalf("Trace invalid option = %v", err)
