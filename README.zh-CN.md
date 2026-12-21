@@ -109,7 +109,7 @@
   调用 `closesocket`。ICMP/UDP 均在 `WriteTo`/`Write` 前一刻 `MarkSent`，避免
   把额外准备时间计入 RTT。`EADDRINUSE`、Windows `WSAEACCES`/保留端口范围或
   engine 端口冲突会换新 socket 重试（最多 32 次）。
-- raw ICMP 读循环：timeout 忽略；临时/可重试读错误（`Temporary`、`EINTR`、
+- raw ICMP 读循环：timeout 忽略；临时/可重试读错误（timeout、`EINTR`、
   `EAGAIN`、`ENOBUFS`、`ENOMEM`、`EMSGSIZE` 等）做有界指数退避重试，不因一次
   抖动永久退出。致命错误或重试耗尽时标记该地址族失败，唤醒在途 probe 并拒绝
   后续 probe（错误包装 `ErrReadFailed`），关闭 raw socket；MTR 会话以

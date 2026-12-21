@@ -5,6 +5,7 @@ import (
 	"net"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -441,12 +442,13 @@ func (timeoutErr) Error() string   { return "timeout" }
 func (timeoutErr) Timeout() bool   { return true }
 func (timeoutErr) Temporary() bool { return true }
 
-type temporaryReadError struct{ cause error }
+type retryableReadError struct{ cause error }
 
-func (temporaryReadError) Error() string   { return "temporary read error" }
-func (temporaryReadError) Timeout() bool   { return false }
-func (temporaryReadError) Temporary() bool { return true }
-func (e temporaryReadError) Unwrap() error { return e.cause }
+func (retryableReadError) Error() string { return "retryable read error" }
+func (retryableReadError) Is(target error) bool {
+	return target == syscall.EAGAIN
+}
+func (e retryableReadError) Unwrap() error { return e.cause }
 
 func TestReadLoopTimeoutAndFatalError(t *testing.T) {
 	fake := newFakeRawConn(FamilyV4)
@@ -513,7 +515,7 @@ func TestReadLoopRetriesTransientError(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.MarkSent(time.Now())
-	fake.readCh <- readEvent{err: temporaryReadError{cause: errors.New("transient")}}
+	fake.readCh <- readEvent{err: retryableReadError{cause: errors.New("transient")}}
 	fake.readCh <- readEvent{
 		data: echoReplyPacket(false, eng.id, p.seq, echoProbeData(eng, p)),
 		peer: &net.IPAddr{IP: target},
@@ -548,7 +550,7 @@ func TestReadLoopRetryExhaustionFailsFamily(t *testing.T) {
 	p.MarkSent(time.Now())
 	cause := errors.New("persistent transient failure")
 	for i := 0; i <= maxReadRetries; i++ {
-		fake.readCh <- readEvent{err: temporaryReadError{cause: cause}}
+		fake.readCh <- readEvent{err: retryableReadError{cause: cause}}
 	}
 	select {
 	case n := <-p.C:

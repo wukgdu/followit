@@ -378,7 +378,7 @@ func isRetryableReadError(err error) bool {
 		return true
 	}
 	var ne net.Error
-	return errors.As(err, &ne) && (ne.Timeout() || ne.Temporary())
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 func readRetryDelay(attempt int) time.Duration {

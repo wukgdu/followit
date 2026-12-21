@@ -29,6 +29,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Removed the deprecated `net.Error.Temporary()` read-error check; transient
+  raw-socket errors are recognized via `Timeout()` and explicit retryable
+  errno values (`EINTR`, `EAGAIN`, `ENOBUFS`, `ENOMEM`, `EMSGSIZE`).
 - `PayloadSize` validation now matches the address family: IPv4/auto keeps the
   65507-byte maximum while explicit IPv6 (`-6/--ipv6` or `IPVersion: IPv6`)
   accepts up to 65527 bytes (the IPv6 payload-length limit minus the 8-byte
