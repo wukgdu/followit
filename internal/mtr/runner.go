@@ -63,9 +63,12 @@ type Config struct {
 	// OnRediscovery is called when a full-range rediscovery scan starts
 	// after a completed cycle lost the destination; it is not a counted cycle.
 	OnRediscovery func()
-	Sleep         func(ctx context.Context, d time.Duration) error // test hook
-	Now           func() time.Time                                 // test hook
-	Control       <-chan Control                                   // optional pause/resume/reset channel
+	// RediscoveryThreshold is the number of consecutive destination-missed
+	// cycles before a full-range rediscovery scan starts; default 3.
+	RediscoveryThreshold int
+	Sleep                func(ctx context.Context, d time.Duration) error // test hook
+	Now                  func() time.Time                                 // test hook
+	Control              <-chan Control                                   // optional pause/resume/reset channel
 }
 
 // Runner drives sequential MTR cycles for one target, keeping per-TTL
@@ -78,10 +81,11 @@ type Config struct {
 //
 // Path-length changes: once a destination TTL is observed, later cycles probe
 // only FirstHop..minDestTTL to keep Sent equal across hops. A shorter route is
-// picked up automatically when a lower destination TTL wins. If a completed
-// cycle has no destination response at all for the current minDestTTL, the
-// next cycle temporarily probes the full FirstHop..MaxHops range; if the
-// destination is confirmed at a higher TTL, accumulated statistics are reset
+// picked up automatically when a lower destination TTL wins. If
+// RediscoveryThreshold consecutive cycles have no destination response at all
+// for the current minDestTTL, the next cycle temporarily probes the full
+// FirstHop..MaxHops range; if the destination is confirmed at a higher TTL,
+// accumulated statistics are reset
 // automatically (cycles restart at 1) before normal capped sampling resumes,
 // preserving equal Sent across the new path. ControlReset clears the path cap
 // and statistics as before.
@@ -94,6 +98,7 @@ type Runner struct {
 	started      time.Time
 	cyclesDone   int
 	minDestTTL   int
+	destMisses   int                          // consecutive completed cycles without any destination response
 	cancels      map[int][]context.CancelFunc // per-TTL in-flight cancel funcs for current cycle
 	paused       bool
 	control      <-chan Control
@@ -102,6 +107,8 @@ type Runner struct {
 }
 
 // NewRunner creates a Runner.
+const defaultRediscoveryThreshold = 3
+
 func NewRunner(cfg Config) *Runner {
 	if cfg.FirstHop <= 0 {
 		cfg.FirstHop = 1
@@ -117,6 +124,9 @@ func NewRunner(cfg Config) *Runner {
 	}
 	if cfg.Interval <= 0 {
 		cfg.Interval = time.Second
+	}
+	if cfg.RediscoveryThreshold <= 0 {
+		cfg.RediscoveryThreshold = defaultRediscoveryThreshold
 	}
 	now := cfg.Now
 	if now == nil {
@@ -150,6 +160,7 @@ func (r *Runner) resetStatsStateLocked(destTTL int) {
 	r.minDestTTL = destTTL
 	r.cancels = nil
 	r.started = r.now()
+	r.destMisses = 0
 	r.rediscover = false
 }
 
@@ -269,6 +280,7 @@ func (r *Runner) fatalError() error {
 func (r *Runner) noteDestination(ttl int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.destMisses = 0
 	if r.minDestTTL != 0 && r.minDestTTL <= ttl {
 		return
 	}
@@ -305,12 +317,18 @@ func (r *Runner) destinationTTL() int {
 	return r.minDestTTL
 }
 
-func (r *Runner) markRediscover() {
+func (r *Runner) noteDestinationMiss() {
 	r.mu.Lock()
-	if r.minDestTTL > 0 {
-		r.rediscover = true
+	defer r.mu.Unlock()
+	if r.minDestTTL <= 0 {
+		r.destMisses = 0
+		return
 	}
-	r.mu.Unlock()
+	r.destMisses++
+	if r.destMisses >= r.cfg.RediscoveryThreshold {
+		r.rediscover = true
+		r.destMisses = 0
+	}
 }
 
 // beginRediscovery enters the temporary full-range path-discovery mode and
@@ -324,6 +342,7 @@ func (r *Runner) beginRediscovery() (oldDest int, ok bool) {
 	}
 	oldDest = r.minDestTTL
 	r.rediscover = false
+	r.destMisses = 0
 	r.minDestTTL = 0
 	return oldDest, true
 }
@@ -491,7 +510,7 @@ func (r *Runner) Run(ctx context.Context) Report {
 			continue
 		}
 		if oldDest > 0 && !sawDestination {
-			r.markRediscover()
+			r.noteDestinationMiss()
 		}
 		r.mu.Lock()
 		r.cyclesDone++

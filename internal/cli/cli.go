@@ -182,11 +182,12 @@ Trace flags:
       --tui              interactive full-screen trace TUI (default on a TTY for one target)
 
 MTR flags:
-  -c, --cycles int       cycles to run (TUI/stream default 0 = until canceled; report default 10)
-  -i, --interval duration wait between cycles (default 1s)
-      --report           print a final report after the configured cycles
-      --stream           print one report per cycle (single target only)
-      --tui              force the interactive TUI (single target, requires a TTY)
+  -c, --cycles int                cycles to run (TUI/stream default 0 = until canceled; report default 10)
+  -i, --interval duration        wait between cycles (default 1s)
+      --rediscovery-threshold int consecutive destination-missed cycles before full-range rediscovery (default 3, range 1..100)
+      --report                    print a final report after the configured cycles
+      --stream                    print one report per cycle (single target only)
+      --tui                       force the interactive TUI (single target, requires a TTY)
 
 `+pingFlagsUsage())
 }
@@ -232,11 +233,12 @@ cycles when -c is not given); --stream prints one table per cycle. Multiple
 targets always use report mode.
 
 `+traceMTRCommonUsage()+`MTR flags:
-  -c, --cycles int       cycles to run (TUI/stream default 0 = until canceled; report default 10)
-  -i, --interval duration wait between cycles (default 1s)
-      --report           print a final report after the configured cycles
-      --stream           print one report per cycle (single target only)
-      --tui              force the interactive TUI (single target, requires a TTY)
+  -c, --cycles int                cycles to run (TUI/stream default 0 = until canceled; report default 10)
+  -i, --interval duration        wait between cycles (default 1s)
+      --rediscovery-threshold int consecutive destination-missed cycles before full-range rediscovery (default 3, range 1..100)
+      --report                    print a final report after the configured cycles
+      --stream                    print one report per cycle (single target only)
+      --tui                       force the interactive TUI (single target, requires a TTY)
 `)
 }
 
@@ -948,9 +950,11 @@ func parseMTRArgs(args []string, stdin io.Reader, stdout io.Writer) (mtrConfig, 
 	cf := registerCommon(fs, 1, time.Second)
 	cycles := 0
 	interval := time.Second
+	rediscoveryThreshold := 3
 	var reportMode, streamMode, tuiMode bool
 	registerIntAlias(fs, &cycles, 0, "c", "cycles")
 	registerDurationAlias(fs, &interval, time.Second, "i", "interval")
+	registerIntAlias(fs, &rediscoveryThreshold, 3, "rediscovery-threshold")
 	registerBoolAlias(fs, &reportMode, false, "report")
 	registerBoolAlias(fs, &streamMode, false, "stream")
 	registerBoolAlias(fs, &tuiMode, false, "tui")
@@ -981,6 +985,9 @@ func parseMTRArgs(args []string, stdin io.Reader, stdout io.Writer) (mtrConfig, 
 	}
 	if interval <= 0 {
 		return cfg, false, fmt.Errorf("%w: interval must be greater than 0", followit.ErrInvalidArg)
+	}
+	if rediscoveryThreshold < 1 || rediscoveryThreshold > 100 {
+		return cfg, false, fmt.Errorf("%w: rediscovery threshold must be between 1 and 100", followit.ErrInvalidArg)
 	}
 	if visitedAny(fs, "P", "port") && cf.port < 1 {
 		return cfg, false, fmt.Errorf("%w: port must be between 1 and 65535", followit.ErrInvalidArg)
@@ -1021,9 +1028,10 @@ func parseMTRArgs(args []string, stdin io.Reader, stdout io.Writer) (mtrConfig, 
 	cfg.targets = targets
 	cfg.showMPLS = cf.showMPLS
 	cfg.opt = followit.MTROptions{
-		Options:  baseOpt,
-		Cycles:   cycles,
-		Interval: interval,
+		Options:              baseOpt,
+		Cycles:               cycles,
+		Interval:             interval,
+		RediscoveryThreshold: rediscoveryThreshold,
 	}
 	return cfg, false, nil
 }

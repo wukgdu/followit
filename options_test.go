@@ -80,7 +80,8 @@ func TestNormalizeMTROptionsDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if opt.Queries != 1 || opt.Timeout != time.Second || opt.Interval != time.Second || opt.Cycles != 0 ||
-		opt.FirstHop != 1 || opt.MaxHops != 30 || opt.Parallel != 32 || opt.PayloadSize != 56 || opt.ResolveRDNS {
+		opt.FirstHop != 1 || opt.MaxHops != 30 || opt.Parallel != 32 || opt.PayloadSize != 56 || opt.ResolveRDNS ||
+		opt.RediscoveryThreshold != 3 {
 		t.Fatalf("MTR defaults = %+v", opt)
 	}
 	if opt.Protocol != ProtocolICMP || opt.IPVersion != IPAny {
@@ -101,8 +102,11 @@ func TestNormalizeMTROptionsDefaults(t *testing.T) {
 	if maxMTR, err := normalizeMTROptions(MTROptions{Options: Options{IPVersion: IPv6, PayloadSize: 65527}}); err != nil || maxMTR.PayloadSize != 65527 {
 		t.Fatalf("MTR maximum IPv6 payload rejected: %+v, %v", maxMTR, err)
 	}
-	exp, err := normalizeMTROptions(MTROptions{Options: Options{PayloadSize: 8}, Cycles: 4, Interval: 50 * time.Millisecond})
-	if err != nil || exp.Cycles != 4 || exp.Interval != 50*time.Millisecond {
+	exp, err := normalizeMTROptions(MTROptions{
+		Options: Options{PayloadSize: 8}, Cycles: 4, Interval: 50 * time.Millisecond,
+		RediscoveryThreshold: 7,
+	})
+	if err != nil || exp.Cycles != 4 || exp.Interval != 50*time.Millisecond || exp.RediscoveryThreshold != 7 {
 		t.Fatalf("MTR explicit = %+v, %v", exp, err)
 	}
 	if _, err := normalizeMTROptions(MTROptions{Cycles: -1}); !errors.Is(err, ErrInvalidArg) {
@@ -110,6 +114,11 @@ func TestNormalizeMTROptionsDefaults(t *testing.T) {
 	}
 	if _, err := normalizeMTROptions(MTROptions{Interval: -time.Second}); !errors.Is(err, ErrInvalidArg) {
 		t.Fatalf("negative interval err = %v", err)
+	}
+	for _, threshold := range []int{-1, 101} {
+		if _, err := normalizeMTROptions(MTROptions{RediscoveryThreshold: threshold}); !errors.Is(err, ErrInvalidArg) {
+			t.Fatalf("rediscovery threshold %d err = %v", threshold, err)
+		}
 	}
 }
 

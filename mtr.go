@@ -148,7 +148,8 @@ func mtrErrorReport(target string, started time.Time, err error, protocol Protoc
 // or engine initialization failures. An empty targets slice returns an empty
 // result without opening raw sockets. Later cycles normally probe only the
 // discovered path; a route that becomes longer is rediscovered automatically
-// after a cycle misses the destination (statistics reset on confirmed growth).
+// after the configured number of consecutive cycles miss the destination
+// (statistics reset on confirmed growth).
 func MTR(ctx context.Context, targets []string, opt MTROptions) ([]*MTRReport, error) {
 	norm, err := normalizeMTROptions(opt)
 	if err != nil {
@@ -183,12 +184,13 @@ func MTR(ctx context.Context, targets []string, opt MTROptions) ([]*MTRReport, e
 			}
 			probeFn := makeMTRProbe(rt.pr, sem, addr, fam, nr)
 			runner := mtr.NewRunner(mtr.Config{
-				FirstHop: norm.FirstHop,
-				MaxHops:  norm.MaxHops,
-				Queries:  norm.Queries,
-				Cycles:   norm.Cycles,
-				Interval: norm.Interval,
-				Probe:    probeFn,
+				FirstHop:             norm.FirstHop,
+				MaxHops:              norm.MaxHops,
+				Queries:              norm.Queries,
+				Cycles:               norm.Cycles,
+				Interval:             norm.Interval,
+				RediscoveryThreshold: norm.RediscoveryThreshold,
+				Probe:                probeFn,
 			})
 			rep := runner.Run(ctx)
 			if nr.Enabled() {
@@ -208,7 +210,8 @@ func MTR(ctx context.Context, targets []string, opt MTROptions) ([]*MTRReport, e
 // (an in-flight cycle may finish); Resume continues accumulating the same
 // statistics; Reset discards accumulated statistics, clears the discovered
 // path-length cap and restarts from cycle 1 (longer routes are normally
-// rediscovered automatically after a cycle misses the destination).
+// rediscovered automatically after the configured number of consecutive
+// cycles miss the destination).
 type MTRMonitor struct {
 	target    string
 	snapshots chan *MTRSnapshot
@@ -276,13 +279,14 @@ func (m *MTRMonitor) loop(ctx context.Context, rt *runtime, nr *nameResolver, ad
 		}
 	}
 	runner := mtr.NewRunner(mtr.Config{
-		FirstHop: norm.FirstHop,
-		MaxHops:  norm.MaxHops,
-		Queries:  norm.Queries,
-		Cycles:   norm.Cycles,
-		Interval: norm.Interval,
-		Probe:    probeFn,
-		Control:  m.control,
+		FirstHop:             norm.FirstHop,
+		MaxHops:              norm.MaxHops,
+		Queries:              norm.Queries,
+		Cycles:               norm.Cycles,
+		Interval:             norm.Interval,
+		RediscoveryThreshold: norm.RediscoveryThreshold,
+		Probe:                probeFn,
+		Control:              m.control,
 		OnCycle: func(cycle int, rep mtr.Report) {
 			if ctx.Err() != nil {
 				return
@@ -428,7 +432,7 @@ func (m *MTRMonitor) Close() {
 // permission and address errors are reported synchronously. With Cycles <= 0
 // the stream runs until ctx is canceled. If ResolveRDNS is enabled, hostnames
 // may appear in later snapshots as asynchronous lookups complete. A longer
-// route is rediscovered automatically after a cycle misses the destination; if
+// route is rediscovered automatically after the configured consecutive misses; if
 // confirmed at a higher TTL, statistics reset and the next snapshot restarts at
 // cycle 1.
 func MTRStream(ctx context.Context, target string, opt MTROptions) (<-chan *MTRSnapshot, error) {

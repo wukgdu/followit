@@ -274,8 +274,9 @@ func TestRunnerAutoRediscoverLongerPath(t *testing.T) {
 	changed := false
 	runner := NewRunner(Config{
 		FirstHop: 1, MaxHops: 5, Queries: 2, Cycles: 0, Interval: time.Millisecond,
-		Probe: probeFn,
-		Sleep: func(ctx context.Context, d time.Duration) error { return ctx.Err() },
+		RediscoveryThreshold: 1,
+		Probe:                probeFn,
+		Sleep:                func(ctx context.Context, d time.Duration) error { return ctx.Err() },
 		OnCycle: func(cycle int, rep Report) {
 			snapshots = append(snapshots, rep)
 			if !changed && rep.Cycles == 2 && len(rep.Hops) == 2 {
@@ -317,6 +318,110 @@ func TestRunnerAutoRediscoverLongerPath(t *testing.T) {
 	}
 	if rediscoveries != 1 {
 		t.Fatalf("rediscoveries = %d, want 1", rediscoveries)
+	}
+}
+
+func TestRunnerRediscoveryThreshold(t *testing.T) {
+	var destTTL atomic.Int32
+	destTTL.Store(2)
+	router := net.ParseIP("192.0.2.1")
+	target := net.ParseIP("203.0.113.9")
+	probeFn := func(ctx context.Context, ttl int) probe.Result {
+		dest := int(destTTL.Load())
+		switch {
+		case ttl < dest:
+			return probe.Result{Outcome: probe.OutcomeHop, Addr: router, RTT: time.Millisecond, Sent: true}
+		case ttl == dest:
+			return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, RTT: 2 * time.Millisecond, Sent: true}
+		default:
+			return probe.Result{Outcome: probe.OutcomeTimeout, Sent: true}
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var snapshots []Report
+	rediscoveries := 0
+	snapshotsAtRediscovery := 0
+	changed := false
+	runner := NewRunner(Config{
+		FirstHop: 1, MaxHops: 5, Queries: 1, Cycles: 0, Interval: time.Millisecond,
+		Probe: probeFn,
+		Sleep: func(ctx context.Context, d time.Duration) error { return ctx.Err() },
+		OnCycle: func(cycle int, rep Report) {
+			snapshots = append(snapshots, rep)
+			if !changed && rep.Cycles == 1 {
+				destTTL.Store(4) // destination disappears from the capped path
+				changed = true
+			}
+			if changed && rep.Cycles == 1 && len(rep.Hops) == 4 {
+				cancel()
+			}
+		},
+		OnRediscovery: func() {
+			rediscoveries++
+			snapshotsAtRediscovery = len(snapshots)
+		},
+	})
+	final := runner.Run(ctx)
+	if !errors.Is(final.Err, context.Canceled) {
+		t.Fatalf("final err = %v, want context.Canceled", final.Err)
+	}
+	// Cycle 1 hits the destination, cycles 2..4 are the three misses, then
+	// the scan discovers TTL 4 and resets statistics to a fresh cycle 1.
+	if len(snapshots) != 5 || snapshots[0].Cycles != 1 ||
+		snapshots[1].Cycles != 2 || snapshots[2].Cycles != 3 || snapshots[3].Cycles != 4 ||
+		snapshots[4].Cycles != 1 || len(snapshots[4].Hops) != 4 {
+		t.Fatalf("snapshots = %d: %+v", len(snapshots), snapshots)
+	}
+	if rediscoveries != 1 || snapshotsAtRediscovery != 4 {
+		t.Fatalf("rediscoveries = %d at snapshots=%d, want 1 at 4", rediscoveries, snapshotsAtRediscovery)
+	}
+	if len(final.Hops) != 4 || final.Hops[3].Hosts[0] != target.String() || final.Cycles != 1 {
+		t.Fatalf("final report = %+v, want fresh cycle 1 with destination at TTL 4", final)
+	}
+}
+
+func TestRunnerFailedRediscoverySpacingAndReset(t *testing.T) {
+	router := net.ParseIP("192.0.2.1")
+	target := net.ParseIP("203.0.113.9")
+	var firstCycle atomic.Bool
+	firstCycle.Store(true)
+	probeFn := func(ctx context.Context, ttl int) probe.Result {
+		if ttl == 1 {
+			return probe.Result{Outcome: probe.OutcomeHop, Addr: router, RTT: time.Millisecond, Sent: true}
+		}
+		if ttl == 2 && firstCycle.Load() {
+			return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, RTT: 2 * time.Millisecond, Sent: true}
+		}
+		return probe.Result{Outcome: probe.OutcomeTimeout, Sent: true}
+	}
+	var snapshots []Report
+	rediscoveries := 0
+	runner := NewRunner(Config{
+		FirstHop: 1, MaxHops: 4, Queries: 1, Cycles: 6, Interval: time.Millisecond,
+		RediscoveryThreshold: 2,
+		Probe:                probeFn,
+		Sleep:                func(ctx context.Context, d time.Duration) error { return nil },
+		OnCycle: func(cycle int, rep Report) {
+			snapshots = append(snapshots, rep)
+			if rep.Cycles == 1 {
+				firstCycle.Store(false)
+			}
+		},
+		OnRediscovery: func() { rediscoveries++ },
+	})
+	final := runner.Run(context.Background())
+	if final.Err != nil || final.Cycles != 6 || len(snapshots) != 6 {
+		t.Fatalf("final = %+v, snapshots=%d", final, len(snapshots))
+	}
+	// Destination disappears after cycle 1. With threshold 2, failed
+	// rediscovery scans run after misses (2,3) and (4,5), then reset the
+	// counter so cycle 6 does not trigger an immediate third scan.
+	if rediscoveries != 2 {
+		t.Fatalf("rediscoveries = %d, want 2", rediscoveries)
+	}
+	if len(final.Hops) != 2 || final.Hops[1].Sent != 6 || final.Hops[1].Recv != 1 {
+		t.Fatalf("final hops = %+v, want old cap preserved with Sent=6 Recv=1", final.Hops)
 	}
 }
 

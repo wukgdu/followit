@@ -93,6 +93,8 @@ func TestRunMetaCommands(t *testing.T) {
 		{"mtr stream multi target", []string{"mtr", "--stream", "a", "b"}, 2, nil, []string{"single target only"}},
 		{"mtr tui multi target", []string{"mtr", "--tui", "a", "b"}, 2, nil, []string{"single target only"}},
 		{"mtr negative cycles", []string{"mtr", "-c", "-1", "8.8.8.8"}, 2, nil, []string{"cycles must not be negative"}},
+		{"mtr rediscovery threshold zero", []string{"mtr", "--rediscovery-threshold", "0", "8.8.8.8"}, 2, nil, []string{"rediscovery threshold"}},
+		{"mtr rediscovery threshold too large", []string{"mtr", "--rediscovery-threshold", "101", "8.8.8.8"}, 2, nil, []string{"rediscovery threshold"}},
 		{"mtr bad duration", []string{"mtr", "-i", "abc", "8.8.8.8"}, 2, nil, []string{"invalid value"}},
 		{"mtr interval zero", []string{"mtr", "-i", "0s", "8.8.8.8"}, 2, nil, []string{"interval must be greater than 0"}},
 		{"mtr interval negative", []string{"mtr", "-i", "-1s", "8.8.8.8"}, 2, nil, []string{"interval must be greater than 0"}},
@@ -634,8 +636,17 @@ func TestParseMTRArgsModesCyclesAndAliases(t *testing.T) {
 		t.Fatalf("default parse: help=%v err=%v", help, err)
 	}
 	if cfg.mode != "report" || cfg.opt.Cycles != 10 || cfg.opt.Interval != time.Second ||
-		cfg.opt.Queries != 1 || cfg.opt.Timeout != time.Second {
+		cfg.opt.Queries != 1 || cfg.opt.Timeout != time.Second || cfg.opt.RediscoveryThreshold != 3 {
 		t.Fatalf("non-TTY default cfg = %+v", cfg)
+	}
+	cfg, help, err = parse("--rediscovery-threshold", "7", "8.8.8.8")
+	if help || err != nil || cfg.opt.RediscoveryThreshold != 7 {
+		t.Fatalf("custom rediscovery threshold parse = %+v help=%v err=%v", cfg, help, err)
+	}
+	for _, value := range []string{"0", "-1", "101"} {
+		if _, _, err := parse("--rediscovery-threshold", value, "8.8.8.8"); err == nil || !errors.Is(err, followit.ErrInvalidArg) {
+			t.Fatalf("rediscovery threshold %s err = %v, want invalid arg", value, err)
+		}
 	}
 	cfg, help, err = parse("-6", "--payload-size", "65527", "::1")
 	if help || err != nil || cfg.opt.IPVersion != followit.IPv6 || cfg.opt.PayloadSize != 65527 {
@@ -740,7 +751,7 @@ func TestHelpAndUsageContent(t *testing.T) {
 	}
 	b.Reset()
 	usageMTR(&b)
-	for _, want := range []string{"-c, --cycles", "--report", "--stream", "--tui", "--interval"} {
+	for _, want := range []string{"-c, --cycles", "--report", "--stream", "--tui", "--interval", "--rediscovery-threshold"} {
 		if !strings.Contains(b.String(), want) {
 			t.Fatalf("mtr usage missing %q", want)
 		}
