@@ -60,9 +60,12 @@ type Config struct {
 	Interval time.Duration
 	Probe    ProbeFunc
 	OnCycle  func(cycle int, rep Report)
-	Sleep    func(ctx context.Context, d time.Duration) error // test hook
-	Now      func() time.Time                                 // test hook
-	Control  <-chan Control                                   // optional pause/resume/reset channel
+	// OnRediscovery is called when a full-range rediscovery scan starts
+	// after a completed cycle lost the destination; it is not a counted cycle.
+	OnRediscovery func()
+	Sleep         func(ctx context.Context, d time.Duration) error // test hook
+	Now           func() time.Time                                 // test hook
+	Control       <-chan Control                                   // optional pause/resume/reset channel
 }
 
 // Runner drives sequential MTR cycles for one target, keeping per-TTL
@@ -451,6 +454,9 @@ func (r *Runner) Run(ctx context.Context) Report {
 			return r.report(ctx.Err())
 		}
 		if oldDest, ok := r.beginRediscovery(); ok {
+			if r.cfg.OnRediscovery != nil {
+				r.cfg.OnRediscovery()
+			}
 			saw := r.runCycle(ctx, false)
 			r.finishRediscovery(ctx, oldDest, saw)
 			if err := ctx.Err(); err != nil {

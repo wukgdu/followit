@@ -42,6 +42,26 @@ func TestWriteMTRStreamPrintsNewCycleOneAfterPathGrowth(t *testing.T) {
 	}
 }
 
+func TestWriteMTRStreamRediscoveringStatus(t *testing.T) {
+	ch := make(chan *followit.MTRSnapshot, 3)
+	ch <- &followit.MTRSnapshot{Cycle: 1, Report: testMTRStreamReport("before")}
+	ch <- &followit.MTRSnapshot{Cycle: 1, Rediscovering: true}
+	ch <- &followit.MTRSnapshot{Cycle: 1, Report: testMTRStreamReport("after")}
+	close(ch)
+	var out bytes.Buffer
+	if err := writeMTRStream(&out, ch, false); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	if !strings.Contains(got, "Rediscovering path after destination loss...") ||
+		!strings.Contains(got, "Target: before") || !strings.Contains(got, "Target: after") {
+		t.Fatalf("rediscovering stream output:\n%s", got)
+	}
+	if n := strings.Count(got, "Target:"); n != 2 {
+		t.Fatalf("reports after rediscovering = %d, want 2:\n%s", n, got)
+	}
+}
+
 func TestWriteMTRStreamDoneOnlyAndErrors(t *testing.T) {
 	ch := make(chan *followit.MTRSnapshot, 1)
 	ch <- &followit.MTRSnapshot{Cycle: 1, Report: testMTRStreamReport("done-only"), Done: true}

@@ -534,8 +534,12 @@ cycle gets no destination response at all from the currently discovered
 destination TTL (for example the route grew and the old destination TTL is now
 an intermediate hop or times out), the next cycle temporarily probes the full
 `FirstHop..MaxHops` range to rediscover the destination; that discovery scan is
-not counted as a normal cycle or added to statistics. If the destination is
-confirmed at a higher TTL, accumulated statistics are reset automatically
+not counted as a normal cycle or added to statistics. When that scan starts,
+`MTRStream`/`MTRMonitor` emit a transient status snapshot with
+`MTRSnapshot.Rediscovering=true` (and `Report == nil`), not counted as a cycle;
+`mtr --stream` prints `Rediscovering path after destination loss...` and the MTR
+TUI shows the same status while retaining the last report. If the destination
+is confirmed at a higher TTL, accumulated statistics are reset automatically
 (cycles restart at 1) before normal capped sampling resumes, preserving equal
 `Sent` across the new path. If the same or a lower TTL is confirmed, existing
 statistics are kept. This adds one full-range scan whenever a whole cycle misses

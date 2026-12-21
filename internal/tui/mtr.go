@@ -40,15 +40,16 @@ type model struct {
 	onResume func()
 	onReset  func()
 
-	report   *followit.MTRReport
-	cycle    int
-	selected int
-	paused   bool
-	done     bool
-	doneErr  error
-	finalErr error
-	width    int
-	height   int
+	report        *followit.MTRReport
+	cycle         int
+	selected      int
+	paused        bool
+	rediscovering bool
+	done          bool
+	doneErr       error
+	finalErr      error
+	width         int
+	height        int
 }
 
 func newModel(target string, rdnsEnabled bool, snaps <-chan *followit.MTRSnapshot) *model {
@@ -176,6 +177,11 @@ func (m *model) handleSnapshot(snap *followit.MTRSnapshot) (tea.Model, tea.Cmd) 
 	if snap == nil {
 		return m, nil
 	}
+	if snap.Rediscovering {
+		m.rediscovering = true
+		return m, waitForSnapshot(m.snaps, m.stop)
+	}
+	m.rediscovering = false
 	if snap.Report != nil {
 		m.report = snap.Report
 	}
@@ -367,6 +373,8 @@ func (m *model) viewString() string {
 	var status []string
 	if m.doneErr != nil {
 		status = []string{"Session ended: " + m.doneErr.Error()}
+	} else if m.rediscovering {
+		status = []string{"Rediscovering path after destination loss..."}
 	} else if m.done {
 		status = []string{"Completed cycles. Press q to quit."}
 	}

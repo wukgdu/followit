@@ -270,6 +270,7 @@ func TestRunnerAutoRediscoverLongerPath(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var snapshots []Report
+	rediscoveries := 0
 	changed := false
 	runner := NewRunner(Config{
 		FirstHop: 1, MaxHops: 5, Queries: 2, Cycles: 0, Interval: time.Millisecond,
@@ -286,6 +287,7 @@ func TestRunnerAutoRediscoverLongerPath(t *testing.T) {
 				cancel()
 			}
 		},
+		OnRediscovery: func() { rediscoveries++ },
 	})
 	final := runner.Run(ctx)
 	if !errors.Is(final.Err, context.Canceled) {
@@ -312,6 +314,9 @@ func TestRunnerAutoRediscoverLongerPath(t *testing.T) {
 	}
 	if final.Cycles != 1 || len(final.Hops) != 4 || final.Hops[3].Hosts[0] != target.String() {
 		t.Fatalf("final report = %+v, want reset cycle 1 with target at TTL 4", final)
+	}
+	if rediscoveries != 1 {
+		t.Fatalf("rediscoveries = %d, want 1", rediscoveries)
 	}
 }
 

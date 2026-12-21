@@ -41,15 +41,18 @@ type MTRReport struct {
 }
 
 // MTRSnapshot is one item from an MTRStream. Reports are independent deep
-// copies. The final snapshot has Done=true and Err set to the termination error
-// (nil on normal completion, ctx.Err() on cancellation, or a fatal receiver
-// read failure).
+// copies. A transient status snapshot with Rediscovering=true (and nil Report)
+// is emitted when a full-range path rediscovery scan starts; it is not a
+// completed cycle. The final snapshot has Done=true and Err set to the
+// termination error (nil on normal completion, ctx.Err() on cancellation, or a
+// fatal receiver read failure).
 type MTRSnapshot struct {
-	Target string
-	Cycle  int
-	Report *MTRReport
-	Done   bool
-	Err    error
+	Target        string
+	Cycle         int
+	Report        *MTRReport
+	Rediscovering bool // true for a transient path-rediscovery status snapshot
+	Done          bool
+	Err           error
 }
 
 func makeMTRProbe(pr prober, sem chan struct{}, addr net.IP, fam engine.Family, nr *nameResolver) mtr.ProbeFunc {
@@ -265,6 +268,13 @@ func (m *MTRMonitor) loop(ctx context.Context, rt *runtime, nr *nameResolver, ad
 	defer rt.close()
 	sem := make(chan struct{}, norm.Parallel)
 	probeFn := makeMTRProbe(rt.pr, sem, addr, fam, nr)
+	lastCycle := 0
+	sendSnapshot := func(snap *MTRSnapshot) {
+		select {
+		case m.snapshots <- snap:
+		case <-ctx.Done():
+		}
+	}
 	runner := mtr.NewRunner(mtr.Config{
 		FirstHop: norm.FirstHop,
 		MaxHops:  norm.MaxHops,
@@ -277,15 +287,23 @@ func (m *MTRMonitor) loop(ctx context.Context, rt *runtime, nr *nameResolver, ad
 			if ctx.Err() != nil {
 				return
 			}
+			lastCycle = cycle
 			snap := &MTRSnapshot{
 				Target: target,
 				Cycle:  cycle,
 				Report: convertMTRReport(rep, target, addr, norm.Protocol, nr),
 			}
-			select {
-			case m.snapshots <- snap:
-			case <-ctx.Done():
+			sendSnapshot(snap)
+		},
+		OnRediscovery: func() {
+			if ctx.Err() != nil {
+				return
 			}
+			sendSnapshot(&MTRSnapshot{
+				Target:        target,
+				Cycle:         lastCycle,
+				Rediscovering: true,
+			})
 		},
 	})
 	finalRep := runner.Run(ctx)

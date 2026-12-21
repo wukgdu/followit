@@ -46,6 +46,11 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- MTR path rediscovery now emits a transient status snapshot
+  (`MTRSnapshot.Rediscovering=true`, `Report=nil`, not counted as a cycle)
+  before the full-range discovery scan starts; `mtr --stream` prints a
+  `Rediscovering path after destination loss...` notice and the MTR TUI shows
+  that status instead of appearing stuck with no output.
 - `trace --stream --rdns` and `TraceStream`/`TraceStreamReliable` streamed
   probes/hops now wait for the responder's bounded PTR lookup before emitting
   events, so event/hop hostnames match the final result instead of always

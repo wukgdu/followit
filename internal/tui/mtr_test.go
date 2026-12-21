@@ -202,17 +202,30 @@ func TestModelDoneErrorsAndStreamClosed(t *testing.T) {
 	if !isQuitCmd(cmd) || !errors.Is(m3.finalErr, boom) {
 		t.Fatalf("error done: quit=%v finalErr=%v", isQuitCmd(cmd), m3.finalErr)
 	}
+	// Rediscovery status snapshots update the TUI status without replacing stats.
+	mr, _, _, _, _ := newTestModel(true)
+	mr.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	mr.Update(snapshotMsg{snap: &followit.MTRSnapshot{Cycle: 1, Report: sampleReport()}})
+	reportBefore := mr.report
+	mr.Update(snapshotMsg{snap: &followit.MTRSnapshot{Rediscovering: true}})
+	if !mr.rediscovering || mr.report != reportBefore || !strings.Contains(mr.viewString(), "Rediscovering path") {
+		t.Fatalf("rediscovering status not shown: rediscovering=%v report=%p view=%q", mr.rediscovering, mr.report, mr.viewString())
+	}
+	mr.Update(snapshotMsg{snap: &followit.MTRSnapshot{Cycle: 1, Report: sampleReport()}})
+	if mr.rediscovering || strings.Contains(mr.viewString(), "Rediscovering path") {
+		t.Fatalf("rediscovering status not cleared: %q", mr.viewString())
+	}
 	// After the session is done, pause/reset controls are disabled because the
 	// monitor control channel is already closed.
 	md, _, _, _, resets := newTestModel(true)
 	md.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	md.Update(snapshotMsg{snap: &followit.MTRSnapshot{Cycle: 2, Report: sampleReport(), Done: true}})
-	reportBefore := md.report
+	doneReportBefore := md.report
 	cycleBefore := md.cycle
 	md.Update(keyMsg('p', 0, "p"))
 	md.Update(keyMsg(tea.KeySpace, 0, " "))
 	md.Update(keyMsg('r', 0, "r"))
-	if md.paused || md.report != reportBefore || md.cycle != cycleBefore || atomic.LoadInt32(resets) != 0 {
+	if md.paused || md.report != doneReportBefore || md.cycle != cycleBefore || atomic.LoadInt32(resets) != 0 {
 		t.Fatalf("done model accepted pause/reset: paused=%v report=%p cycle=%d resets=%d",
 			md.paused, md.report, md.cycle, atomic.LoadInt32(resets))
 	}

@@ -1024,6 +1024,14 @@ func writeMTRStream(stdout io.Writer, ch <-chan *followit.MTRSnapshot, showMPLS 
 		if snap == nil {
 			continue
 		}
+		if snap.Rediscovering {
+			if printedAny {
+				fmt.Fprintln(stdout)
+			}
+			fmt.Fprintln(stdout, "Rediscovering path after destination loss...")
+			printedAny = true
+			continue
+		}
 		if snap.Report != nil && snap.Cycle > 0 {
 			// Non-Done snapshots are independent completed cycles; do not compare
 			// their cycle number with previous ones because a path-length

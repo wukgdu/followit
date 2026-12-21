@@ -117,7 +117,11 @@
   Sent/Recv/Loss%/Last/Avg/Best/Worst/StDev 与多响应者。**路径变化自动处理**：
   路径变短时若更低 TTL 到达目标会自动收缩；若当前目标 TTL 在整个 cycle 中完全
   没有 destination 响应，下一轮会临时探测完整 `FirstHop..MaxHops` 重新发现
-  （该临时发现扫描不计入正常 cycle 或统计）。确认目标移到更高 TTL（路径变长）
+  （该临时发现扫描不计入正常 cycle 或统计）；扫描开始时 `MTRStream`/`MTRMonitor`
+  会发送一个 `MTRSnapshot.Rediscovering=true` 的临时状态快照（`Report == nil`，
+  不计为 cycle），`mtr --stream` 输出
+  `Rediscovering path after destination loss...`，MTR TUI 保留上一轮表格并显示
+  相同状态。确认目标移到更高 TTL（路径变长）
   时自动重置统计并从 cycle 1 重新开始，保持新路径各跳 `Sent` 一致；确认仍在
   原/更低 TTL 时保留现有统计。一个整轮目标失联会触发一次全范围扫描（包括暂时
   丢包）；`r` / `MTRMonitor.Reset` 仍可手动清空统计与路径状态。
