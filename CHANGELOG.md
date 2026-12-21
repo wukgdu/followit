@@ -10,9 +10,11 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 - Configurable MTR path-rediscovery threshold:
   `MTROptions.RediscoveryThreshold` / `mtr --rediscovery-threshold` (default
-  `3`, range `1..100`). A full-range rediscovery scan now waits for that many
-  consecutive completed cycles without a destination response instead of
-  triggering on a single transient loss; the counter resets after a
+  `3`, range `1..100`), with exported constants
+  `followit.DefaultRediscoveryThreshold` and
+  `followit.MaxRediscoveryThreshold`. A full-range rediscovery scan now waits
+  for that many consecutive completed cycles without a destination response
+  instead of triggering on a single transient loss; the counter resets after a
   destination response, after a rediscovery scan, and on manual reset.
 
 ### Changed
