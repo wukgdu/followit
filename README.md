@@ -254,6 +254,10 @@ stream (`TraceStream`/`TraceStreamReliable` or `trace --stream`), each completed
 probe/hop waits for the responder's bounded PTR lookup before its
 `EventProbe`/`EventHop` is emitted, so streamed hostnames match the final
 result; non-stream `Trace` still fills hostnames asynchronously at the end.
+In concurrent mode probe slots are released before this wait, but with
+`--sequential --rdns --stream` the wait runs inline before the next TTL probe is
+scheduled, so each new responder PTR lookup can delay the next hop by up to the
+resolver timeout (2s; failed lookups wait for the negative-cache timeout).
 
 `trace --tui` is the interactive counterpart (and the default for a single
 target on a TTY): it requires one target and a TTY, cannot be combined with
