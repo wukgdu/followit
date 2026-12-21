@@ -4,6 +4,42 @@ All notable changes to followit are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `FirstHop > MaxHops` is now rejected with `ErrInvalidArg` (and CLI exit
+  code 2) instead of being silently clamped to `MaxHops`.
+- MTR path rediscovery now emits a transient status snapshot
+  (`MTRSnapshot.Rediscovering=true`, `Report=nil`, not counted as a cycle)
+  before the full-range discovery scan starts; `mtr --stream` prints a
+  `Rediscovering path after destination loss...` notice and the MTR TUI shows
+  that status instead of appearing stuck with no output.
+- `trace --stream --rdns` and `TraceStream`/`TraceStreamReliable` streamed
+  probes/hops now wait for the responder's bounded PTR lookup before emitting
+  events, so event/hop hostnames match the final result instead of always
+  appearing empty on the first lookup; non-stream `Trace` still fills names
+  asynchronously at the end.
+- MPLS extension checksum validation now covers only the extension header and
+  its length-delimited objects, ignoring any trailing padding bytes after the
+  extension structure.
+- `mtr --stream` no longer drops a cycle report when automatic path-length
+  rediscovery resets the cycle counter to 1: non-Done cycle snapshots are
+  always printed, and only the final Done snapshot is suppressed when it
+  duplicates the last cycle.
+- MTR TUI pause/reset keys are now ignored after the session has completed
+  (and the title shows `done` rather than `paused`), avoiding a reset UI stuck
+  at "Waiting for first cycle..." because the monitor's control channel is
+  already closed.
+- Queries and payload sizes are now bounded: `Queries` must be ≤ 100 and
+  `PayloadSize` must be in 8..65507 in both library option normalization and
+  CLI parsing, preventing excessive goroutine/buffer allocation (for example
+  `trace -m 255 -q 100000`).
+- IPv4 quoted packets in ICMP errors now reject non-first fragments (nonzero
+  fragment offset), preventing fragment payload bytes from being parsed as a
+  TCP/UDP/ICMP transport header and mismatched to a pending probe; first
+  fragments with MF set remain accepted.
+
 ## [0.5.0] - 2026-12-20
 
 ### Added
@@ -46,37 +82,6 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- `FirstHop > MaxHops` is now rejected with `ErrInvalidArg` (and CLI exit
-  code 2) instead of being silently clamped to `MaxHops`.
-- MTR path rediscovery now emits a transient status snapshot
-  (`MTRSnapshot.Rediscovering=true`, `Report=nil`, not counted as a cycle)
-  before the full-range discovery scan starts; `mtr --stream` prints a
-  `Rediscovering path after destination loss...` notice and the MTR TUI shows
-  that status instead of appearing stuck with no output.
-- `trace --stream --rdns` and `TraceStream`/`TraceStreamReliable` streamed
-  probes/hops now wait for the responder's bounded PTR lookup before emitting
-  events, so event/hop hostnames match the final result instead of always
-  appearing empty on the first lookup; non-stream `Trace` still fills names
-  asynchronously at the end.
-- MPLS extension checksum validation now covers only the extension header and
-  its length-delimited objects, ignoring any trailing padding bytes after the
-  extension structure.
-- `mtr --stream` no longer drops a cycle report when automatic path-length
-  rediscovery resets the cycle counter to 1: non-Done cycle snapshots are
-  always printed, and only the final Done snapshot is suppressed when it
-  duplicates the last cycle.
-- MTR TUI pause/reset keys are now ignored after the session has completed
-  (and the title shows `done` rather than `paused`), avoiding a reset UI stuck
-  at "Waiting for first cycle..." because the monitor's control channel is
-  already closed.
-- Queries and payload sizes are now bounded: `Queries` must be ≤ 100 and
-  `PayloadSize` must be in 8..65507 in both library option normalization and
-  CLI parsing, preventing excessive goroutine/buffer allocation (for example
-  `trace -m 255 -q 100000`).
-- IPv4 quoted packets in ICMP errors now reject non-first fragments (nonzero
-  fragment offset), preventing fragment payload bytes from being parsed as a
-  TCP/UDP/ICMP transport header and mismatched to a pending probe; first
-  fragments with MF set remain accepted.
 - MPLS extension parsing now caps label stacks at 32 entries and runs only
   after an ICMP error matches a pending probe, so unrelated ICMP traffic on the
   raw socket cannot trigger unbounded label allocation.
