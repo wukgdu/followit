@@ -320,7 +320,7 @@ make goreleaser         # 使用 GoReleaser 发布，产物在 dist/
   可用 `GORELEASER=/path/to/goreleaser` 指定路径。本地想让 Release 正文使用
   `CHANGELOG.md` 对应版本内容：
   ```bash
-  ./scripts/release-notes.sh v0.5.1 /tmp/followit-release-notes.md
+  ./scripts/release-notes.sh v0.5.2 /tmp/followit-release-notes.md
   make goreleaser GORELEASER_FLAGS="--release-notes=/tmp/followit-release-notes.md"
   ```
 - CI 只在 push 到 `main` 和 pull_request 时运行测试；推送 `v*` tag 触发独立的
@@ -330,14 +330,14 @@ make goreleaser         # 使用 GoReleaser 发布，产物在 dist/
   ```bash
   git push origin main
   # 等待该提交的 CI workflow 全部成功
-  git tag -a v0.5.1 -m "followit v0.5.1"
-  git push origin v0.5.1
+  git tag -a v0.5.2 -m "followit v0.5.2"
+  git push origin v0.5.2
   ```
   发布 job 在 `ubuntu-latest` 上用 GoReleaser v2 执行 `release --clean`，使用
   `go.mod` 中的 Go 版本、`fetch-depth: 0`、`contents: write` 权限和内置
   `GITHUB_TOKEN`，发布归档与 `checksums.txt` 到 GitHub Release。发布前运行
   `scripts/release-notes.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/followit-release-notes.md"`
-  从 `CHANGELOG.md` 提取对应版本段落（如 `## [0.5.1]`），通过
+  从 `CHANGELOG.md` 提取对应版本段落（如 `## [0.5.2]`），通过
   `--release-notes` 作为 GitHub Release 正文，替代 GoReleaser 默认的 git commit
   changelog；找不到对应版本或内容为空会让 release job 失败。
 

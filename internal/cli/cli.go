@@ -21,7 +21,7 @@ import (
 )
 
 // Version is the CLI version reported by "followit version".
-var Version = "0.5.1"
+var Version = "0.5.2"
 
 // Run executes the CLI with the given arguments and streams and returns the
 // process exit code (0 success, 1 engine/target/runtime error, 2 usage error).
