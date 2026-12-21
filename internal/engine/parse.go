@@ -11,7 +11,7 @@ var (
 	errQuotedShort      = errors.New("quoted packet too short")
 	errQuotedVersion    = errors.New("unsupported quoted IP version")
 	errQuotedHeader     = errors.New("malformed quoted IP header")
-	errQuotedFragment   = errors.New("quoted IPv6 packet is a non-first fragment")
+	errQuotedFragment   = errors.New("quoted packet is a non-first fragment")
 	errQuotedTransport  = errors.New("quoted transport header too short")
 	errQuotedExtensions = errors.New("too many quoted IPv6 extension headers")
 )
@@ -56,6 +56,9 @@ func extractQuotedIPv4(b []byte) (*Quoted, error) {
 	ihl := int(b[0]&0x0f) << 2
 	if ihl < 20 || len(b) < ihl+8 {
 		return nil, errQuotedShort
+	}
+	if binary.BigEndian.Uint16(b[6:8])&0x1fff != 0 {
+		return nil, errQuotedFragment
 	}
 	q := &Quoted{
 		Family:   4,

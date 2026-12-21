@@ -97,6 +97,29 @@ func TestExtractQuotedIPv4(t *testing.T) {
 	}
 }
 
+func TestExtractQuotedIPv4Fragment(t *testing.T) {
+	// A first fragment (MF set, offset 0) still has the transport header and
+	// must be accepted.
+	first := buildIPv4Quoted(17, [4]byte{1, 2, 3, 4}, udpTransport(1234, 33434), 0)
+	first[6] = 0x20 // MF
+	q, err := ExtractQuoted(first)
+	if err != nil || q.Protocol != 17 || q.SrcPort != 1234 || q.DstPort != 33434 {
+		t.Fatalf("first IPv4 fragment rejected or misparsed: q=%+v err=%v", q, err)
+	}
+
+	// Non-first fragments do not contain a valid transport header and must be
+	// rejected instead of being matched as a probe.
+	nonFirst := buildIPv4Quoted(17, [4]byte{1, 2, 3, 4}, udpTransport(1234, 33434), 0)
+	binary.BigEndian.PutUint16(nonFirst[6:8], 1) // fragment offset 1 (8 bytes)
+	if q, err := ExtractQuoted(nonFirst); err == nil {
+		t.Fatalf("non-first IPv4 fragment accepted: %+v", q)
+	}
+	binary.BigEndian.PutUint16(nonFirst[6:8], 0x2001) // MF + offset 1
+	if q, err := ExtractQuoted(nonFirst); err == nil {
+		t.Fatalf("non-first MF IPv4 fragment accepted: %+v", q)
+	}
+}
+
 func TestExtractQuotedIPv6(t *testing.T) {
 	var src, dst [16]byte
 	src[15] = 1

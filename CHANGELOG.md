@@ -46,6 +46,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- IPv4 quoted packets in ICMP errors now reject non-first fragments (nonzero
+  fragment offset), preventing fragment payload bytes from being parsed as a
+  TCP/UDP/ICMP transport header and mismatched to a pending probe; first
+  fragments with MF set remain accepted.
 - MPLS extension parsing now caps label stacks at 32 entries and runs only
   after an ICMP error matches a pending probe, so unrelated ICMP traffic on the
   raw socket cannot trigger unbounded label allocation.
