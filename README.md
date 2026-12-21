@@ -257,7 +257,9 @@ result; non-stream `Trace` still fills hostnames asynchronously at the end.
 In concurrent mode probe slots are released before this wait, but with
 `--sequential --rdns --stream` the wait runs inline before the next TTL probe is
 scheduled, so each new responder PTR lookup can delay the next hop by up to the
-resolver timeout (2s; failed lookups wait for the negative-cache timeout).
+resolver timeout (2s). Failed lookups wait until the resolver returns or that
+timeout expires; the negative result is then cached (30s) so later probes to
+the same responder do not wait again.
 
 `trace --tui` is the interactive counterpart (and the default for a single
 target on a TTY): it requires one target and a TTY, cannot be combined with
