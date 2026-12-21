@@ -22,7 +22,7 @@ func TestRunMetaCommands(t *testing.T) {
 		wantStderr []string
 	}{
 		{"no args", nil, 2, nil, []string{"Usage:"}},
-		{"version", []string{"version"}, 0, []string{"followit 0.5.0"}, nil},
+		{"version", []string{"version"}, 0, []string{"followit 0.5.1"}, nil},
 		{"version help", []string{"version", "-h"}, 0, []string{"Usage: followit version"}, nil},
 		{"version alias help", []string{"version", "--help"}, 0, []string{"Usage: followit version"}, nil},
 		{"version extra", []string{"version", "x"}, 2, nil, []string{"takes no arguments"}},
