@@ -148,7 +148,12 @@ channel 满时可能丢弃；`TraceStreamReliable` 阻塞发送直到被消费�
 正常运行时不会丢（`trace --stream` 使用，调用方需持续读取直到 channel 关闭）。
 完整示例见 `examples/stream/main.go`。
 
-**多实例并发说明**：每次 `Trace`/`MTR` 调用都有独立 engine、UDP 端口分配器和
+- ICMP 差错匹配熵：Time Exceeded / Destination Unreachable 只引用原包 IP 头和
+  传输层前 8 字节，因此 ICMP 探测的差错匹配只能依赖引用的 16-bit 随机 Echo ID
+  和顺序 sequence，不能校验 payload 里的 32-bit key/token。离线攻击者猜中 ID
+  和 seq 后可注入虚假 hop，属于经典 traceroute 同级边界，不能当作认证机制；
+  UDP/TCP 依赖引用五元组（源端口由内核分配）匹配。
+- 多实例并发说明：每次 `Trace`/`MTR` 调用都有独立 engine、UDP 端口分配器和
 raw ICMP 接收器，没有跨进程共享端口池/协调器。同进程并发调用或多个
 followit 进程可同时运行，通过随机 ICMP ID/key/token、UDP 本地源端口 +
 四元组匹配，以及 TCP 由内核通过 `bind(port=0)` + `getsockname` 分配的源端口

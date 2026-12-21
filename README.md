@@ -594,6 +594,14 @@ are matched through protocol-specific indexes rather than linear scans:
   Exceeded/Unreachable. Released source ports are quarantined per engine
   before reuse.
 
+- **UDP/TCP/ICMP error matching**: as described above, UDP and TCP match the
+  quoted 5-tuple (with kernel-assigned source ports), while ICMP error matching
+  can only use the quoted 16-bit Echo ID and 16-bit sequence number from the
+  first 8 transport bytes (the 32-bit payload key/token is not quoted by ICMP
+  errors). An off-path attacker who guesses the random 16-bit ID and the
+  sequential sequence number can inject a false hop error, as with classic
+  traceroute; this matching is not an authentication boundary.
+
 Quoted packet parsing handles IPv4 variable IHL and IPv6 base headers with
 Hop-by-Hop, Routing, Fragment (first fragment), AH and Destination Options
 extension headers. Malformed/truncated packets are ignored and fuzzed.
