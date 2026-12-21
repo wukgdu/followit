@@ -46,6 +46,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Queries and payload sizes are now bounded: `Queries` must be ≤ 100 and
+  `PayloadSize` must be in 8..65507 in both library option normalization and
+  CLI parsing, preventing excessive goroutine/buffer allocation (for example
+  `trace -m 255 -q 100000`).
 - IPv4 quoted packets in ICMP errors now reject non-first fragments (nonzero
   fragment offset), preventing fragment payload bytes from being parsed as a
   TCP/UDP/ICMP transport header and mismatched to a pending probe; first

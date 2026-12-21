@@ -90,6 +90,9 @@ func TestNormalizeMTROptionsDefaults(t *testing.T) {
 	if opt.Protocol != ProtocolICMP || opt.IPVersion != IPAny {
 		t.Fatalf("MTR protocol defaults = %+v", opt.Options)
 	}
+	if max, err := normalizeTraceOptions(Options{Queries: 100, PayloadSize: 65507}); err != nil || max.Queries != 100 || max.PayloadSize != 65507 {
+		t.Fatalf("maximum queries/payload rejected: %+v, %v", max, err)
+	}
 	exp, err := normalizeMTROptions(MTROptions{Options: Options{PayloadSize: 8}, Cycles: 4, Interval: 50 * time.Millisecond})
 	if err != nil || exp.Cycles != 4 || exp.Interval != 50*time.Millisecond {
 		t.Fatalf("MTR explicit = %+v, %v", exp, err)
@@ -110,10 +113,12 @@ func TestNormalizeOptionErrors(t *testing.T) {
 		{MaxHops: -1},
 		{MaxHops: 256},
 		{Queries: -1},
+		{Queries: 101},
 		{Timeout: -time.Second},
 		{Parallel: -1},
 		{PayloadSize: -1},
 		{PayloadSize: 7},
+		{PayloadSize: 65508},
 		{Port: -1},
 		{Port: 70000},
 		{Source: "not-an-ip"},

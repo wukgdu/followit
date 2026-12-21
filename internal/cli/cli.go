@@ -125,7 +125,7 @@ func traceMTRCommonUsage() string {
   -6, --ipv6               force IPv6 (mutually exclusive with -4/--ipv4)
   -m, --max-hops int       maximum TTL/hop limit (default 30)
   -f, --first-hop int      first TTL (default 1)
-  -q, --queries int        probes per hop (trace default 3, mtr default 1)
+  -q, --queries int        probes per hop (trace default 3, mtr default 1; max 100)
   -w, --timeout duration   per-probe timeout (trace default 3s, mtr default 1s)
   -P, --port int           destination port for UDP/TCP (default UDP 33434, TCP 80)
       --parallel int       global maximum in-flight probes (default 32)
@@ -133,7 +133,7 @@ func traceMTRCommonUsage() string {
       --rdns               enable reverse DNS lookup (default off; no DNS when off)
       --show-mpls          show MPLS label stacks from ICMP extensions (default off)
       --source string      optional local source IP literal
-      --payload-size int   payload bytes for ICMP/UDP (default 56, minimum 8)
+      --payload-size int   payload bytes for ICMP/UDP (default 56, range 8..65507)
   -h, --help               show this help
 `
 }
@@ -148,7 +148,7 @@ func pingFlagsUsage() string {
   -4, --ipv4                force IPv4
   -6, --ipv6                force IPv6 (mutually exclusive with -4/--ipv4)
       --source string       optional local source IP literal
-      --payload-size int    ICMP Echo data bytes (default 56, minimum 8)
+      --payload-size int    ICMP Echo data bytes (default 56, range 8..65507)
       --sequential          wait for each reply/timeout before sending the next request
   -h, --help                show this help
 `
@@ -302,6 +302,9 @@ func buildCommonOptions(cf *commonFlags) (followit.Options, error) {
 	if cf.queries < 1 {
 		return followit.Options{}, fmt.Errorf("%w: queries must be at least 1", followit.ErrInvalidArg)
 	}
+	if cf.queries > 100 {
+		return followit.Options{}, fmt.Errorf("%w: queries must be between 1 and 100", followit.ErrInvalidArg)
+	}
 	if cf.timeout <= 0 {
 		return followit.Options{}, fmt.Errorf("%w: timeout must be greater than 0", followit.ErrInvalidArg)
 	}
@@ -310,6 +313,9 @@ func buildCommonOptions(cf *commonFlags) (followit.Options, error) {
 	}
 	if cf.payloadSize < 8 {
 		return followit.Options{}, fmt.Errorf("%w: payload size must be at least 8 bytes", followit.ErrInvalidArg)
+	}
+	if cf.payloadSize > 65507 {
+		return followit.Options{}, fmt.Errorf("%w: payload size must not exceed 65507 bytes", followit.ErrInvalidArg)
 	}
 	ipv := followit.IPAny
 	if cf.ipv4 {
@@ -697,6 +703,9 @@ func parsePingArgs(args []string) (pingConfig, bool, error) {
 	}
 	if payloadSize < 8 {
 		return cfg, false, fmt.Errorf("%w: payload size must be at least 8 bytes", followit.ErrInvalidArg)
+	}
+	if payloadSize > 65507 {
+		return cfg, false, fmt.Errorf("%w: payload size must not exceed 65507 bytes", followit.ErrInvalidArg)
 	}
 	ipv := followit.IPAny
 	if ipv4 {

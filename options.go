@@ -86,12 +86,12 @@ type Options struct {
 	IPVersion   IPVersion     // default IPAny (prefers IPv4)
 	FirstHop    int           // default 1
 	MaxHops     int           // default 30
-	Queries     int           // per-hop probes: Trace default 3, MTR default 1
+	Queries     int           // per-hop probes: Trace default 3, MTR default 1 (maximum 100)
 	Timeout     time.Duration // per-probe timeout: Trace default 3s, MTR default 1s
 	Parallel    int           // global in-flight probe limit, default 32
 	Sequential  bool          // false: concurrent multi-TTL probing; true: hop-by-hop
 	Port        int           // UDP default 33434; TCP default 80; ignored for ICMP
-	PayloadSize int           // probe payload bytes, default 56 (minimum 8)
+	PayloadSize int           // probe payload bytes, default 56 (range 8..65507)
 	ResolveRDNS bool          // optional reverse DNS; default false (no queries)
 	Source      string        // optional local source IP literal
 }
@@ -102,6 +102,11 @@ type MTROptions struct {
 	Cycles   int           // 0 = run until ctx is canceled; default 0
 	Interval time.Duration // wait between cycles, default 1s
 }
+
+const (
+	maxQueries     = 100
+	maxPayloadSize = 65507
+)
 
 func normalizeOptions(opt Options, forMTR bool) (Options, error) {
 	switch opt.Protocol {
@@ -139,6 +144,9 @@ func normalizeOptions(opt Options, forMTR bool) (Options, error) {
 			opt.Queries = 3
 		}
 	}
+	if opt.Queries > maxQueries {
+		return opt, fmt.Errorf("%w: queries must be between 1 and %d", ErrInvalidArg, maxQueries)
+	}
 	if opt.Timeout < 0 {
 		return opt, fmt.Errorf("%w: timeout must not be negative", ErrInvalidArg)
 	}
@@ -162,6 +170,8 @@ func normalizeOptions(opt Options, forMTR bool) (Options, error) {
 		opt.PayloadSize = 56
 	} else if opt.PayloadSize < 8 {
 		return opt, fmt.Errorf("%w: payload size must be at least 8 bytes", ErrInvalidArg)
+	} else if opt.PayloadSize > maxPayloadSize {
+		return opt, fmt.Errorf("%w: payload size must not exceed %d bytes", ErrInvalidArg, maxPayloadSize)
 	}
 	if opt.Port < 0 || opt.Port > 65535 {
 		return opt, fmt.Errorf("%w: port must be between 1 and 65535", ErrInvalidArg)
