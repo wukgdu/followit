@@ -176,6 +176,29 @@ func TestExtensionChecksumFixedVectors(t *testing.T) {
 	}
 }
 
+func TestExtractMPLSChecksumIgnoresTrailingPadding(t *testing.T) {
+	valid := []byte{
+		0x20, 0x00, 0xc5, 0x88,
+		0x00, 0x08, 0x01, 0x01,
+		0x18, 0x6d, 0x01, 0x01,
+	}
+	for _, padding := range [][]byte{
+		{0, 0, 0, 0},
+		{0xde, 0xad, 0xbe, 0xef},
+		{1, 2, 3},
+	} {
+		ext := append(append([]byte(nil), valid...), padding...)
+		got := parseMPLSExtension(ext)
+		if len(got) != 1 || got[0] != (MPLSStackEntry{Label: 100048, TC: 0, S: true, TTL: 1}) {
+			t.Fatalf("padding %x: labels = %+v", padding, got)
+		}
+		raw := testRawICMPWithExtension(FamilyV4, 11, 0, 32, 128, ext)
+		if got := ExtractMPLS(raw, FamilyV4); len(got) != 1 || got[0].Label != 100048 {
+			t.Fatalf("padding %x: ExtractMPLS = %+v", padding, got)
+		}
+	}
+}
+
 func TestExtractMPLSLabelCap(t *testing.T) {
 	var lses [][]byte
 	for i := 0; i < maxMPLSLabels+20; i++ {

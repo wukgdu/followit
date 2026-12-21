@@ -46,6 +46,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- MPLS extension checksum validation now covers only the extension header and
+  its length-delimited objects, ignoring any trailing padding bytes after the
+  extension structure.
 - `mtr --stream` no longer drops a cycle report when automatic path-length
   rediscovery resets the cycle counter to 1: non-Done cycle snapshots are
   always printed, and only the final Done snapshot is suppressed when it

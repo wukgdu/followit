@@ -62,42 +62,61 @@ func parseMPLSExtension(ext []byte) []MPLSStackEntry {
 	if ext[0]>>4 != 2 || ext[0]&0x0f != 0 || ext[1] != 0 {
 		return nil
 	}
-	if !extensionChecksumValid(ext) {
-		return nil
+	type object struct {
+		classNum byte
+		cType    byte
+		payload  []byte
 	}
-	var labels []MPLSStackEntry
-	for off := 4; off+4 <= len(ext); {
+	var objects []object
+	off := 4
+	for off+4 <= len(ext) {
 		objLen := int(binary.BigEndian.Uint16(ext[off : off+2]))
-		classNum := ext[off+2]
-		cType := ext[off+3]
 		if objLen < 4 || objLen%4 != 0 || off+objLen > len(ext) {
-			break
+			break // malformed object or trailing padding: stop extension boundary here
 		}
-		if classNum == 1 && cType == 1 { // MPLS Label Stack Object
-			payload := ext[off+4 : off+objLen]
-			if len(payload) == 0 || len(payload)%4 != 0 {
-				return nil
-			}
-			for i := 0; i+4 <= len(payload); i += 4 {
-				v := binary.BigEndian.Uint32(payload[i : i+4])
-				entry := MPLSStackEntry{
-					Label: v >> 12,
-					TC:    uint8((v >> 9) & 0x7),
-					S:     (v>>8)&0x1 != 0,
-					TTL:   uint8(v),
-				}
-				labels = append(labels, entry)
-				if entry.S || len(labels) >= maxMPLSLabels {
-					return labels
-				}
-			}
-			// RFC 4950 defines a single MPLS Label Stack Object per message;
-			// ignore any additional MPLS objects after the first valid one.
-			return labels
-		}
+		objects = append(objects, object{
+			classNum: ext[off+2],
+			cType:    ext[off+3],
+			payload:  ext[off+4 : off+objLen],
+		})
 		off += objLen
 	}
-	return labels
+	if len(objects) == 0 {
+		return nil
+	}
+	// RFC 4884 checksum covers the extension header and its objects, not any
+	// trailing padding bytes that may follow the extension structure.
+	if !extensionChecksumValid(ext[:off]) {
+		return nil
+	}
+
+	var labels []MPLSStackEntry
+	for _, obj := range objects {
+		if obj.classNum != 1 || obj.cType != 1 { // MPLS Label Stack Object
+			continue
+		}
+		payload := obj.payload
+		if len(payload) == 0 || len(payload)%4 != 0 {
+			return nil
+		}
+		for i := 0; i+4 <= len(payload); i += 4 {
+			v := binary.BigEndian.Uint32(payload[i : i+4])
+			entry := MPLSStackEntry{
+				Label: v >> 12,
+				TC:    uint8((v >> 9) & 0x7),
+				S:     (v>>8)&0x1 != 0,
+				TTL:   uint8(v),
+			}
+			labels = append(labels, entry)
+			if entry.S || len(labels) >= maxMPLSLabels {
+				return labels
+			}
+		}
+		// RFC 4950 defines a single MPLS Label Stack Object per message;
+		// ignore any additional MPLS objects after the first valid one.
+		return labels
+	}
+	return nil
 }
 
 func extensionChecksumValid(ext []byte) bool {
