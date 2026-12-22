@@ -24,7 +24,7 @@ func TestTraceModelUpdatesProbesOutOfOrderAndHostnameToggle(t *testing.T) {
 	m := newTraceModel("example.com", opt, events)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	initial := m.viewString()
-	if !strings.Contains(initial, "> 1  …  …  …") || strings.Contains(initial, "\n  2  ") {
+	if !strings.Contains(initial, "> 1  ...  ...  ...") || strings.Contains(initial, "\n  2  ") {
 		t.Fatalf("initial trace view should only show the first pending row:\n%s", initial)
 	}
 
@@ -43,10 +43,10 @@ func TestTraceModelUpdatesProbesOutOfOrderAndHostnameToggle(t *testing.T) {
 		Probe:  probe,
 	}})
 	view := m.viewString()
-	if !strings.Contains(view, "> 1  …  …  …") || !strings.Contains(view, "\n  2  …  …  …") {
+	if !strings.Contains(view, "> 1  ...  ...  ...") || !strings.Contains(view, "\n  2  ...  ...  ...") {
 		t.Fatalf("TTL 1/2 pending rows wrong:\n%s", view)
 	}
-	if !strings.Contains(view, "  3  …  r3.example (192.0.2.3)  3.000 ms  …") {
+	if !strings.Contains(view, "  3  ...  r3.example (192.0.2.3)  3.000 ms  ...") {
 		t.Fatalf("early TTL 3 probe not placed in its query cell:\n%s", view)
 	}
 	if strings.Contains(view, "\n  4  ") {
@@ -59,7 +59,7 @@ func TestTraceModelUpdatesProbesOutOfOrderAndHostnameToggle(t *testing.T) {
 	// n toggles hostnames to IPs in rows and detail.
 	m.Update(keyMsg('n', 0, "n"))
 	view = m.viewString()
-	if !strings.Contains(view, "  3  …  192.0.2.3  3.000 ms  …") || strings.Contains(view, "r3.example") {
+	if !strings.Contains(view, "  3  ...  192.0.2.3  3.000 ms  ...") || strings.Contains(view, "r3.example") {
 		t.Fatalf("IP view wrong:\n%s", view)
 	}
 
@@ -69,7 +69,7 @@ func TestTraceModelUpdatesProbesOutOfOrderAndHostnameToggle(t *testing.T) {
 		t.Fatalf("selected = %d, want 2", m.selected)
 	}
 	view = m.viewString()
-	if !strings.Contains(view, "> 3  …  192.0.2.3  3.000 ms  …") ||
+	if !strings.Contains(view, "> 3  ...  192.0.2.3  3.000 ms  ...") ||
 		!strings.Contains(view, "TTL 3 probes: #1 waiting, #2 192.0.2.3 3.000 ms, #3 waiting") {
 		t.Fatalf("TTL 3 selected view wrong:\n%s", view)
 	}
@@ -123,7 +123,7 @@ func TestTraceModelReconcileSkippedCompletionAndQuit(t *testing.T) {
 		Query:  0,
 		Probe:  &followit.Probe{Status: followit.StatusTimeout},
 	}})
-	if view := m.viewString(); !strings.Contains(view, "\n  5  *  …") {
+	if view := m.viewString(); !strings.Contains(view, "\n  5  *  ...") {
 		t.Fatalf("early TTL 5 row missing:\n%s", view)
 	}
 	result := &followit.TraceResult{
@@ -241,7 +241,7 @@ func TestTraceTableViewportFollowsSelection(t *testing.T) {
 		!strings.Contains(view, "TTL 1 probes: #1 waiting, #2 waiting, #3 waiting") {
 		t.Fatalf("initial trace viewport missing fixed/selected content:\n%s", view)
 	}
-	if !strings.Contains(view, "\n  6  …  …  …") || strings.Contains(view, "\n  7  …  …  …") {
+	if !strings.Contains(view, "\n  6  ...  ...  ...") || strings.Contains(view, "\n  7  ...  ...  ...") {
 		t.Fatalf("initial trace viewport rows wrong:\n%s", view)
 	}
 
@@ -252,12 +252,12 @@ func TestTraceTableViewportFollowsSelection(t *testing.T) {
 	if m.selected != 15 {
 		t.Fatalf("selected = %d, want 15", m.selected)
 	}
-	if !strings.Contains(view, ">16  …  …  …") ||
-		!strings.Contains(view, "\n 13  …  …  …") ||
-		!strings.Contains(view, "\n 18  …  …  …") {
+	if !strings.Contains(view, ">16  ...  ...  ...") ||
+		!strings.Contains(view, "\n 13  ...  ...  ...") ||
+		!strings.Contains(view, "\n 18  ...  ...  ...") {
 		t.Fatalf("TTL 16 trace viewport missing selected/context rows:\n%s", view)
 	}
-	if strings.Contains(view, "\n 12  …  …  …") || strings.Contains(view, "\n 19  …  …  …") {
+	if strings.Contains(view, "\n 12  ...  ...  ...") || strings.Contains(view, "\n 19  ...  ...  ...") {
 		t.Fatalf("TTL 16 trace viewport includes out-of-window rows:\n%s", view)
 	}
 	if !strings.Contains(view, "TTL 16 probes: #1 waiting, #2 waiting, #3 waiting") ||

@@ -4,6 +4,15 @@ All notable changes to followit are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `trace --tui` now uses an ASCII `...` pending-cell marker instead of the
+  Unicode ellipsis. On Windows cmd/conhost the ellipsis has ambiguous display
+  width, which could leave stale `…` cells visible after probes completed or
+  timed out until the final view was reprinted on exit.
+
 ## [0.5.2] - 2026-12-21
 
 ### Added

@@ -281,7 +281,7 @@ target on a TTY): it requires one target and a TTY, cannot be combined with
 name and resolved IP (`followit trace  target (ip) ...`). The table starts with
 the first TTL row and grows as higher TTL probes finish; each `EventProbe` fills its
 TTL/query cell as soon as it arrives, so high-TTL probes can appear immediately
-without waiting for lower TTLs. Pending cells show `…`, timeouts `*`, and errors `!E`. Once a probe
+without waiting for lower TTLs. Pending cells show `...`, timeouts `*`, and errors `!E`. Once a probe
 reaches the destination, rows above the destination TTL are removed so the
 table shrinks to the discovered path length. Keys are `↑`/`↓` or `j`/`k` to
 select a TTL, `n` to toggle hostname/IP when `--rdns` is enabled, and
@@ -400,7 +400,7 @@ move through hops.
 `trace --tui` uses the same navigation keys (`↑`/`↓`/`j`/`k`, `n`, `m`,
 `q`/`Ctrl+C`) over TTL rows; `m` toggles MPLS label display in the selected-hop
 detail (starting from `--show-mpls`). It has no pause/reset controls because a
-trace is one-shot. Pending probes show `…`, timeouts `*`, errors `!E`, and rows appear
+trace is one-shot. Pending probes show `...`, timeouts `*`, errors `!E`, and rows appear
 as TTLs are discovered and are removed above the destination; selected-hop
 probe details appear below the table and the viewport follows the selected hop
 so taller outputs can be scrolled with `↑`/`↓`/`j`/`k`. It stays open after

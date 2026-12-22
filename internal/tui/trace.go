@@ -346,6 +346,11 @@ func traceProbeRTT(d time.Duration) string {
 	return fmt.Sprintf("%.3f ms", float64(d)/float64(time.Millisecond))
 }
 
+// Use ASCII for the pending placeholder: the Unicode ellipsis has ambiguous
+// display width on some Windows cmd/conhost configurations, which can leave
+// stale glyphs in Bubble Tea's incremental rendering when a cell changes.
+const tracePendingMarker = "..."
+
 func renderTraceHopRow(row traceHopRow, selected, showHostnames bool) string {
 	ttl := fmt.Sprintf("%3d", row.ttl)
 	if selected {
@@ -356,7 +361,7 @@ func renderTraceHopRow(row traceHopRow, selected, showHostnames bool) string {
 	haveLabel := false
 	for _, cell := range row.cells {
 		if cell.state == traceCellPending {
-			tokens = append(tokens, "…")
+			tokens = append(tokens, tracePendingMarker)
 			haveLabel = false
 			continue
 		}
