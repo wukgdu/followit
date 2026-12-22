@@ -31,7 +31,7 @@ func pmtuFlagsUsage() string {
       --retries int          retries per size (default 2, range 0..10)
       --min-size int         minimum payload bytes (default 8)
       --max-size int         maximum payload bytes (default 0 = protocol ceiling)
-      --per-hop              walk TTLs using current PMTU, retry on MTU changes, output per-hop PMTU
+      --per-hop              walk TTLs from local MTU, retry on MTU drops, output per-hop PMTU
       --bottleneck           locate bottleneck with one fixed oversized probe per TTL
   -f, --first-hop int        first TTL for --per-hop/--bottleneck (default 1)
   -m, --max-hops int         maximum TTL for --per-hop/--bottleneck (default 30)
@@ -50,8 +50,9 @@ func usagePMTU(w io.Writer) {
 
 Discover the path MTU to one target using DF probes. The default library
 protocol is ICMP; the CLI default is UDP. Use --per-hop for a per-hop PMTU
-walk that retries the current hop with a smaller probe when a hop reports a
-lower MTU, or --bottleneck for the legacy fixed oversized-probe bottleneck scan.
+walk starting from the local egress interface MTU (when available) that
+retries the current hop with a smaller probe when a hop reports a lower MTU,
+or --bottleneck for the legacy fixed oversized-probe bottleneck scan.
 
 `+pmtuFlagsUsage())
 }

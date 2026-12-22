@@ -71,6 +71,7 @@ type Config struct {
 	Retries    int
 	MinSize    int
 	MaxSize    int
+	LocalMTU   int // optional local egress interface MTU (L3); 0 = unknown
 	PerHop     bool
 	Bottleneck bool
 	FirstHop   int
@@ -184,6 +185,23 @@ func Run(ctx context.Context, cfg Config) Result {
 	hi := cfg.MaxSize
 	if hi < lo {
 		hi = lo
+	}
+	// Use a known local egress MTU as an upper bound for both the binary
+	// search and the per-hop walk: no probe above it can leave the host.
+	localMTU := cfg.LocalMTU
+	if localMTU > 0 && localMTU <= headers {
+		localMTU = 0
+	}
+	if localMTU > 0 {
+		if maxMTU := hi + headers; localMTU > maxMTU {
+			localMTU = maxMTU
+		}
+		localPayload := localMTU - headers
+		if localPayload < lo {
+			localMTU = 0
+		} else if localPayload < hi {
+			hi = localPayload
+		}
 	}
 
 	// Stage A: reachability with the minimum DF probe at fixed TTL 64.
@@ -318,12 +336,15 @@ func Run(ctx context.Context, cfg Config) Result {
 			}
 		}
 	}
-	// Stage C: walk TTL-by-TTL using the currently known PMTU. The initial
-	// probe is one byte above the end-to-end path payload so the bottleneck hop
-	// can report a smaller MTU; when a hop reports a smaller MTU, reduce the
-	// probe size and retry the current TTL before continuing.
+	// Stage C: walk TTL-by-TTL using the currently known PMTU. Start from the
+	// local egress interface MTU when known so the first hops can show the
+	// local value before a smaller bottleneck MTU is discovered; otherwise
+	// probe one byte above the end-to-end path payload. When a hop reports a
+	// smaller MTU, update the result's path MTU/payload, reduce the probe size
+	// and retry the current TTL before continuing.
 	if cfg.PerHop {
 		notify(&cfg, Event{Type: EventPhase, Target: cfg.Target, Phase: "per_hop"})
+		currentMTU := res.MTU
 		probePayload := res.PayloadMTU + 1
 		if probePayload > cfg.MaxSize {
 			probePayload = cfg.MaxSize
@@ -331,7 +352,13 @@ func Run(ctx context.Context, cfg Config) Result {
 		if probePayload < res.PayloadMTU {
 			probePayload = res.PayloadMTU
 		}
-		currentMTU := res.MTU
+		if localMTU > 0 && localMTU >= res.MTU {
+			currentMTU = localMTU
+			probePayload = localMTU - headers
+			if probePayload < res.PayloadMTU {
+				probePayload = res.PayloadMTU
+			}
+		}
 		bottleneckMTU := 0
 	perHopLoop:
 		for ttl := cfg.FirstHop; ttl <= cfg.MaxHops; ttl++ {
@@ -346,10 +373,11 @@ func Run(ctx context.Context, cfg Config) Result {
 				if !ok {
 					break perHopLoop
 				}
-				// If the oversized probe exceeds the local interface MTU, it never
-				// leaves the host. Fall back to the largest known-good path payload
-				// and retry the same TTL.
+				// If the probe exceeds the actual local send limit, it never
+				// leaves the host. Fall back to the largest known-good path
+				// payload and retry the same TTL.
 				if out.kind == "local_emsgsize" && probePayload > res.PayloadMTU {
+					currentMTU = res.MTU
 					probePayload = res.PayloadMTU
 					continue
 				}
@@ -358,22 +386,30 @@ func Run(ctx context.Context, cfg Config) Result {
 					if mtu > res.ReportedMTU {
 						res.ReportedMTU = mtu
 					}
+					lowered := false
+					if mtu > headers && mtu < currentMTU {
+						currentMTU = mtu
+						res.MTU = mtu
+						res.PayloadMTU = mtu - headers
+						lowered = true
+					}
+					retried := false
 					if mtu > headers && mtu <= currentMTU {
-						if mtu < currentMTU {
-							currentMTU = mtu
+						nextPayload := mtu - headers
+						if nextPayload < probePayload {
+							probePayload = nextPayload
+							retried = true
 						}
+					}
+					if lowered || retried {
 						if bottleneckMTU == 0 || mtu < bottleneckMTU {
 							bottleneckMTU = mtu
 							res.BottleneckTTL = ttl
 							res.BottleneckAddr = cloneIP(out.result.Addr)
 						}
 					}
-					if mtu > headers {
-						nextPayload := mtu - headers
-						if nextPayload < probePayload {
-							probePayload = nextPayload
-							continue
-						}
+					if retried {
+						continue
 					}
 				}
 				break

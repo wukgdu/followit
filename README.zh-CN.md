@@ -94,7 +94,10 @@
   表格视口跟随选中跳滚动，可用 `↑`/`↓`/`j`/`k` 翻页；完成后 TUI 保持打开，
   按 `q`/`Ctrl+C` 退出后保留最终界面。
 - 新增 `followit pmtu [flags] <target>`：通过 DF 探测二分发现路径 MTU（CLI 默认
-  UDP，库零值默认 ICMP），`--per-hop` 按当前已知 PMTU 逐 TTL 探测，MTU 变小时调整并重试当前跳；`--bottleneck` 为旧的固定超大包瓶颈扫描（两者互斥）；区分本地
+  UDP，库零值默认 ICMP），`--per-hop` 从本地出口接口 MTU（可获取时；阶段 B 也以此为
+  初始上界，否则以端到端路径 MTU 为起点）出发按当前已知 PMTU 逐 TTL 探测，MTU 变小时
+  同步更新结果 MTU/payload、调整探测包并重试当前跳；`--bottleneck` 为旧的固定超大包
+  瓶颈扫描（两者互斥）；区分本地
   `EMSGSIZE`、路由器 Frag Needed/Packet Too Big 与超时黑洞，IPv6 PTB <1280 按
   1280 处理；支持 `--json`/`--output`/`--stream`，发现 MTU 返回 0，无法确定返回 1。
 - JSON 导出：`WriteTraceJSON`/`WriteMTRJSON`/`WritePingJSON`/`WritePMTUJSON`
@@ -276,7 +279,7 @@ sudo followit trace --stream www.baidu.com   # 按 TTL 顺序每跳输出一行
 sudo followit trace --tui www.baidu.com      # 显式 TUI（TTY 单目标默认即 TUI）
 sudo followit trace --report --json 8.8.8.8  # JSON 报告（--json 强制 report）
 sudo followit pmtu 8.8.8.8                   # 路径 MTU 发现（CLI 默认 UDP）
-sudo followit pmtu --per-hop 8.8.8.8         # 逐 TTL 按当前 PMTU 探测并重试
+sudo followit pmtu --per-hop 8.8.8.8         # 从本地 MTU 出发逐 TTL 按当前 PMTU 探测并重试
 sudo followit pmtu --bottleneck 8.8.8.8      # 旧的固定超大包瓶颈扫描
 sudo followit pmtu --stream --json 8.8.8.8   # PMTU 进度 NDJSON/JSONL
 sudo followit mtr 8.8.8.8                    # TTY 单目标默认进入 TUI

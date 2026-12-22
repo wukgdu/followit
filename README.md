@@ -145,7 +145,7 @@ sudo followit trace --report --json 8.8.8.8 # schema-1 JSON report (also forces 
 
 # Path MTU discovery (UDP/ICMP DF probes; CLI default protocol is UDP)
 sudo followit pmtu 8.8.8.8
-sudo followit pmtu --per-hop 8.8.8.8      # per-hop PMTU walk with retries on MTU changes
+sudo followit pmtu --per-hop 8.8.8.8      # per-hop PMTU walk from local MTU with retries
 sudo followit pmtu --bottleneck 8.8.8.8    # fixed oversized-probe bottleneck scan
 sudo followit pmtu --json --output pmtu.json 8.8.8.8
 sudo followit pmtu --stream --json 8.8.8.8
@@ -209,12 +209,17 @@ largest payload that reaches the destination, reporting the L3 path MTU
 (`MTU = payload + 20/40 IP header + 8 ICMP/UDP header`). The CLI protocol
 defaults to UDP (library zero value defaults to ICMP); supported protocols are
 `udp` and `icmp`. `--per-hop` walks TTLs using the currently known PMTU,
-starting just above the path payload (falling back to the known-good path
-payload when the local interface MTU rejects the oversized probe). When a hop
-reports a smaller MTU (Frag Needed / IPv6 Packet Too Big), the probe size is
-reduced and the current TTL is retried before continuing; each hop's `MTU`
-column shows the current path MTU (L3) at that hop, and the bottleneck hop is
-the first hop that reported the lower MTU. `--bottleneck` is the legacy fixed
+initialized from the local egress interface MTU when it can be determined
+(otherwise from the end-to-end path MTU, probing one byte above its payload to
+locate a bottleneck). The local MTU is also used as the initial upper bound
+for the binary search. Each TTL is probed with the current PMTU; when a hop
+reports a smaller MTU (Frag Needed / IPv6 Packet Too Big), the result's path
+MTU and payload are updated, the probe size is reduced, and the current TTL is
+retried before continuing. Each hop's `MTU` column shows the current path MTU
+(L3) at that hop, so the table starts at the local interface MTU and steps
+down at bottleneck hops; the bottleneck hop is the one that reported the
+smallest lower MTU. An oversized probe rejected locally (`EMSGSIZE`) falls
+back to the known-good path payload. `--bottleneck` is the legacy fixed
 oversized-probe scan that locates the bottleneck hop without reducing or
 retrying subsequent probes; `--per-hop` and `--bottleneck` are mutually
 exclusive. Local `EMSGSIZE`, router Frag Needed / IPv6 Packet Too Big, and

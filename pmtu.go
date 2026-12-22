@@ -21,7 +21,7 @@ type PMTUOptions struct {
 	Retries     int           // retries per size, default 2 (maximum 10)
 	MinSize     int           // minimum payload, default 8 (>= 8)
 	MaxSize     int           // maximum payload, 0 = protocol ceiling for the address family
-	PerHop      bool          // walk TTLs using current PMTU, adjusting on MTU changes
+	PerHop      bool          // walk TTLs from local/current PMTU, adjusting on MTU changes
 	Bottleneck  bool          // legacy fixed oversized-probe bottleneck scan (mutually exclusive with PerHop)
 	FirstHop    int           // per-hop/bottleneck starting TTL, default 1
 	MaxHops     int           // per-hop/bottleneck maximum TTL, default 30
@@ -34,7 +34,7 @@ type PMTUHop struct {
 	TTL      int
 	Addr     net.IP
 	Hostname string
-	MTU      int // per-hop: current path MTU (L3); bottleneck: reported link MTU or 0
+	MTU      int // per-hop: current path MTU (L3) at this hop; bottleneck: reported link MTU or 0
 }
 
 // PMTUResult is the result of path-MTU discovery.
@@ -42,7 +42,7 @@ type PMTUResult struct {
 	Target             string
 	Addr               net.IP
 	Protocol           Protocol
-	MTU                int // discovered path MTU (L3, including IP headers)
+	MTU                int // discovered path MTU (L3, including IP headers), updated by per-hop reports
 	PayloadMTU         int // largest payload that reaches the destination
 	ReportedMTU        int // largest MTU reported by a router; 0 if none
 	BottleneckTTL      int // 0 = not located/path beyond destination
@@ -161,10 +161,11 @@ func normalizePMTUOptions(opt PMTUOptions) (PMTUOptions, error) {
 }
 
 type pmtuRuntime struct {
-	eng *engine.Engine
-	pr  *probe.Prober
-	nr  *nameResolver
-	opt Options
+	eng      *engine.Engine
+	pr       *probe.Prober
+	nr       *nameResolver
+	opt      Options
+	localMTU int // local egress interface MTU (L3); 0 = unknown
 }
 
 func openPMTURuntime(ctx context.Context, target string, opt PMTUOptions) (*pmtuRuntime, net.IP, engine.Family, error) {
@@ -200,7 +201,8 @@ func openPMTURuntime(ctx context.Context, target string, opt PMTUOptions) (*pmtu
 		DontFragment: true,
 	})
 	nr := newNameResolver(ctx, opt.ResolveRDNS)
-	return &pmtuRuntime{eng: eng, pr: pr, nr: nr, opt: resolveOpt}, addr, fam, nil
+	localMTU := localEgressMTU(addr, sourceIP(resolveOpt))
+	return &pmtuRuntime{eng: eng, pr: pr, nr: nr, opt: resolveOpt, localMTU: localMTU}, addr, fam, nil
 }
 
 func (r *pmtuRuntime) close() {
@@ -324,6 +326,7 @@ func runPMTU(ctx context.Context, target string, opt PMTUOptions, onEvent func(P
 		Retries:    norm.Retries,
 		MinSize:    norm.MinSize,
 		MaxSize:    norm.MaxSize,
+		LocalMTU:   rt.localMTU,
 		PerHop:     norm.PerHop,
 		Bottleneck: norm.Bottleneck,
 		FirstHop:   norm.FirstHop,
@@ -415,6 +418,7 @@ func PMTUStream(ctx context.Context, target string, opt PMTUOptions) (<-chan PMT
 			Retries:    norm.Retries,
 			MinSize:    norm.MinSize,
 			MaxSize:    norm.MaxSize,
+			LocalMTU:   rt.localMTU,
 			PerHop:     norm.PerHop,
 			Bottleneck: norm.Bottleneck,
 			FirstHop:   norm.FirstHop,

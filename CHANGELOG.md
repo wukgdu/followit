@@ -8,11 +8,15 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- `pmtu --per-hop` now walks TTLs using the currently known PMTU, retries the
-  current hop and reduces subsequent probe sizes when a hop reports a smaller
-  MTU, falls back to the known-good path payload when an oversized probe is
-  rejected locally, records each hop's current path MTU, and stops at the
-  destination instead of repeating a fixed oversized probe through all
+- `pmtu --per-hop` now walks TTLs using the currently known PMTU, initialized
+  from the local egress interface MTU when available (also used as the initial
+  upper bound for the binary search; otherwise the end-to-end path MTU is
+  used). When a hop reports a smaller MTU (Frag Needed / IPv6 Packet Too Big),
+  the result's path MTU/payload and the probe size are reduced and the current
+  TTL is retried before continuing; each hop records the current path MTU, so
+  the table shows the step down from the local interface MTU. It falls back to
+  the known-good path payload when a probe is rejected locally, and stops at
+  the destination instead of repeating a fixed oversized probe through all
   remaining TTLs. The previous fixed oversized-probe behavior is available as
   `pmtu --bottleneck`; `--per-hop` and `--bottleneck` are mutually exclusive.
 

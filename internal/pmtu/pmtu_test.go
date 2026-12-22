@@ -104,6 +104,24 @@ func TestIPv6MinimumMTUClamp(t *testing.T) {
 	}
 }
 
+func TestBinarySearchUsesLocalMTUUpperBound(t *testing.T) {
+	target := net.ParseIP("203.0.113.9").To4()
+	cfg := baseConfig(t, func(ctx context.Context, ttl, payload int) probe.Result {
+		if ttl != 64 {
+			t.Fatalf("unexpected stage C TTL %d", ttl)
+		}
+		if payload > 1472 {
+			t.Fatalf("binary search payload = %d exceeds local MTU payload 1472", payload)
+		}
+		return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, Sent: true}
+	})
+	cfg.LocalMTU = 1500
+	res := Run(context.Background(), cfg)
+	if res.Err != nil || res.MTU != 1500 || res.PayloadMTU != 1472 || len(res.Hops) != 0 {
+		t.Fatalf("result = %+v", res)
+	}
+}
+
 func TestPerHopBottleneckAndBlackholeTTL(t *testing.T) {
 	router1 := net.ParseIP("10.0.0.1").To4()
 	router2 := net.ParseIP("10.0.0.2").To4()
@@ -189,7 +207,7 @@ func TestPerHopAdjustsProbeWhenMTUDecreases(t *testing.T) {
 	cfg.PerHop = true
 	cfg.MaxHops = 5
 	res := Run(context.Background(), cfg)
-	if res.Err != nil || res.MTU != 1500 || res.PayloadMTU != 1472 {
+	if res.Err != nil || res.MTU != 1492 || res.PayloadMTU != 1464 {
 		t.Fatalf("result = %+v", res)
 	}
 	if len(res.Hops) != 3 {
@@ -199,6 +217,152 @@ func TestPerHopAdjustsProbeWhenMTUDecreases(t *testing.T) {
 		t.Fatalf("per-hop PMTU values = %+v", res.Hops)
 	}
 	if res.BottleneckTTL != 2 || !res.BottleneckAddr.Equal(router) || res.ReportedMTU != 1492 {
+		t.Fatalf("bottleneck = %+v", res)
+	}
+}
+
+func TestPerHopStartsFromLocalMTUAndUpdatesSummary(t *testing.T) {
+	router1 := net.ParseIP("10.0.0.1").To4()
+	router2 := net.ParseIP("10.0.0.2").To4()
+	target := net.ParseIP("203.0.113.9").To4()
+	cfg := baseConfig(t, func(ctx context.Context, ttl, payload int) probe.Result {
+		if ttl == 64 {
+			if payload > 1472 {
+				t.Fatalf("binary search payload = %d exceeds local MTU payload 1472", payload)
+			}
+			if payload <= 1464 {
+				return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, Sent: true}
+			}
+			return probe.Result{Outcome: probe.OutcomeUnreachable, Addr: router2, NextHopMTU: 1492, Sent: true}
+		}
+		switch ttl {
+		case 1:
+			if payload != 1472 {
+				t.Fatalf("TTL 1 payload = %d, want local MTU payload 1472", payload)
+			}
+			return probe.Result{Outcome: probe.OutcomeHop, Addr: router1, Sent: true}
+		case 2:
+			if payload == 1472 {
+				return probe.Result{Outcome: probe.OutcomeUnreachable, Addr: router2, NextHopMTU: 1492, Sent: true}
+			}
+			if payload != 1464 {
+				t.Fatalf("TTL 2 retry payload = %d, want 1464", payload)
+			}
+			return probe.Result{Outcome: probe.OutcomeHop, Addr: router2, Sent: true}
+		default:
+			if payload != 1464 {
+				t.Fatalf("TTL %d payload = %d, want 1464", ttl, payload)
+			}
+			return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, Sent: true}
+		}
+	})
+	cfg.LocalMTU = 1500
+	cfg.PerHop = true
+	res := Run(context.Background(), cfg)
+	if res.Err != nil || res.MTU != 1492 || res.PayloadMTU != 1464 {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(res.Hops) != 3 {
+		t.Fatalf("hops = %d, want 3: %+v", len(res.Hops), res.Hops)
+	}
+	if res.Hops[0].MTU != 1500 || res.Hops[1].MTU != 1492 || res.Hops[2].MTU != 1492 {
+		t.Fatalf("per-hop PMTU values = %+v", res.Hops)
+	}
+	if res.BottleneckTTL != 2 || !res.BottleneckAddr.Equal(router2) || res.ReportedMTU != 1492 {
+		t.Fatalf("bottleneck = %+v", res)
+	}
+}
+
+func TestPerHopMultipleMTUDrops(t *testing.T) {
+	router1 := net.ParseIP("10.0.0.1").To4()
+	router2 := net.ParseIP("10.0.0.2").To4()
+	router3 := net.ParseIP("10.0.0.3").To4()
+	target := net.ParseIP("203.0.113.9").To4()
+	cfg := baseConfig(t, func(ctx context.Context, ttl, payload int) probe.Result {
+		if ttl == 64 {
+			if payload <= 1372 {
+				return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, Sent: true}
+			}
+			return probe.Result{Outcome: probe.OutcomeUnreachable, Addr: router3, NextHopMTU: 1400, Sent: true}
+		}
+		switch ttl {
+		case 1:
+			if payload != 1472 {
+				t.Fatalf("TTL 1 payload = %d, want 1472", payload)
+			}
+			return probe.Result{Outcome: probe.OutcomeHop, Addr: router1, Sent: true}
+		case 2:
+			if payload == 1472 {
+				return probe.Result{Outcome: probe.OutcomeUnreachable, Addr: router2, NextHopMTU: 1492, Sent: true}
+			}
+			if payload != 1464 {
+				t.Fatalf("TTL 2 retry payload = %d, want 1464", payload)
+			}
+			return probe.Result{Outcome: probe.OutcomeHop, Addr: router2, Sent: true}
+		case 3:
+			if payload == 1464 {
+				return probe.Result{Outcome: probe.OutcomeUnreachable, Addr: router3, NextHopMTU: 1400, Sent: true}
+			}
+			if payload != 1372 {
+				t.Fatalf("TTL 3 retry payload = %d, want 1372", payload)
+			}
+			return probe.Result{Outcome: probe.OutcomeHop, Addr: router3, Sent: true}
+		default:
+			if payload != 1372 {
+				t.Fatalf("TTL %d payload = %d, want 1372", ttl, payload)
+			}
+			return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, Sent: true}
+		}
+	})
+	cfg.LocalMTU = 1500
+	cfg.PerHop = true
+	cfg.MaxHops = 6
+	res := Run(context.Background(), cfg)
+	if res.Err != nil || res.MTU != 1400 || res.PayloadMTU != 1372 {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(res.Hops) != 4 {
+		t.Fatalf("hops = %d, want 4: %+v", len(res.Hops), res.Hops)
+	}
+	wantMTUs := []int{1500, 1492, 1400, 1400}
+	for i, want := range wantMTUs {
+		if res.Hops[i].MTU != want {
+			t.Fatalf("hop %d MTU = %d, want %d: %+v", i+1, res.Hops[i].MTU, want, res.Hops)
+		}
+	}
+	if res.BottleneckTTL != 3 || !res.BottleneckAddr.Equal(router3) || res.ReportedMTU != 1492 {
+		t.Fatalf("bottleneck = %+v", res)
+	}
+}
+
+func TestPerHopLocalEqualsPathMTUHasNoBottleneck(t *testing.T) {
+	router := net.ParseIP("192.0.2.1").To4()
+	target := net.ParseIP("203.0.113.9").To4()
+	cfg := baseConfig(t, func(ctx context.Context, ttl, payload int) probe.Result {
+		if ttl == 64 {
+			if payload > 1472 {
+				t.Fatalf("binary search payload = %d exceeds local MTU payload 1472", payload)
+			}
+			return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, Sent: true}
+		}
+		if payload != 1472 {
+			t.Fatalf("TTL %d payload = %d, want 1472", ttl, payload)
+		}
+		if ttl == 1 {
+			return probe.Result{Outcome: probe.OutcomeHop, Addr: router, Sent: true}
+		}
+		return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, Sent: true}
+	})
+	cfg.LocalMTU = 1500
+	cfg.PerHop = true
+	res := Run(context.Background(), cfg)
+	if res.Err != nil || res.MTU != 1500 || res.PayloadMTU != 1472 {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(res.Hops) != 2 || res.Hops[0].MTU != 1500 || res.Hops[1].MTU != 1500 {
+		t.Fatalf("hops = %+v", res.Hops)
+	}
+	if res.BottleneckTTL != 0 || res.BottleneckAddr != nil || res.ReportedMTU != 0 {
 		t.Fatalf("bottleneck = %+v", res)
 	}
 }
