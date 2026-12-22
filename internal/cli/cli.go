@@ -172,7 +172,7 @@ func pingFlagsUsage() string {
 }
 
 func usageGeneral(w io.Writer) {
-	fmt.Fprint(w, `followit — traceroute, MTR & ping in pure Go
+	fmt.Fprint(w, `followit — traceroute, MTR, ping & PMTU in pure Go
 
 Usage:
   followit [flags] <target> [target...]        traceroute (same as "followit trace")
@@ -200,7 +200,8 @@ MTR flags:
       --stream                    print one report per cycle (single target only)
       --tui                       force the interactive TUI (single target, requires a TTY)
 
-`+pingFlagsUsage())
+`+pingFlagsUsage()+`
+`+pmtuFlagsUsage())
 }
 
 func usagePing(w io.Writer) {

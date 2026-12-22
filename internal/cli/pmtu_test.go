@@ -106,6 +106,13 @@ func TestWritePMTUText(t *testing.T) {
 
 func TestUsagePMTUAndHelp(t *testing.T) {
 	var buf bytes.Buffer
+	usageGeneral(&buf)
+	for _, want := range []string{"followit pmtu", "--per-hop", "--retries", "--min-size", "--max-size", "--stream"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Fatalf("general usage missing %q:\n%s", want, buf.String())
+		}
+	}
+	buf.Reset()
 	usagePMTU(&buf)
 	for _, want := range []string{"followit pmtu", "--protocol", "--per-hop", "--json", "--stream", "--output", "--retries"} {
 		if !strings.Contains(buf.String(), want) {
