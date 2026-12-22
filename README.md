@@ -145,7 +145,8 @@ sudo followit trace --report --json 8.8.8.8 # schema-1 JSON report (also forces 
 
 # Path MTU discovery (UDP/ICMP DF probes; CLI default protocol is UDP)
 sudo followit pmtu 8.8.8.8
-sudo followit pmtu --per-hop 8.8.8.8
+sudo followit pmtu --per-hop 8.8.8.8      # per-hop PMTU walk with retries on MTU changes
+sudo followit pmtu --bottleneck 8.8.8.8    # fixed oversized-probe bottleneck scan
 sudo followit pmtu --json --output pmtu.json 8.8.8.8
 sudo followit pmtu --stream --json 8.8.8.8
 
@@ -207,15 +208,22 @@ always included in JSON regardless of `--show-mpls`.
 largest payload that reaches the destination, reporting the L3 path MTU
 (`MTU = payload + 20/40 IP header + 8 ICMP/UDP header`). The CLI protocol
 defaults to UDP (library zero value defaults to ICMP); supported protocols are
-`udp` and `icmp`. `--per-hop` performs one TTL sweep with a payload just above
-the path MTU to locate the bottleneck hop and reports each hop's reported link
-MTU. Local `EMSGSIZE`, router Frag Needed / IPv6 Packet Too Big, and timeout
-(blackhole suspected) are handled separately; IPv6 PTB values below 1280 are
-clamped to 1280. DF socket options are best-effort on unsupported platforms.
+`udp` and `icmp`. `--per-hop` walks TTLs using the currently known PMTU,
+starting just above the path payload (falling back to the known-good path
+payload when the local interface MTU rejects the oversized probe). When a hop
+reports a smaller MTU (Frag Needed / IPv6 Packet Too Big), the probe size is
+reduced and the current TTL is retried before continuing; each hop's `MTU`
+column shows the current path MTU (L3) at that hop, and the bottleneck hop is
+the first hop that reported the lower MTU. `--bottleneck` is the legacy fixed
+oversized-probe scan that locates the bottleneck hop without reducing or
+retrying subsequent probes; `--per-hop` and `--bottleneck` are mutually
+exclusive. Local `EMSGSIZE`, router Frag Needed / IPv6 Packet Too Big, and
+timeout (blackhole suspected) are handled separately; IPv6 PTB values below
+1280 are clamped to 1280. DF socket options are best-effort on unsupported platforms.
 A discovered MTU exits 0 even when blackhole is suspected; failure to determine
 an MTU exits 1; usage errors exit 2. Flags: `-p/--protocol`, `-4/-6`,
 `-P/--port` (default 33434), `-w/--timeout` (2s), `--retries` (2, 0–10),
-`--min-size` (8), `--max-size` (0 = protocol ceiling), `--per-hop`,
+`--min-size` (8), `--max-size` (0 = protocol ceiling), `--per-hop`, `--bottleneck`,
 `-f/--first-hop`, `-m/--max-hops`, `--source`, `--rdns`, `--json`, `--output`,
 `--stream`.
 

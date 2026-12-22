@@ -38,6 +38,10 @@ func TestParsePMTUArgsDefaultsAndFlags(t *testing.T) {
 		cfg.output != "out.ndjson" {
 		t.Fatalf("explicit cfg = %+v", cfg)
 	}
+	cfg, _, err = parsePMTUArgs([]string{"--bottleneck", "example.com"})
+	if err != nil || !cfg.opt.Bottleneck || cfg.opt.PerHop {
+		t.Fatalf("bottleneck cfg = %+v err=%v", cfg, err)
+	}
 	for _, args := range [][]string{
 		{},
 		{"a", "b"},
@@ -50,6 +54,7 @@ func TestParsePMTUArgsDefaultsAndFlags(t *testing.T) {
 		{"--min-size", "7", "example.com"},
 		{"--max-size", "65508", "example.com"},
 		{"--min-size", "100", "--max-size", "50", "example.com"},
+		{"--per-hop", "--bottleneck", "example.com"},
 		{"--first-hop", "0", "example.com"},
 		{"--max-hops", "256", "example.com"},
 		{"--first-hop", "20", "--max-hops", "10", "example.com"},
@@ -107,14 +112,14 @@ func TestWritePMTUText(t *testing.T) {
 func TestUsagePMTUAndHelp(t *testing.T) {
 	var buf bytes.Buffer
 	usageGeneral(&buf)
-	for _, want := range []string{"followit pmtu", "--per-hop", "--retries", "--min-size", "--max-size", "--stream"} {
+	for _, want := range []string{"followit pmtu", "--per-hop", "--bottleneck", "--retries", "--min-size", "--max-size", "--stream"} {
 		if !strings.Contains(buf.String(), want) {
 			t.Fatalf("general usage missing %q:\n%s", want, buf.String())
 		}
 	}
 	buf.Reset()
 	usagePMTU(&buf)
-	for _, want := range []string{"followit pmtu", "--protocol", "--per-hop", "--json", "--stream", "--output", "--retries"} {
+	for _, want := range []string{"followit pmtu", "--protocol", "--per-hop", "--bottleneck", "--json", "--stream", "--output", "--retries"} {
 		if !strings.Contains(buf.String(), want) {
 			t.Fatalf("usagePMTU missing %q:\n%s", want, buf.String())
 		}

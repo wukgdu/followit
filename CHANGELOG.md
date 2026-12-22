@@ -4,6 +4,18 @@ All notable changes to followit are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- `pmtu --per-hop` now walks TTLs using the currently known PMTU, retries the
+  current hop and reduces subsequent probe sizes when a hop reports a smaller
+  MTU, falls back to the known-good path payload when an oversized probe is
+  rejected locally, records each hop's current path MTU, and stops at the
+  destination instead of repeating a fixed oversized probe through all
+  remaining TTLs. The previous fixed oversized-probe behavior is available as
+  `pmtu --bottleneck`; `--per-hop` and `--bottleneck` are mutually exclusive.
+
 ## [0.6.0] - 2026-12-22
 
 ### Added
@@ -18,7 +30,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
   `--json --tui` and ping `--stream` are usage errors.
 - `followit pmtu` with public `PMTU`, `PMTUStream`, `PMTUOptions`,
   `PMTUResult`, and `PMTUHop` APIs: DF-based binary search for path MTU over
-  UDP or ICMP, optional single-sweep `--per-hop` bottleneck location, local
+  UDP or ICMP, optional `--per-hop` bottleneck location, local
   `EMSGSIZE` handling, IPv6 Packet Too Big parsing and minimum-MTU clamping,
   blackhole-suspected reporting, `--json`/`--output`/`--stream`, and
   trace-style text output. Engine/probe additions include

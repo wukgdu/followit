@@ -62,21 +62,22 @@ type Result struct {
 
 // Config controls one PMTU run.
 type Config struct {
-	Target   string
-	Addr     net.IP
-	Protocol probe.Kind
-	Family   engine.Family
-	Port     int
-	Timeout  time.Duration
-	Retries  int
-	MinSize  int
-	MaxSize  int
-	PerHop   bool
-	FirstHop int
-	MaxHops  int
-	Started  time.Time
-	Probe    func(ctx context.Context, ttl int, payloadSize int) probe.Result
-	OnEvent  func(Event)
+	Target     string
+	Addr       net.IP
+	Protocol   probe.Kind
+	Family     engine.Family
+	Port       int
+	Timeout    time.Duration
+	Retries    int
+	MinSize    int
+	MaxSize    int
+	PerHop     bool
+	Bottleneck bool
+	FirstHop   int
+	MaxHops    int
+	Started    time.Time
+	Probe      func(ctx context.Context, ttl int, payloadSize int) probe.Result
+	OnEvent    func(Event)
 }
 
 type probeOutcome struct {
@@ -254,9 +255,10 @@ func Run(ctx context.Context, cfg Config) Result {
 	res.Finished = time.Now()
 	res.Err = nil
 
-	// Stage C: single TTL sweep with a payload just above the path MTU.
-	if cfg.PerHop {
-		notify(&cfg, Event{Type: EventPhase, Target: cfg.Target, Phase: "per_hop"})
+	// Stage C (bottleneck mode): use a fixed oversized probe just above the
+	// path MTU to locate the hop that reports the smallest MTU.
+	if !cfg.PerHop && cfg.Bottleneck {
+		notify(&cfg, Event{Type: EventPhase, Target: cfg.Target, Phase: "bottleneck"})
 		big := res.PayloadMTU + 1
 		if big > cfg.MaxSize {
 			big = cfg.MaxSize
@@ -275,10 +277,6 @@ func Run(ctx context.Context, cfg Config) Result {
 			if !ok {
 				break
 			}
-			// If the oversized probe exceeds the local interface MTU, it never
-			// leaves the host. Fall back to the largest known-good path payload
-			// for this and subsequent hops (this is the path-MTU == local-MTU
-			// case, where there is no smaller bottleneck to discover).
 			if out.kind == "local_emsgsize" && big > res.PayloadMTU {
 				big = res.PayloadMTU
 				out, ok = probeSize(ctx, &cfg, ttl, big)
@@ -308,8 +306,6 @@ func Run(ctx context.Context, cfg Config) Result {
 					res.BlackholeTTL = ttl
 				}
 			case "local_emsgsize":
-				// The largest known-good payload also failed locally; stop
-				// instead of repeating the same failed probe for every TTL.
 				res.Hops = append(res.Hops, hop)
 				stopPerHop = true
 			}
@@ -321,7 +317,86 @@ func Run(ctx context.Context, cfg Config) Result {
 				break
 			}
 		}
-		_ = res.BlackholeTTL
+	}
+	// Stage C: walk TTL-by-TTL using the currently known PMTU. The initial
+	// probe is one byte above the end-to-end path payload so the bottleneck hop
+	// can report a smaller MTU; when a hop reports a smaller MTU, reduce the
+	// probe size and retry the current TTL before continuing.
+	if cfg.PerHop {
+		notify(&cfg, Event{Type: EventPhase, Target: cfg.Target, Phase: "per_hop"})
+		probePayload := res.PayloadMTU + 1
+		if probePayload > cfg.MaxSize {
+			probePayload = cfg.MaxSize
+		}
+		if probePayload < res.PayloadMTU {
+			probePayload = res.PayloadMTU
+		}
+		currentMTU := res.MTU
+		bottleneckMTU := 0
+	perHopLoop:
+		for ttl := cfg.FirstHop; ttl <= cfg.MaxHops; ttl++ {
+			var out probeOutcome
+			var ok bool
+			for {
+				out, ok = probeSize(ctx, &cfg, ttl, probePayload)
+				if err := ctx.Err(); err != nil {
+					res.Err = err
+					break perHopLoop
+				}
+				if !ok {
+					break perHopLoop
+				}
+				// If the oversized probe exceeds the local interface MTU, it never
+				// leaves the host. Fall back to the largest known-good path payload
+				// and retry the same TTL.
+				if out.kind == "local_emsgsize" && probePayload > res.PayloadMTU {
+					probePayload = res.PayloadMTU
+					continue
+				}
+				if out.kind == "frag_needed" {
+					mtu := effectiveMTU(cfg.Family, out.reportedMTU)
+					if mtu > res.ReportedMTU {
+						res.ReportedMTU = mtu
+					}
+					if mtu > headers && mtu <= currentMTU {
+						if mtu < currentMTU {
+							currentMTU = mtu
+						}
+						if bottleneckMTU == 0 || mtu < bottleneckMTU {
+							bottleneckMTU = mtu
+							res.BottleneckTTL = ttl
+							res.BottleneckAddr = cloneIP(out.result.Addr)
+						}
+					}
+					if mtu > headers {
+						nextPayload := mtu - headers
+						if nextPayload < probePayload {
+							probePayload = nextPayload
+							continue
+						}
+					}
+				}
+				break
+			}
+			hop := Hop{TTL: ttl, MTU: currentMTU}
+			switch out.kind {
+			case "frag_needed", "hop", "reached":
+				hop.Addr = append(net.IP(nil), out.result.Addr...)
+			case "timeout":
+				if res.BlackholeTTL == 0 {
+					res.BlackholeTTL = ttl
+				}
+			case "local_emsgsize":
+				// The largest known-good payload also failed locally; stop
+				// instead of repeating the same failed probe for every TTL.
+				res.Hops = append(res.Hops, hop)
+				break perHopLoop
+			}
+			res.Hops = append(res.Hops, hop)
+			if out.kind == "reached" {
+				break perHopLoop
+			}
+		}
 	}
 	res.Finished = time.Now()
 	notify(&cfg, Event{Type: EventDone, Target: cfg.Target, Result: &res, Err: res.Err})

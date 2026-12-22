@@ -48,6 +48,7 @@ type ExportOptions struct {
 	MinSize              *int     `json:"min_size,omitempty"`
 	MaxSize              *int     `json:"max_size,omitempty"`
 	PerHop               *bool    `json:"per_hop,omitempty"`
+	Bottleneck           *bool    `json:"bottleneck,omitempty"`
 	Flows                *int     `json:"flows,omitempty"`
 	FixedChecksum        *bool    `json:"fixed_checksum,omitempty"`
 }
@@ -531,7 +532,7 @@ func pmtuExportOptions(opt PMTUOptions) ExportOptions {
 	minSize := opt.MinSize
 	maxSize := opt.MaxSize
 	perHop := opt.PerHop
-	return ExportOptions{
+	e := ExportOptions{
 		Protocol:    opt.Protocol.String(),
 		IPVersion:   opt.IPVersion.String(),
 		FirstHop:    opt.FirstHop,
@@ -545,6 +546,11 @@ func pmtuExportOptions(opt PMTUOptions) ExportOptions {
 		MaxSize:     &maxSize,
 		PerHop:      &perHop,
 	}
+	if opt.Bottleneck {
+		bottleneck := true
+		e.Bottleneck = &bottleneck
+	}
+	return e
 }
 
 func durationMS(d time.Duration) float64 {

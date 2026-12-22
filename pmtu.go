@@ -21,9 +21,10 @@ type PMTUOptions struct {
 	Retries     int           // retries per size, default 2 (maximum 10)
 	MinSize     int           // minimum payload, default 8 (>= 8)
 	MaxSize     int           // maximum payload, 0 = protocol ceiling for the address family
-	PerHop      bool          // locate bottleneck with a single TTL sweep
-	FirstHop    int           // per-hop starting TTL, default 1
-	MaxHops     int           // per-hop maximum TTL, default 30
+	PerHop      bool          // walk TTLs using current PMTU, adjusting on MTU changes
+	Bottleneck  bool          // legacy fixed oversized-probe bottleneck scan (mutually exclusive with PerHop)
+	FirstHop    int           // per-hop/bottleneck starting TTL, default 1
+	MaxHops     int           // per-hop/bottleneck maximum TTL, default 30
 	Source      string        // optional local source IP literal
 	ResolveRDNS bool          // reverse-resolve responder addresses
 }
@@ -33,7 +34,7 @@ type PMTUHop struct {
 	TTL      int
 	Addr     net.IP
 	Hostname string
-	MTU      int // link MTU reported by this hop; 0 = unknown/not a bottleneck
+	MTU      int // per-hop: current path MTU (L3); bottleneck: reported link MTU or 0
 }
 
 // PMTUResult is the result of path-MTU discovery.
@@ -134,6 +135,9 @@ func normalizePMTUOptions(opt PMTUOptions) (PMTUOptions, error) {
 	}
 	if opt.FirstHop > opt.MaxHops {
 		return opt, fmt.Errorf("%w: first hop must not exceed max hops", ErrInvalidArg)
+	}
+	if opt.PerHop && opt.Bottleneck {
+		return opt, fmt.Errorf("%w: --per-hop and --bottleneck are mutually exclusive", ErrInvalidArg)
 	}
 	if opt.Source != "" {
 		ip := net.ParseIP(opt.Source)
@@ -311,19 +315,20 @@ func runPMTU(ctx context.Context, target string, opt PMTUOptions, onEvent func(P
 		kind = probe.KindUDP
 	}
 	cfg := intpmtu.Config{
-		Target:   target,
-		Addr:     addr,
-		Protocol: kind,
-		Family:   fam,
-		Port:     norm.Port,
-		Timeout:  norm.Timeout,
-		Retries:  norm.Retries,
-		MinSize:  norm.MinSize,
-		MaxSize:  norm.MaxSize,
-		PerHop:   norm.PerHop,
-		FirstHop: norm.FirstHop,
-		MaxHops:  norm.MaxHops,
-		Started:  time.Now(),
+		Target:     target,
+		Addr:       addr,
+		Protocol:   kind,
+		Family:     fam,
+		Port:       norm.Port,
+		Timeout:    norm.Timeout,
+		Retries:    norm.Retries,
+		MinSize:    norm.MinSize,
+		MaxSize:    norm.MaxSize,
+		PerHop:     norm.PerHop,
+		Bottleneck: norm.Bottleneck,
+		FirstHop:   norm.FirstHop,
+		MaxHops:    norm.MaxHops,
+		Started:    time.Now(),
 		Probe: func(ctx context.Context, ttl int, payload int) probe.Result {
 			res := rt.pr.ProbePayload(ctx, ttl, addr, fam, payload)
 			if rt.nr.Enabled() && res.Addr != nil {
@@ -401,19 +406,20 @@ func PMTUStream(ctx context.Context, target string, opt PMTUOptions) (<-chan PMT
 			kind = probe.KindUDP
 		}
 		cfg := intpmtu.Config{
-			Target:   target,
-			Addr:     addr,
-			Protocol: kind,
-			Family:   fam,
-			Port:     norm.Port,
-			Timeout:  norm.Timeout,
-			Retries:  norm.Retries,
-			MinSize:  norm.MinSize,
-			MaxSize:  norm.MaxSize,
-			PerHop:   norm.PerHop,
-			FirstHop: norm.FirstHop,
-			MaxHops:  norm.MaxHops,
-			Started:  time.Now(),
+			Target:     target,
+			Addr:       addr,
+			Protocol:   kind,
+			Family:     fam,
+			Port:       norm.Port,
+			Timeout:    norm.Timeout,
+			Retries:    norm.Retries,
+			MinSize:    norm.MinSize,
+			MaxSize:    norm.MaxSize,
+			PerHop:     norm.PerHop,
+			Bottleneck: norm.Bottleneck,
+			FirstHop:   norm.FirstHop,
+			MaxHops:    norm.MaxHops,
+			Started:    time.Now(),
 			Probe: func(ctx context.Context, ttl int, payload int) probe.Result {
 				res := rt.pr.ProbePayload(ctx, ttl, addr, fam, payload)
 				if rt.nr.Enabled() && res.Addr != nil {

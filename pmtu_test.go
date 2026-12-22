@@ -29,6 +29,10 @@ func TestNormalizePMTUOptions(t *testing.T) {
 		opt.Retries != 10 || opt.MaxSize != 65527 || !opt.PerHop || opt.FirstHop != 2 || opt.MaxHops != 8 {
 		t.Fatalf("explicit = %+v, %v", opt, err)
 	}
+	bottleneck, err := normalizePMTUOptions(PMTUOptions{Bottleneck: true})
+	if err != nil || !bottleneck.Bottleneck || bottleneck.PerHop {
+		t.Fatalf("bottleneck option = %+v, %v", bottleneck, err)
+	}
 	for _, c := range []PMTUOptions{
 		{Protocol: ProtocolTCP},
 		{Protocol: Protocol(99)},
@@ -47,6 +51,7 @@ func TestNormalizePMTUOptions(t *testing.T) {
 		{Source: "bad"},
 		{Source: "::1", IPVersion: IPv4},
 		{Source: "127.0.0.1", IPVersion: IPv6},
+		{PerHop: true, Bottleneck: true},
 	} {
 		if _, err := normalizePMTUOptions(c); !errors.Is(err, ErrInvalidArg) {
 			t.Fatalf("normalizePMTUOptions(%+v) err = %v, want ErrInvalidArg", c, err)
@@ -118,6 +123,14 @@ func TestWritePMTUJSONAndNDJSONEvent(t *testing.T) {
 		if err := json.Unmarshal([]byte(line), &env); err != nil || env.Seq != i || env.Mode != "pmtu" {
 			t.Fatalf("PMTU line %d invalid: %v %s", i, err, line)
 		}
+	}
+	opt = PMTUOptions{Protocol: ProtocolUDP, IPVersion: IPv4, Port: 33434, Timeout: 2 * time.Second, Retries: 2, MinSize: 8, MaxSize: 1500, Bottleneck: true, FirstHop: 1, MaxHops: 30}
+	var bout bytes.Buffer
+	if err := writePMTUJSONAt(&bout, result, opt, gen); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(bout.String(), `"per_hop":false,"bottleneck":true`) {
+		t.Fatalf("bottleneck JSON options = %s", bout.String())
 	}
 	if err := WritePMTUJSON(&buf, nil, PMTUOptions{Protocol: ProtocolTCP}); !errors.Is(err, ErrInvalidArg) {
 		t.Fatalf("invalid WritePMTUJSON err = %v", err)

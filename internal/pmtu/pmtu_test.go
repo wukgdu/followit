@@ -105,25 +105,40 @@ func TestIPv6MinimumMTUClamp(t *testing.T) {
 }
 
 func TestPerHopBottleneckAndBlackholeTTL(t *testing.T) {
+	router1 := net.ParseIP("10.0.0.1").To4()
+	router2 := net.ParseIP("10.0.0.2").To4()
+	target := net.ParseIP("203.0.113.9").To4()
 	cfg := baseConfig(t, func(ctx context.Context, ttl, payload int) probe.Result {
 		if ttl == 64 {
 			if payload <= 1000 {
-				return probe.Result{Outcome: probe.OutcomeDestination, Sent: true}
+				return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, Sent: true}
 			}
 			return probe.Result{Outcome: probe.OutcomeUnreachable, NextHopMTU: 1028, Sent: true}
 		}
-		if payload != 1001 {
-			t.Fatalf("per-hop payload = %d, want 1001", payload)
-		}
 		switch ttl {
 		case 1:
-			return probe.Result{Outcome: probe.OutcomeHop, Addr: net.ParseIP("10.0.0.1").To4(), Sent: true}
+			if payload != 1001 {
+				t.Fatalf("TTL 1 payload = %d, want 1001", payload)
+			}
+			return probe.Result{Outcome: probe.OutcomeHop, Addr: router1, Sent: true}
 		case 2:
-			return probe.Result{Outcome: probe.OutcomeUnreachable, Addr: net.ParseIP("10.0.0.2").To4(), NextHopMTU: 1200, Sent: true}
+			if payload == 1001 {
+				return probe.Result{Outcome: probe.OutcomeUnreachable, Addr: router2, NextHopMTU: 1028, Sent: true}
+			}
+			if payload != 1000 {
+				t.Fatalf("TTL 2 retry payload = %d, want 1000", payload)
+			}
+			return probe.Result{Outcome: probe.OutcomeHop, Addr: router2, Sent: true}
 		case 3:
+			if payload != 1000 {
+				t.Fatalf("TTL 3 payload = %d, want 1000", payload)
+			}
 			return probe.Result{Outcome: probe.OutcomeTimeout, Sent: true}
 		default:
-			return probe.Result{Outcome: probe.OutcomeDestination, Addr: net.ParseIP("203.0.113.9").To4(), Sent: true}
+			if payload != 1000 {
+				t.Fatalf("TTL %d payload = %d, want 1000", ttl, payload)
+			}
+			return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, Sent: true}
 		}
 	})
 	cfg.PerHop = true
@@ -131,11 +146,98 @@ func TestPerHopBottleneckAndBlackholeTTL(t *testing.T) {
 	if res.Err != nil || len(res.Hops) != 4 {
 		t.Fatalf("per-hop result = %+v", res)
 	}
-	if res.BottleneckTTL != 2 || !res.BottleneckAddr.Equal(net.ParseIP("10.0.0.2")) || res.Hops[1].MTU != 1200 {
+	if res.BottleneckTTL != 2 || !res.BottleneckAddr.Equal(router2) || res.Hops[1].MTU != 1028 {
 		t.Fatalf("bottleneck = %+v hops=%+v", res, res.Hops)
 	}
-	if res.Hops[0].MTU != 0 || res.Hops[2].Addr != nil || res.BlackholeTTL != 3 {
-		t.Fatalf("hop details/blackhole = %+v", res.Hops)
+	if res.ReportedMTU != 1028 || res.Hops[0].MTU != 1028 || res.Hops[2].Addr != nil || res.BlackholeTTL != 3 {
+		t.Fatalf("hop details/blackhole = %+v reported=%d", res.Hops, res.ReportedMTU)
+	}
+}
+
+func TestPerHopAdjustsProbeWhenMTUDecreases(t *testing.T) {
+	router := net.ParseIP("192.0.2.1").To4()
+	target := net.ParseIP("203.0.113.9").To4()
+	cfg := baseConfig(t, func(ctx context.Context, ttl, payload int) probe.Result {
+		if ttl == 64 {
+			if payload <= 1472 {
+				return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, Sent: true}
+			}
+			return probe.Result{Outcome: probe.OutcomeError, LocalEMSGSIZE: true}
+		}
+		switch ttl {
+		case 1:
+			if payload != 1473 {
+				t.Fatalf("TTL 1 payload = %d, want 1473", payload)
+			}
+			return probe.Result{Outcome: probe.OutcomeHop, Addr: router, Sent: true}
+		case 2:
+			if payload == 1473 {
+				return probe.Result{Outcome: probe.OutcomeUnreachable, Addr: router, NextHopMTU: 1492, Sent: true}
+			}
+			if payload != 1464 {
+				t.Fatalf("TTL 2 retry payload = %d, want 1464", payload)
+			}
+			return probe.Result{Outcome: probe.OutcomeHop, Addr: router, Sent: true}
+		default:
+			if payload != 1464 {
+				t.Fatalf("TTL %d payload = %d, want 1464", ttl, payload)
+			}
+			return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, Sent: true}
+		}
+	})
+	cfg.MaxSize = 2000
+	cfg.PerHop = true
+	cfg.MaxHops = 5
+	res := Run(context.Background(), cfg)
+	if res.Err != nil || res.MTU != 1500 || res.PayloadMTU != 1472 {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(res.Hops) != 3 {
+		t.Fatalf("hops = %d, want 3: %+v", len(res.Hops), res.Hops)
+	}
+	if res.Hops[0].MTU != 1500 || res.Hops[1].MTU != 1492 || res.Hops[2].MTU != 1492 {
+		t.Fatalf("per-hop PMTU values = %+v", res.Hops)
+	}
+	if res.BottleneckTTL != 2 || !res.BottleneckAddr.Equal(router) || res.ReportedMTU != 1492 {
+		t.Fatalf("bottleneck = %+v", res)
+	}
+}
+
+func TestBottleneckUsesFixedOversizedProbe(t *testing.T) {
+	router1 := net.ParseIP("10.0.0.1").To4()
+	router2 := net.ParseIP("10.0.0.2").To4()
+	target := net.ParseIP("203.0.113.9").To4()
+	cfg := baseConfig(t, func(ctx context.Context, ttl, payload int) probe.Result {
+		if ttl == 64 {
+			if payload <= 1000 {
+				return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, Sent: true}
+			}
+			return probe.Result{Outcome: probe.OutcomeUnreachable, NextHopMTU: 1028, Sent: true}
+		}
+		if payload != 1001 {
+			t.Fatalf("bottleneck TTL %d payload = %d, want fixed 1001", ttl, payload)
+		}
+		switch ttl {
+		case 1:
+			return probe.Result{Outcome: probe.OutcomeHop, Addr: router1, Sent: true}
+		case 2:
+			return probe.Result{Outcome: probe.OutcomeUnreachable, Addr: router2, NextHopMTU: 1028, Sent: true}
+		case 3:
+			return probe.Result{Outcome: probe.OutcomeTimeout, Sent: true}
+		default:
+			return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, Sent: true}
+		}
+	})
+	cfg.Bottleneck = true
+	res := Run(context.Background(), cfg)
+	if res.Err != nil || len(res.Hops) != 4 {
+		t.Fatalf("bottleneck result = %+v", res)
+	}
+	if res.Hops[0].MTU != 0 || res.Hops[1].MTU != 1028 || res.Hops[2].MTU != 0 || res.Hops[3].MTU != 0 {
+		t.Fatalf("bottleneck hop MTUs = %+v", res.Hops)
+	}
+	if res.BottleneckTTL != 2 || !res.BottleneckAddr.Equal(router2) || res.BlackholeTTL != 3 {
+		t.Fatalf("bottleneck metadata = %+v", res)
 	}
 }
 
@@ -193,8 +295,8 @@ func TestPerHopFallsBackWhenOversizedProbeIsLocalEMSGSIZE(t *testing.T) {
 		t.Fatalf("hops = %d, want 4: %+v", len(res.Hops), res.Hops)
 	}
 	for i, h := range res.Hops {
-		if h.TTL != i+1 || h.Addr == nil || h.MTU != 0 {
-			t.Fatalf("hop %d = %+v, want known addr and MTU 0", i+1, h)
+		if h.TTL != i+1 || h.Addr == nil || h.MTU != 1500 {
+			t.Fatalf("hop %d = %+v, want known addr and current path MTU 1500", i+1, h)
 		}
 	}
 	if res.BottleneckTTL != 0 || res.BottleneckAddr != nil {

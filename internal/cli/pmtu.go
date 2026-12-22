@@ -31,9 +31,10 @@ func pmtuFlagsUsage() string {
       --retries int          retries per size (default 2, range 0..10)
       --min-size int         minimum payload bytes (default 8)
       --max-size int         maximum payload bytes (default 0 = protocol ceiling)
-      --per-hop              locate the bottleneck with a single TTL sweep
-  -f, --first-hop int        first TTL for --per-hop (default 1)
-  -m, --max-hops int         maximum TTL for --per-hop (default 30)
+      --per-hop              walk TTLs using current PMTU, retry on MTU changes, output per-hop PMTU
+      --bottleneck           locate bottleneck with one fixed oversized probe per TTL
+  -f, --first-hop int        first TTL for --per-hop/--bottleneck (default 1)
+  -m, --max-hops int         maximum TTL for --per-hop/--bottleneck (default 30)
       --source string        optional local source IP literal
       --rdns                 enable reverse DNS lookup (default off)
       --json                 output a JSON report (NDJSON/JSONL with --stream)
@@ -48,8 +49,9 @@ func usagePMTU(w io.Writer) {
   followit pmtu [flags] <target>
 
 Discover the path MTU to one target using DF probes. The default library
-protocol is ICMP; the CLI default is UDP. Use --per-hop for a single TTL
-sweep that locates the bottleneck hop.
+protocol is ICMP; the CLI default is UDP. Use --per-hop for a per-hop PMTU
+walk that retries the current hop with a smaller probe when a hop reports a
+lower MTU, or --bottleneck for the legacy fixed oversized-probe bottleneck scan.
 
 `+pmtuFlagsUsage())
 }
@@ -59,7 +61,7 @@ func parsePMTUArgs(args []string) (pmtuConfig, bool, error) {
 	fs := flag.NewFlagSet("followit pmtu", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	protocol := "udp"
-	var ipv4, ipv6, perHop, rdns, jsonOutput, stream bool
+	var ipv4, ipv6, perHop, bottleneck, rdns, jsonOutput, stream bool
 	port := 33434
 	timeout := 2 * time.Second
 	retries := 2
@@ -78,6 +80,7 @@ func parsePMTUArgs(args []string) (pmtuConfig, bool, error) {
 	registerIntAlias(fs, &minSize, 8, "min-size")
 	registerIntAlias(fs, &maxSize, 0, "max-size")
 	registerBoolAlias(fs, &perHop, false, "per-hop")
+	registerBoolAlias(fs, &bottleneck, false, "bottleneck")
 	registerIntAlias(fs, &firstHop, 1, "f", "first-hop")
 	registerIntAlias(fs, &maxHops, 30, "m", "max-hops")
 	registerStringAlias(fs, &source, "", "source")
@@ -103,6 +106,9 @@ func parsePMTUArgs(args []string) (pmtuConfig, bool, error) {
 	}
 	if ipv4 && ipv6 {
 		return cfg, false, fmt.Errorf("%w: -4/--ipv4 and -6/--ipv6 are mutually exclusive", followit.ErrInvalidArg)
+	}
+	if perHop && bottleneck {
+		return cfg, false, fmt.Errorf("%w: --per-hop and --bottleneck are mutually exclusive", followit.ErrInvalidArg)
 	}
 	proto, err := followit.ParseProtocol(protocol)
 	if err != nil {
@@ -170,6 +176,7 @@ func parsePMTUArgs(args []string) (pmtuConfig, bool, error) {
 		MinSize:     minSize,
 		MaxSize:     maxSize,
 		PerHop:      perHop,
+		Bottleneck:  bottleneck,
 		FirstHop:    firstHop,
 		MaxHops:     maxHops,
 		Source:      source,
@@ -283,7 +290,7 @@ func runPMTUStream(ctx context.Context, cfg pmtuConfig, stdout, stderr io.Writer
 			}
 		} else if ev.Type == followit.PMTUEventDone {
 			if ev.Result != nil {
-				writePMTUText(out, ev.Result, cfg.opt.PerHop)
+				writePMTUText(out, ev.Result, cfg.opt.PerHop || cfg.opt.Bottleneck)
 			}
 		} else {
 			writePMTUEventText(out, ev)
@@ -336,7 +343,7 @@ func runPMTU(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	} else {
-		writePMTUText(&buf, result, cfg.opt.PerHop)
+		writePMTUText(&buf, result, cfg.opt.PerHop || cfg.opt.Bottleneck)
 	}
 	if err := writeReportBytes(stdout, cfg.output, buf.Bytes()); err != nil {
 		printError(stderr, "", err)
