@@ -21,6 +21,10 @@ func runTraceStreamJSON(ctx context.Context, target string, opt followit.Options
 	failed := false
 	for ev := range ch {
 		if err := enc.EncodeTraceEvent(ev); err != nil {
+			go func() {
+				for range ch {
+				}
+			}()
 			printError(stderr, "", err)
 			return 1
 		}
@@ -49,6 +53,10 @@ func runMTRStreamJSON(ctx context.Context, target string, opt followit.MTROption
 	var streamErr error
 	for snap := range ch {
 		if err := enc.EncodeMTRSnapshot(snap); err != nil {
+			go func() {
+				for range ch {
+				}
+			}()
 			printError(stderr, "", err)
 			return 1
 		}

@@ -24,7 +24,7 @@ makes third-party HTTP requests.
 - **One binary for trace, ping and MTR**: classic traceroute output, live
   per-hop streaming, ICMP/ICMPv6 ping, MTR reports and streams, plus interactive
   full-screen TUIs for both trace and MTR, plus path-MTU discovery with `pmtu`.
-- **Structured JSON output**: schema-versioned JSON reports and streamed NDJSON
+- **Structured JSON output**: schema-versioned JSON reports and streamed NDJSON/JSONL
   for trace, MTR, ping and PMTU via `--json`/`--output`.
 - **Pure Go, no external commands**: direct raw-socket probing with no
   `ping`/`traceroute`/`tracert`/`mtr` shell-outs and no cgo.
@@ -190,7 +190,7 @@ followit help [command]
 
 `--json` selects schema-1 JSON output. Report modes emit one `ExportDocument`
 envelope (`schema`, `tool`, `version`, `generated_at`, `mode`, `options`,
-`results`); `--stream --json` emits one NDJSON event envelope per line with a
+`results`); `--stream --json` emits one NDJSON/JSONL event envelope per line with a
 monotonically increasing `seq` (trace/MTR/PMTU). `--json` without `--stream`
 forces report mode even on a TTY; `--json --tui` is a usage error. JSON errors
 still go to stderr: target-level errors appear in the document's `err` fields
@@ -237,7 +237,7 @@ an MTU exits 1; usage errors exit 2. Flags: `-p/--protocol`, `-4/-6`,
 | `--show-mpls` | off | show MPLS label stacks from ICMP extension objects (RFC 4950) in CLI text/TUI output; default off (library results always collect labels) |
 | `--source string` | empty | optional local source IP literal; its family must match the target |
 | `--payload-size int` | `56` | payload bytes for ICMP/UDP (protocol ceilings: 8–65507 for IPv4/auto; 8–65527 with IPv6-only `-6`; includes 4-byte key + 4-byte per-engine token) |
-| `--json` | off | output a schema-1 JSON report (forces report mode; NDJSON with `--stream`) |
+| `--json` | off | output a schema-1 JSON report (forces report mode; NDJSON/JSONL with `--stream`) |
 | `--output string` | stdout | write report/JSON output to `FILE` (`-` means stdout); report files use atomic replace, stream files are written incrementally |
 | `-h, --help` | | show help |
 
@@ -377,7 +377,7 @@ flags also uses report mode with 10 cycles.
 trace/MTR flags such as `-p`, `-m`, `-f`, `-q`, `-P`, `--parallel`, and
 `--rdns` are not valid for ping, and `ping --stream` is a usage error. JSON
 output is emitted once at the end as `PingResultDTO`; per-reply JSON and ping
-NDJSON are not provided. By default it sends ICMP/ICMPv6 Echo requests
+NDJSON/JSONL are not provided. By default it sends ICMP/ICMPv6 Echo requests
 on the configured interval without waiting for the previous timeout before
 scheduling the next request. At most `--max-in-flight` probes (default `32`)
 are in flight at once; when every slot is busy, a due send waits for a

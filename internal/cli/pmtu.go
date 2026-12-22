@@ -36,9 +36,9 @@ func pmtuFlagsUsage() string {
   -m, --max-hops int         maximum TTL for --per-hop (default 30)
       --source string        optional local source IP literal
       --rdns                 enable reverse DNS lookup (default off)
-      --json                 output a JSON report (NDJSON with --stream)
+      --json                 output a JSON report (NDJSON/JSONL with --stream)
       --output string        write output to FILE instead of stdout ("-"=stdout)
-      --stream               print progress as probes/phases complete (NDJSON with --json)
+      --stream               print progress as probes/phases complete (NDJSON/JSONL with --json)
   -h, --help                 show this help
 `
 }
@@ -199,8 +199,15 @@ func writePMTUText(w io.Writer, r *followit.PMTUResult, perHop bool) {
 	fmt.Fprintf(w, "followit pmtu  %s%s  protocol: %s  path-mtu: %d  payload: %d\n",
 		r.Target, addr, r.Protocol.String(), r.MTU, r.PayloadMTU)
 	if r.BottleneckTTL > 0 {
+		reported := r.ReportedMTU
+		for _, h := range r.Hops {
+			if h.TTL == r.BottleneckTTL && h.MTU > 0 {
+				reported = h.MTU
+				break
+			}
+		}
 		fmt.Fprintf(w, "bottleneck: hop %d (%s)  reported-mtu: %d\n",
-			r.BottleneckTTL, pmtuAddrLabel(r.BottleneckAddr, r.BottleneckHostname), r.ReportedMTU)
+			r.BottleneckTTL, pmtuAddrLabel(r.BottleneckAddr, r.BottleneckHostname), reported)
 	}
 	if perHop && len(r.Hops) > 0 {
 		fmt.Fprintln(w, "TTL  Addr  MTU")

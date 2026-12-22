@@ -25,7 +25,7 @@
   streaming、ICMP/ICMPv6 ping、MTR report/stream、路径 MTU 发现，以及 trace
   和 MTR 的全屏交互 TUI。
 - **结构化 JSON 输出**：trace/MTR/ping/PMTU 支持 schema=1 的 `--json` 报告、
-  `--stream --json` NDJSON 流和 `--output FILE` 输出文件。
+  `--stream --json` NDJSON/JSONL 流和 `--output FILE` 输出文件。
 - **纯 Go 实现，不依赖外部命令**：直接走 raw socket，不调用系统
   `ping`/`traceroute`/`tracert`/`mtr`，无 cgo。
 - **ICMP、UDP、TCP 与 IPv4/IPv6 全覆盖**：`-p` 选协议、`-4`/`-6` 指定地址族，
@@ -98,7 +98,7 @@
   `EMSGSIZE`、路由器 Frag Needed/Packet Too Big 与超时黑洞，IPv6 PTB <1280 按
   1280 处理；支持 `--json`/`--output`/`--stream`，发现 MTU 返回 0，无法确定返回 1。
 - JSON 导出：`WriteTraceJSON`/`WriteMTRJSON`/`WritePingJSON`/`WritePMTUJSON`
-  及有状态 `NDJSONEncoder`；trace/MTR/ping/PMTU 均支持 `--json`/`--output`，
+  及有状态 `NDJSONEncoder`（NDJSON/JSONL 流）；trace/MTR/ping/PMTU 均支持 `--json`/`--output`，
   report 文件原子替换、stream 文件增量写入；根包 `followit.Version` 作为统一
   版本来源。
 - 协议：ICMP/ICMPv6、UDP、TCP；IPv4 与 IPv6；多目标、多 TTL 并发（全局
@@ -277,7 +277,7 @@ sudo followit trace --tui www.baidu.com      # 显式 TUI（TTY 单目标默认�
 sudo followit trace --report --json 8.8.8.8  # JSON 报告（--json 强制 report）
 sudo followit pmtu 8.8.8.8                   # 路径 MTU 发现（CLI 默认 UDP）
 sudo followit pmtu --per-hop 8.8.8.8         # 单次 TTL 扫描定位瓶颈跳
-sudo followit pmtu --stream --json 8.8.8.8   # PMTU 进度 NDJSON
+sudo followit pmtu --stream --json 8.8.8.8   # PMTU 进度 NDJSON/JSONL
 sudo followit mtr 8.8.8.8                    # TTY 单目标默认进入 TUI
 sudo followit mtr --report -c 10 8.8.8.8 8.8.4.4
 sudo followit mtr --stream -c 5 8.8.8.8

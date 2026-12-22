@@ -10,7 +10,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 - Schema-1 JSON export for trace, MTR, ping, and PMTU:
   `WriteTraceJSON`, `WriteMTRJSON`, `WritePingJSON`, `WritePMTUJSON`, and the
-  stateful `NDJSONEncoder` for trace/MTR/PMTU stream events; CLI `--json`
+  stateful `NDJSONEncoder` for trace/MTR/PMTU stream events (NDJSON/JSONL); CLI `--json`
   and `--output FILE` support (atomic report files, incremental stream files).
   JSON always exports MPLS metadata regardless of `--show-mpls`, uses stable
   empty collections (`[]`/`{}`), typed nullable fields, and deterministic

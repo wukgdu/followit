@@ -145,7 +145,7 @@ func traceMTRCommonUsage() string {
       --sequential         disable multi-TTL concurrency (traditional hop-by-hop)
       --rdns               enable reverse DNS lookup (default off; no DNS when off)
       --show-mpls          show MPLS label stacks from ICMP extensions (default off)
-      --json               output a JSON report (forces report mode; NDJSON with --stream)
+      --json               output a JSON report (forces report mode; NDJSON/JSONL with --stream)
       --output string      write report/JSON output to FILE instead of stdout ("-"=stdout)
       --source string      optional local source IP literal
       --payload-size int   payload bytes for ICMP/UDP (default 56, range 8..65507; 8..65527 IPv6-only)

@@ -173,7 +173,7 @@ type PMTUEventDTO struct {
 	Err         *string        `json:"err,omitempty"`
 }
 
-// StreamEnvelope is one NDJSON line: a lightweight event envelope without
+// StreamEnvelope is one JSON Lines (JSONL / NDJSON) line: a lightweight event envelope without
 // the full report options.
 type StreamEnvelope struct {
 	Schema      int       `json:"schema"`
@@ -209,7 +209,7 @@ type MTREventDTO struct {
 	Err           *string       `json:"err"`
 }
 
-// NDJSONEncoder writes one JSON event envelope per line. It is stateful and
+// NDJSONEncoder writes one JSON Lines (JSONL / NDJSON) event envelope per line. It is stateful and
 // holds the per-stream sequence number and clock; it is not safe for concurrent
 // use by multiple goroutines.
 type NDJSONEncoder struct {
@@ -220,7 +220,7 @@ type NDJSONEncoder struct {
 	seq     int
 }
 
-// NewNDJSONEncoder creates an encoder for mode ("trace", "mtr", ...). The
+// NewNDJSONEncoder creates a JSONL / NDJSON encoder for mode ("trace", "mtr", ...). The
 // version is followit.Version and timestamps use time.Now.
 func NewNDJSONEncoder(w io.Writer, mode string) *NDJSONEncoder {
 	return newNDJSONEncoder(w, mode, Version, time.Now)
@@ -262,7 +262,7 @@ func (e *NDJSONEncoder) encode(event any) error {
 	return nil
 }
 
-// EncodeTraceEvent writes one trace stream Event as an NDJSON line.
+// EncodeTraceEvent writes one trace stream Event as a JSONL / NDJSON line.
 func (e *NDJSONEncoder) EncodeTraceEvent(ev Event) error {
 	dto := TraceEventDTO{Target: ev.Target}
 	switch ev.Type {
@@ -305,7 +305,7 @@ func (e *NDJSONEncoder) EncodeTraceEvent(ev Event) error {
 	return e.encode(dto)
 }
 
-// EncodeMTRSnapshot writes one MTR stream snapshot as an NDJSON line.
+// EncodeMTRSnapshot writes one MTR stream snapshot as a JSONL / NDJSON line.
 func (e *NDJSONEncoder) EncodeMTRSnapshot(snap *MTRSnapshot) error {
 	if snap == nil {
 		return errors.New("followit: nil MTR snapshot")
@@ -337,7 +337,7 @@ func (e *NDJSONEncoder) EncodeMTRSnapshot(snap *MTRSnapshot) error {
 	return e.encode(dto)
 }
 
-// EncodePMTUEvent writes one PMTU stream event as an NDJSON line.
+// EncodePMTUEvent writes one PMTU stream event as a JSONL / NDJSON line.
 func (e *NDJSONEncoder) EncodePMTUEvent(ev PMTUEvent) error {
 	dto := PMTUEventDTO{
 		Target:      ev.Target,
