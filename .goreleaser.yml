@@ -19,7 +19,7 @@ builds:
       - goos: windows
         goarch: arm64
     ldflags:
-      - -s -w -X github.com/wukgdu/followit/internal/cli.Version={{.Version}}
+      - -s -w -X github.com/wukgdu/followit.Version={{.Version}}
 
 archives:
   - formats:

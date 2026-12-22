@@ -3,78 +3,79 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"net"
+	"syscall"
 
-	"golang.org/x/net/icmp"
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
 )
 
-var (
-	listenICMPPacket       = icmp.ListenPacket
-	enableRawSocketTTLFunc = enableRawSocketTTL
-)
+var listenRawPacket = net.ListenPacket
+
+type syscallPacketConn interface {
+	SyscallConn() (syscall.RawConn, error)
+}
+
+// posixRawConn adapts a raw net.IPConn to the engine packetConn contract and
+// retains the underlying syscall.Conn so socket-level DF can be enabled.
+type posixRawConn struct {
+	conn   net.PacketConn
+	family Family
+	p4     *ipv4.PacketConn
+	p6     *ipv6.PacketConn
+	raw    syscallPacketConn
+}
 
 func openPlatformRawSocket(fam Family, network, address string) (packetConn, error) {
-	pc, err := listenICMPPacket(network, address)
+	pc, err := listenRawPacket(network, address)
 	if err != nil {
 		return nil, fmt.Errorf("followit: open raw %s socket on %s: %w", fam, address, err)
 	}
-	// Received TTL / Hop Limit is optional display metadata. If the kernel or
-	// sandbox rejects the ancillary-data socket option, keep the raw socket
-	// open and let reads report TTL 0 instead of blocking Trace/MTR/Ping.
-	_ = enableRawSocketTTLFunc(pc, fam)
-	return &icmpRawConn{pc: pc, family: fam}, nil
-}
-
-func enableRawSocketTTL(pc *icmp.PacketConn, fam Family) error {
-	if pc == nil {
-		return errNoSocket
+	c := &posixRawConn{conn: pc, family: fam}
+	if sc, ok := pc.(syscallPacketConn); ok {
+		c.raw = sc
 	}
 	switch fam {
 	case FamilyV4:
-		p4 := pc.IPv4PacketConn()
-		if p4 == nil {
-			return errNoSocket
-		}
-		return p4.SetControlMessage(ipv4.FlagTTL, true)
+		c.p4 = ipv4.NewPacketConn(pc)
+		_ = c.p4.SetControlMessage(ipv4.FlagTTL, true)
 	case FamilyV6:
-		p6 := pc.IPv6PacketConn()
-		if p6 == nil {
-			return errNoSocket
-		}
-		return p6.SetControlMessage(ipv6.FlagHopLimit, true)
+		c.p6 = ipv6.NewPacketConn(pc)
+		_ = c.p6.SetControlMessage(ipv6.FlagHopLimit, true)
 	default:
-		return fmt.Errorf("followit: unsupported address family %d", fam)
+		_ = pc.Close()
+		return nil, fmt.Errorf("followit: unsupported address family %d", fam)
 	}
+	return c, nil
 }
 
-// ReadFromWithTTL reads one ICMP message and returns the received IP TTL or
-// IPv6 Hop Limit via ancillary control data (IP_RECVTTL /
-// IPV6_RECVHOPLIMIT).
-func (c *icmpRawConn) ReadFromWithTTL(b []byte) (int, net.Addr, int, error) {
-	if c == nil || c.pc == nil {
+func (c *posixRawConn) ReadFrom(b []byte) (int, net.Addr, error) {
+	n, addr, _, err := c.ReadFromWithTTL(b)
+	return n, addr, err
+}
+
+func (c *posixRawConn) ReadFromWithTTL(b []byte) (int, net.Addr, int, error) {
+	if c == nil || c.conn == nil {
 		return 0, nil, 0, errNoSocket
 	}
 	switch c.family {
 	case FamilyV4:
-		p4 := c.pc.IPv4PacketConn()
-		if p4 == nil {
+		if c.p4 == nil {
 			return 0, nil, 0, errNoSocket
 		}
-		n, cm, addr, err := p4.ReadFrom(b)
+		n, cm, addr, err := c.p4.ReadFrom(b)
 		ttl := 0
 		if cm != nil {
 			ttl = cm.TTL
 		}
 		return n, addr, ttl, err
 	case FamilyV6:
-		p6 := c.pc.IPv6PacketConn()
-		if p6 == nil {
+		if c.p6 == nil {
 			return 0, nil, 0, errNoSocket
 		}
-		n, cm, addr, err := p6.ReadFrom(b)
+		n, cm, addr, err := c.p6.ReadFrom(b)
 		ttl := 0
 		if cm != nil {
 			ttl = cm.HopLimit
@@ -83,4 +84,67 @@ func (c *icmpRawConn) ReadFromWithTTL(b []byte) (int, net.Addr, int, error) {
 	default:
 		return 0, nil, 0, fmt.Errorf("followit: unsupported address family %d", c.family)
 	}
+}
+
+func (c *posixRawConn) WriteTo(b []byte, dst net.Addr) (int, error) {
+	if c == nil || c.conn == nil {
+		return 0, errNoSocket
+	}
+	return c.conn.WriteTo(b, dst)
+}
+
+func (c *posixRawConn) Close() error {
+	if c == nil || c.conn == nil {
+		return errNoSocket
+	}
+	return c.conn.Close()
+}
+
+func (c *posixRawConn) SetTTL(ttl int) error {
+	if c == nil || c.conn == nil {
+		return errNoSocket
+	}
+	if ttl < 1 {
+		ttl = 1
+	}
+	if ttl > 255 {
+		ttl = 255
+	}
+	switch c.family {
+	case FamilyV4:
+		if c.p4 == nil {
+			return errNoSocket
+		}
+		return c.p4.SetTTL(ttl)
+	case FamilyV6:
+		if c.p6 == nil {
+			return errNoSocket
+		}
+		return c.p6.SetHopLimit(ttl)
+	default:
+		return fmt.Errorf("followit: unsupported address family %d", c.family)
+	}
+}
+
+func (c *posixRawConn) SetDF(enabled bool) error {
+	if c == nil || c.conn == nil {
+		return errNoSocket
+	}
+	if !enabled {
+		return nil
+	}
+	if c.raw == nil {
+		return errors.New("followit: raw socket does not expose SyscallConn")
+	}
+	raw, err := c.raw.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var serr error
+	if err := raw.Control(func(fd uintptr) {
+		serr = applySocketDF(c.family, fd)
+	}); err != nil {
+		return err
+	}
+	return serr
 }

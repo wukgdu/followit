@@ -48,22 +48,24 @@ const (
 
 // Notification is delivered to a pending probe when it completes.
 type Notification struct {
-	Outcome Outcome
-	Peer    net.IP
-	RTT     time.Duration
-	TTL     int // received IP TTL / IPv6 Hop Limit when available; 0 if unknown
-	MPLS    []MPLSStackEntry
-	Err     error
+	Outcome    Outcome
+	Peer       net.IP
+	RTT        time.Duration
+	TTL        int // received IP TTL / IPv6 Hop Limit when available; 0 if unknown
+	MPLS       []MPLSStackEntry
+	NextHopMTU int // Frag Needed (v4 code 4) / Packet Too Big (v6 type 2) reported MTU; 0 if none
+	Err        error
 }
 
 // Config controls engine initialization.
 type Config struct {
-	WantV4     bool
-	WantV6     bool
-	Source     net.IP
-	UDPPort    int
-	Quarantine time.Duration
-	Now        func() time.Time // test hook; nil means time.Now
+	WantV4       bool
+	WantV6       bool
+	Source       net.IP
+	UDPPort      int
+	Quarantine   time.Duration
+	DontFragment bool
+	Now          func() time.Time // test hook; nil means time.Now
 }
 
 type pendingKind int
@@ -78,15 +80,16 @@ const (
 type Pending struct {
 	C chan Notification
 
-	kind      pendingKind
-	family    Family
-	target    net.IP
-	targetKey string
-	key       uint32
-	seq       uint16
-	Port      uint16 // UDP destination port or TCP local source port
-	srcPort   uint16 // UDP local source port (bound before sending)
-	dstPort   uint16 // TCP destination port
+	kind          pendingKind
+	family        Family
+	target        net.IP
+	targetKey     string
+	key           uint32
+	seq           uint16
+	usesPortAlloc bool
+	Port          uint16 // UDP destination port or TCP local source port
+	srcPort       uint16 // UDP local source port (bound before sending)
+	dstPort       uint16 // TCP destination port
 
 	sentAt    atomic.Int64
 	sentValid atomic.Bool
@@ -239,6 +242,11 @@ func New(cfg Config) (*Engine, error) {
 			errs = append(errs, err)
 			continue
 		}
+		if cfg.DontFragment {
+			if dfc, ok := pc.(interface{ SetDF(bool) error }); ok {
+				_ = dfc.SetDF(true)
+			}
+		}
 		e.sockets[r.fam] = &rawSocket{family: r.fam, conn: pc}
 	}
 	if len(e.sockets) == 0 {
@@ -357,7 +365,7 @@ func (e *Engine) Close() {
 		e.wg.Wait()
 		e.mu.Lock()
 		for p := range e.active {
-			_, _ = e.completeLocked(p, OutcomeError, nil, 0, nil, errEngineClosed)
+			_, _ = e.completeLocked(p, OutcomeError, nil, 0, nil, 0, errEngineClosed)
 		}
 		e.mu.Unlock()
 	})
@@ -408,7 +416,7 @@ func (e *Engine) failSocketRead(fam Family, err error) {
 	famErr := e.familyErr[fam]
 	for p := range e.active {
 		if p.family == fam {
-			_, _ = e.completeLocked(p, OutcomeError, nil, 0, nil, famErr)
+			_, _ = e.completeLocked(p, OutcomeError, nil, 0, nil, 0, famErr)
 		}
 	}
 }
@@ -541,11 +549,12 @@ func (e *Engine) RegisterUDP(target net.IP, fam Family) (*Pending, error) {
 		return nil, errors.New("followit: invalid target IP")
 	}
 	p := &Pending{
-		C:         make(chan Notification, 1),
-		kind:      kindUDP,
-		family:    fam,
-		target:    target,
-		targetKey: addrKey(target),
+		C:             make(chan Notification, 1),
+		kind:          kindUDP,
+		family:        fam,
+		target:        target,
+		targetKey:     addrKey(target),
+		usesPortAlloc: true,
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -559,6 +568,35 @@ func (e *Engine) RegisterUDP(target net.IP, fam Family) (*Pending, error) {
 		return nil, err
 	}
 	p.Port = port
+	return p, nil
+}
+
+// RegisterUDPFixedDstPort registers a UDP pending probe with a caller-chosen
+// destination port instead of allocating a unique port from udpAlloc. The
+// caller must still bind and report its local source port with
+// BindUDPSourcePort before sending. Fixed-port registrations do not release an
+// allocator port when removed.
+func (e *Engine) RegisterUDPFixedDstPort(target net.IP, fam Family, dstPort int) (*Pending, error) {
+	target = NormalizeIP(target)
+	if target == nil {
+		return nil, errors.New("followit: invalid target IP")
+	}
+	if dstPort < 1 || dstPort > 65535 {
+		return nil, errors.New("followit: invalid UDP destination port")
+	}
+	p := &Pending{
+		C:         make(chan Notification, 1),
+		kind:      kindUDP,
+		family:    fam,
+		target:    target,
+		targetKey: addrKey(target),
+		Port:      uint16(dstPort),
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.registerPendingLocked(p); err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 
@@ -658,7 +696,9 @@ func (e *Engine) removePendingLocked(p *Pending) {
 				delete(e.udpByTuple, key)
 			}
 		}
-		e.udpAlloc.release(p.Port)
+		if p.usesPortAlloc {
+			e.udpAlloc.release(p.Port)
+		}
 	case kindTCP:
 		key := tcpTupleKey{srcPort: p.Port, dstPort: p.dstPort, target: p.targetKey}
 		if e.tcpByTuple[key] == p {
@@ -671,12 +711,12 @@ func (e *Engine) removePendingLocked(p *Pending) {
 	p.active = false
 }
 
-func (e *Engine) completeLocked(p *Pending, outcome Outcome, peer net.IP, ttl int, mpls []MPLSStackEntry, err error) (Notification, bool) {
+func (e *Engine) completeLocked(p *Pending, outcome Outcome, peer net.IP, ttl int, mpls []MPLSStackEntry, nextHopMTU int, err error) (Notification, bool) {
 	if !p.active {
 		return Notification{}, false
 	}
 	e.removePendingLocked(p)
-	n := Notification{Outcome: outcome, Peer: cloneIP(NormalizeIP(peer)), TTL: ttl, MPLS: cloneMPLS(mpls), Err: err}
+	n := Notification{Outcome: outcome, Peer: cloneIP(NormalizeIP(peer)), TTL: ttl, MPLS: cloneMPLS(mpls), NextHopMTU: nextHopMTU, Err: err}
 	if outcome != OutcomeError && p.sentValid.Load() {
 		diff := e.now().UnixNano() - p.sentAt.Load()
 		if diff > 0 {
@@ -695,7 +735,7 @@ func (e *Engine) completeLocked(p *Pending, outcome Outcome, peer net.IP, ttl in
 func (e *Engine) Complete(p *Pending, outcome Outcome, peer net.IP) (Notification, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.completeLocked(p, outcome, peer, 0, nil, nil)
+	return e.completeLocked(p, outcome, peer, 0, nil, 0, nil)
 }
 
 // Unregister removes a pending probe and releases its identifiers. Late
@@ -704,6 +744,32 @@ func (e *Engine) Unregister(p *Pending) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.removePendingLocked(p)
+}
+
+// SetDF enables or disables the Don't Fragment socket option on the raw
+// sockets that support it. It is best-effort for platforms without a DF
+// socket option and is intended for an engine dedicated to PMTU probing.
+func (e *Engine) SetDF(enabled bool) error {
+	e.mu.Lock()
+	sockets := make([]*rawSocket, 0, len(e.sockets))
+	for _, s := range e.sockets {
+		sockets = append(sockets, s)
+	}
+	e.mu.Unlock()
+	var first error
+	for _, s := range sockets {
+		if s == nil || s.conn == nil {
+			continue
+		}
+		dfc, ok := s.conn.(interface{ SetDF(bool) error })
+		if !ok {
+			continue
+		}
+		if err := dfc.SetDF(enabled); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
 }
 
 // SendICMP serializes TTL/HopLimit selection and the raw write on the shared

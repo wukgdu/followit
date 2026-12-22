@@ -13,8 +13,8 @@
 *Illustrative terminal output: `trace --report`, `trace --stream`, `trace --tui`,
 `mtr --report`, `ping`, and interactive MTR TUI.*
 
-`followit` is a pure-Go traceroute, MTR and ICMP ping tool, provided both as an
-embeddable Go library and as a CLI with a terminal UI (Bubble Tea v2). It sends
+`followit` is a pure-Go traceroute, MTR, ICMP ping and path-MTU discovery tool,
+provided both as an embeddable Go library and as a CLI with a terminal UI (Bubble Tea v2). It sends
 and receives ICMP, UDP and TCP probes directly through raw sockets — it never
 executes system `ping`, `traceroute`, `tracert` or `mtr` commands, and never
 makes third-party HTTP requests.
@@ -23,7 +23,9 @@ makes third-party HTTP requests.
 
 - **One binary for trace, ping and MTR**: classic traceroute output, live
   per-hop streaming, ICMP/ICMPv6 ping, MTR reports and streams, plus interactive
-  full-screen TUIs for both trace and MTR.
+  full-screen TUIs for both trace and MTR, plus path-MTU discovery with `pmtu`.
+- **Structured JSON output**: schema-versioned JSON reports and streamed NDJSON
+  for trace, MTR, ping and PMTU via `--json`/`--output`.
 - **Pure Go, no external commands**: direct raw-socket probing with no
   `ping`/`traceroute`/`tracert`/`mtr` shell-outs and no cgo.
 - **ICMP, UDP and TCP over IPv4 and IPv6**: choose the probe protocol with `-p`,
@@ -125,6 +127,7 @@ with `-`; a flag placed after a target is reported as a usage error (exit code
 # ICMP ping (runs until interrupted by default; -c limits requests)
 sudo followit ping www.baidu.com
 sudo followit ping -c 4 -i 1s 8.8.8.8
+sudo followit ping -c 4 --json 8.8.8.8
 
 # Traceroute (default ICMP; "trace" subcommand optional)
 # On a TTY with one target, the full-screen trace TUI opens by default.
@@ -138,6 +141,13 @@ sudo followit trace -6 2606:4700:4700::1111
 sudo followit trace --sequential -m 20 example.com
 sudo followit trace --stream www.baidu.com  # print each hop as it completes
 sudo followit trace --tui www.baidu.com     # explicit TUI (default on TTY for one target)
+sudo followit trace --report --json 8.8.8.8 # schema-1 JSON report (also forces report on TTY)
+
+# Path MTU discovery (UDP/ICMP DF probes; CLI default protocol is UDP)
+sudo followit pmtu 8.8.8.8
+sudo followit pmtu --per-hop 8.8.8.8
+sudo followit pmtu --json --output pmtu.json 8.8.8.8
+sudo followit pmtu --stream --json 8.8.8.8
 
 # MTR: on a TTY with a single target, the Bubble Tea v2 TUI starts by default
 sudo followit mtr 8.8.8.8
@@ -171,9 +181,43 @@ followit [flags] <target> [target...]        trace (same as "followit trace")
 followit ping [flags] <target>               ICMP echo ping
 followit trace [flags] <target> [target...]  traceroute text output
 followit mtr [flags] <target> [target...]    MTR: TUI on TTY/single target, otherwise report
+followit pmtu [flags] <target>               discover path MTU using DF probes
 followit version
 followit help [command]
 ```
+
+### JSON output
+
+`--json` selects schema-1 JSON output. Report modes emit one `ExportDocument`
+envelope (`schema`, `tool`, `version`, `generated_at`, `mode`, `options`,
+`results`); `--stream --json` emits one NDJSON event envelope per line with a
+monotonically increasing `seq` (trace/MTR/PMTU). `--json` without `--stream`
+forces report mode even on a TTY; `--json --tui` is a usage error. JSON errors
+still go to stderr: target-level errors appear in the document's `err` fields
+with exit code 1, while engine initialization and option/usage errors produce
+no stdout and exit 1/2 respectively. Report files written with `--output` use a
+temporary file plus atomic rename; stream files are written incrementally.
+Empty collections are always emitted as `[]`/`{}`; nullable scalars use JSON
+`null`; durations are floating-point milliseconds (`*_ms`). MPLS metadata is
+always included in JSON regardless of `--show-mpls`.
+
+### PMTU command
+
+`followit pmtu [flags] <target>` sends DF probes and binary-searches for the
+largest payload that reaches the destination, reporting the L3 path MTU
+(`MTU = payload + 20/40 IP header + 8 ICMP/UDP header`). The CLI protocol
+defaults to UDP (library zero value defaults to ICMP); supported protocols are
+`udp` and `icmp`. `--per-hop` performs one TTL sweep with a payload just above
+the path MTU to locate the bottleneck hop and reports each hop's reported link
+MTU. Local `EMSGSIZE`, router Frag Needed / IPv6 Packet Too Big, and timeout
+(blackhole suspected) are handled separately; IPv6 PTB values below 1280 are
+clamped to 1280. DF socket options are best-effort on unsupported platforms.
+A discovered MTU exits 0 even when blackhole is suspected; failure to determine
+an MTU exits 1; usage errors exit 2. Flags: `-p/--protocol`, `-4/-6`,
+`-P/--port` (default 33434), `-w/--timeout` (2s), `--retries` (2, 0–10),
+`--min-size` (8), `--max-size` (0 = protocol ceiling), `--per-hop`,
+`-f/--first-hop`, `-m/--max-hops`, `--source`, `--rdns`, `--json`, `--output`,
+`--stream`.
 
 ### Trace and MTR common flags
 
@@ -193,6 +237,8 @@ followit help [command]
 | `--show-mpls` | off | show MPLS label stacks from ICMP extension objects (RFC 4950) in CLI text/TUI output; default off (library results always collect labels) |
 | `--source string` | empty | optional local source IP literal; its family must match the target |
 | `--payload-size int` | `56` | payload bytes for ICMP/UDP (protocol ceilings: 8–65507 for IPv4/auto; 8–65527 with IPv6-only `-6`; includes 4-byte key + 4-byte per-engine token) |
+| `--json` | off | output a schema-1 JSON report (forces report mode; NDJSON with `--stream`) |
+| `--output string` | stdout | write report/JSON output to `FILE` (`-` means stdout); report files use atomic replace, stream files are written incrementally |
 | `-h, --help` | | show help |
 
 `--show-mpls` parses RFC 4884 multi-part ICMP extensions and RFC 4950 MPLS Label
@@ -302,10 +348,12 @@ inspected; press `q` or `Ctrl+C` to exit.
 | `--tui` | TTY auto | force the interactive TUI (single target, requires a TTY) |
 
 Mode selection: a single target on a TTY without `--report`/`--stream` opens
-the TUI; `--report` prints a final table (default 10 cycles unless `-c` is
-given); `--stream` prints each completed cycle; multiple targets always use
-report mode; `--tui` and `--stream` reject multiple targets with exit code `2`.
-Non-TTY single-target `mtr` without flags also uses report mode with 10 cycles.
+the TUI; `--json` (without `--stream`) or `--output` forces report mode and
+`--json --tui`/`--output --tui` are usage errors; `--report` prints a final
+table (default 10 cycles unless `-c` is given); `--stream` prints each
+completed cycle; multiple targets always use report mode; `--tui` and `--stream`
+reject multiple targets with exit code `2`. Non-TTY single-target `mtr` without
+flags also uses report mode with 10 cycles.
 
 ### Ping flags
 
@@ -321,11 +369,15 @@ Non-TTY single-target `mtr` without flags also uses report mode with 10 cycles.
 | `--source string` | empty | optional local source IP literal; its family must match the target |
 | `--payload-size int` | `56` | ICMP Echo data bytes (protocol ceilings: 8–65507 for IPv4/auto; 8–65527 with IPv6-only `-6`; includes 4-byte key + 4-byte per-engine token) |
 | `--sequential` | off | wait for each probe's reply or timeout before waiting the interval and sending the next request |
+| `--json` | off | output one final schema-1 JSON summary instead of text |
+| `--output string` | stdout | write report/JSON output to `FILE` (`-` means stdout) |
 | `-h, --help` | | show help |
 
 `followit ping` accepts one target and only the flags in the table above;
 trace/MTR flags such as `-p`, `-m`, `-f`, `-q`, `-P`, `--parallel`, and
-`--rdns` are not valid for ping. By default it sends ICMP/ICMPv6 Echo requests
+`--rdns` are not valid for ping, and `ping --stream` is a usage error. JSON
+output is emitted once at the end as `PingResultDTO`; per-reply JSON and ping
+NDJSON are not provided. By default it sends ICMP/ICMPv6 Echo requests
 on the configured interval without waiting for the previous timeout before
 scheduling the next request. At most `--max-in-flight` probes (default `32`)
 are in flight at once; when every slot is busy, a due send waits for a
@@ -721,10 +773,9 @@ extension headers. Malformed/truncated packets are ignored and fuzzed.
 
 - IPv6 quoted packets that are non-first fragments cannot expose transport
   headers and are ignored.
-- Not in v1: ASN/GeoIP/WHOIS enrichment, non-MPLS ICMP extension objects, PMTU /
-  tracepath, JSON/CSV export, multi-target TUI, active Paris-style ECMP
-  probing, daemon/config files, MCP server, Web UI, auto-update, remote probe
-  networks.
+- Not in v1: ASN/GeoIP/WHOIS enrichment, non-MPLS ICMP extension objects,
+  CSV/HTML/SVG export, multi-target TUI, active Paris-style ECMP probing,
+  daemon/config files, MCP server, Web UI, auto-update, remote probe networks.
 
 ## Development
 
@@ -742,7 +793,7 @@ make goreleaser               # run GoReleaser (release --clean) using .goreleas
 
 `scripts/release.sh` builds statically linked `linux/darwin/windows` binaries for
 `amd64`/`arm64` (`windows/amd64` only for Windows), injects the version into
-`internal/cli.Version`, packages each target with `LICENSE`, `README.md`,
+`followit.Version`, packages each target with `LICENSE`, `README.md`,
 `README.zh-CN.md`, `CHANGELOG.md` and `NOTICE`, and writes
 `dist/checksums.txt` with SHA-256 checksums. It runs locally without GoReleaser
 and writes the same artifact layout as `.goreleaser.yml` to the git-ignored
@@ -753,7 +804,7 @@ are not necessarily bit-identical to a GoReleaser run).
 
 `.goreleaser.yml` is configured for pure-Go (`CGO_ENABLED=0`) cross-builds:
 `linux`/`darwin` `amd64` + `arm64` and `windows/amd64`, with version injection
-into `internal/cli.Version`, `.tar.gz` archives (`.zip` for Windows) and
+into `followit.Version`, `.tar.gz` archives (`.zip` for Windows) and
 `checksums.txt`. GoReleaser writes its build output to `dist/` (also
 git-ignored).
 

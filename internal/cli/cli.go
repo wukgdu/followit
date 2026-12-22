@@ -4,6 +4,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -17,11 +18,13 @@ import (
 	"golang.org/x/term"
 
 	"github.com/wukgdu/followit"
+	"github.com/wukgdu/followit/internal/engine"
+	"github.com/wukgdu/followit/internal/probe"
 	"github.com/wukgdu/followit/internal/tui"
 )
 
 // Version is the CLI version reported by "followit version".
-var Version = "0.5.2"
+var Version = followit.Version
 
 // Run executes the CLI with the given arguments and streams and returns the
 // process exit code (0 success, 1 engine/target/runtime error, 2 usage error).
@@ -49,6 +52,8 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return runTrace(ctx, args[1:], stdin, stdout, stderr)
 	case "mtr":
 		return runMTR(ctx, args[1:], stdin, stdout, stderr)
+	case "pmtu":
+		return runPMTU(ctx, args[1:], stdout, stderr)
 	case "version":
 		return runVersion(args[1:], stdout, stderr)
 	case "help":
@@ -100,10 +105,11 @@ func registerDurationAlias(fs *flag.FlagSet, p *time.Duration, def time.Duration
 }
 
 func maxPayloadSizeForIPVersion(ipv followit.IPVersion) int {
+	fam := engine.FamilyV4
 	if ipv == followit.IPv6 {
-		return 65527
+		fam = engine.FamilyV6
 	}
-	return 65507
+	return probe.MaxPayloadForFamily(fam)
 }
 
 func registerCommon(fs *flag.FlagSet, defaultQueries int, defaultTimeout time.Duration) *commonFlags {
@@ -139,6 +145,8 @@ func traceMTRCommonUsage() string {
       --sequential         disable multi-TTL concurrency (traditional hop-by-hop)
       --rdns               enable reverse DNS lookup (default off; no DNS when off)
       --show-mpls          show MPLS label stacks from ICMP extensions (default off)
+      --json               output a JSON report (forces report mode; NDJSON with --stream)
+      --output string      write report/JSON output to FILE instead of stdout ("-"=stdout)
       --source string      optional local source IP literal
       --payload-size int   payload bytes for ICMP/UDP (default 56, range 8..65507; 8..65527 IPv6-only)
   -h, --help               show this help
@@ -154,6 +162,8 @@ func pingFlagsUsage() string {
   -w, --timeout duration    per-reply timeout (default 3s)
   -4, --ipv4                force IPv4
   -6, --ipv6                force IPv6 (mutually exclusive with -4/--ipv4)
+      --json                output a final JSON summary instead of text
+      --output string       write report/JSON output to FILE instead of stdout ("-"=stdout)
       --source string       optional local source IP literal
       --payload-size int    ICMP Echo data bytes (default 56, range 8..65507; 8..65527 IPv6-only)
       --sequential          wait for each reply/timeout before sending the next request
@@ -169,6 +179,7 @@ Usage:
   followit ping [flags] <target>               ICMP echo ping
   followit trace [flags] <target> [target...]  traceroute
   followit mtr [flags] <target> [target...]    MTR: TUI on a TTY for one target; --report/--stream text
+  followit pmtu [flags] <target>               discover path MTU (DF probing)
   followit version                             print version
   followit help [command]                      show general or command help
 
@@ -361,16 +372,19 @@ func buildCommonOptions(cf *commonFlags) (followit.Options, error) {
 		PayloadSize: cf.payloadSize,
 		ResolveRDNS: cf.rdns,
 		Source:      cf.source,
+		ShowMPLS:    cf.showMPLS,
 	}, nil
 }
 
 type traceConfig struct {
-	report   bool
-	stream   bool
-	tui      bool
-	showMPLS bool
-	targets  []string
-	opt      followit.Options
+	report     bool
+	stream     bool
+	tui        bool
+	jsonOutput bool
+	output     string
+	showMPLS   bool
+	targets    []string
+	opt        followit.Options
 }
 
 func parseTraceArgs(args []string) (traceConfig, bool, error) {
@@ -378,10 +392,13 @@ func parseTraceArgs(args []string) (traceConfig, bool, error) {
 	fs := flag.NewFlagSet("followit trace", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	cf := registerCommon(fs, 3, 3*time.Second)
-	var reportMode, streamMode, tuiMode bool
+	var reportMode, streamMode, tuiMode, jsonOutput bool
+	output := ""
 	registerBoolAlias(fs, &reportMode, false, "report")
 	registerBoolAlias(fs, &streamMode, false, "stream")
 	registerBoolAlias(fs, &tuiMode, false, "tui")
+	registerBoolAlias(fs, &jsonOutput, false, "json")
+	registerStringAlias(fs, &output, "", "output")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return cfg, true, nil
@@ -404,6 +421,12 @@ func parseTraceArgs(args []string) (traceConfig, bool, error) {
 	if streamMode && tuiMode {
 		return cfg, false, errors.New("--stream and --tui are mutually exclusive")
 	}
+	if jsonOutput && tuiMode {
+		return cfg, false, errors.New("--json and --tui are mutually exclusive")
+	}
+	if output != "" && tuiMode {
+		return cfg, false, errors.New("--output and --tui are mutually exclusive")
+	}
 	if streamMode && len(targets) > 1 {
 		return cfg, false, errors.New("--stream supports a single target only")
 	}
@@ -420,6 +443,8 @@ func parseTraceArgs(args []string) (traceConfig, bool, error) {
 	cfg.report = reportMode
 	cfg.stream = streamMode
 	cfg.tui = tuiMode
+	cfg.jsonOutput = jsonOutput
+	cfg.output = output
 	cfg.showMPLS = cf.showMPLS
 	cfg.targets = targets
 	cfg.opt = opt
@@ -583,6 +608,8 @@ func traceModeFor(cfg traceConfig, tty bool) string {
 		return "stream"
 	case cfg.tui:
 		return "tui"
+	case cfg.jsonOutput || cfg.output != "":
+		return "report"
 	case tty && len(cfg.targets) == 1:
 		return "tui"
 	default:
@@ -615,7 +642,24 @@ func runTrace(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		return 0
 	}
 	if mode == "stream" {
-		return runTraceStream(ctx, cfg.targets[0], cfg.opt, stdout, stderr, cfg.showMPLS)
+		out, closeOut, openErr := openStreamOutput(stdout, cfg.output)
+		if openErr != nil {
+			printError(stderr, "", openErr)
+			return 1
+		}
+		var code int
+		if cfg.jsonOutput {
+			code = runTraceStreamJSON(ctx, cfg.targets[0], cfg.opt, out, stderr)
+		} else {
+			code = runTraceStream(ctx, cfg.targets[0], cfg.opt, out, stderr, cfg.showMPLS)
+		}
+		if closeErr := closeOut(); closeErr != nil {
+			printError(stderr, "", closeErr)
+			if code == 0 {
+				code = 1
+			}
+		}
+		return code
 	}
 	results, err := followit.Trace(ctx, cfg.targets, cfg.opt)
 	if err != nil {
@@ -626,22 +670,40 @@ func runTrace(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		return 1
 	}
 	failed := false
-	printed := false
-	for i, r := range results {
-		if r.Err != nil && len(r.Hops) == 0 {
-			failed = true
-			printError(stderr, cfg.targets[i], r.Err)
-			continue
+	var buf bytes.Buffer
+	if cfg.jsonOutput {
+		if err := followit.WriteTraceJSON(&buf, results, cfg.opt); err != nil {
+			printError(stderr, "", err)
+			return 1
 		}
-		if printed {
-			fmt.Fprintln(stdout)
+		for i, r := range results {
+			if r.Err != nil {
+				failed = true
+				printError(stderr, cfg.targets[i], r.Err)
+			}
 		}
-		followit.FormatTrace(stdout, traceResultForDisplay(r, cfg.showMPLS))
-		printed = true
-		if r.Err != nil {
-			failed = true
-			printError(stderr, cfg.targets[i], r.Err)
+	} else {
+		printed := false
+		for i, r := range results {
+			if r.Err != nil && len(r.Hops) == 0 {
+				failed = true
+				printError(stderr, cfg.targets[i], r.Err)
+				continue
+			}
+			if printed {
+				fmt.Fprintln(&buf)
+			}
+			followit.FormatTrace(&buf, traceResultForDisplay(r, cfg.showMPLS))
+			printed = true
+			if r.Err != nil {
+				failed = true
+				printError(stderr, cfg.targets[i], r.Err)
+			}
 		}
+	}
+	if err := writeReportBytes(stdout, cfg.output, buf.Bytes()); err != nil {
+		printError(stderr, "", err)
+		return 1
 	}
 	if failed {
 		return 1
@@ -650,9 +712,11 @@ func runTrace(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 }
 
 type pingConfig struct {
-	target string
-	yes    bool
-	opt    followit.PingOptions
+	target     string
+	yes        bool
+	jsonOutput bool
+	output     string
+	opt        followit.PingOptions
 }
 
 func parsePingArgs(args []string) (pingConfig, bool, error) {
@@ -676,6 +740,11 @@ func parsePingArgs(args []string) (pingConfig, bool, error) {
 	registerBoolAlias(fs, &sequential, false, "sequential")
 	registerIntAlias(fs, &maxInFlight, 32, "max-in-flight")
 	registerBoolAlias(fs, &yes, false, "yes")
+	var jsonOutput, streamMode bool
+	output := ""
+	registerBoolAlias(fs, &jsonOutput, false, "json")
+	registerBoolAlias(fs, &streamMode, false, "stream")
+	registerStringAlias(fs, &output, "", "output")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return cfg, true, nil
@@ -691,6 +760,9 @@ func parsePingArgs(args []string) (pingConfig, bool, error) {
 	}
 	if len(targets) > 1 {
 		return cfg, false, errors.New("ping supports a single target only")
+	}
+	if streamMode {
+		return cfg, false, errors.New("ping does not support --stream")
 	}
 	if ipv4 && ipv6 {
 		return cfg, false, fmt.Errorf("%w: -4/--ipv4 and -6/--ipv6 are mutually exclusive", followit.ErrInvalidArg)
@@ -740,6 +812,8 @@ func parsePingArgs(args []string) (pingConfig, bool, error) {
 	}
 	cfg.target = targets[0]
 	cfg.yes = yes
+	cfg.jsonOutput = jsonOutput
+	cfg.output = output
 	cfg.opt = followit.PingOptions{
 		Count:       count,
 		Interval:    interval,
@@ -884,6 +958,13 @@ func runPing(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	if payloadSize <= 0 {
 		payloadSize = 56
 	}
+	jsonMode := cfg.jsonOutput
+	var textBuf *bytes.Buffer
+	textOut := stdout
+	if !jsonMode && cfg.output != "" && cfg.output != "-" {
+		textBuf = &bytes.Buffer{}
+		textOut = textBuf
+	}
 	headerPrinted := false
 	printHeader := func(addr net.IP) {
 		if headerPrinted {
@@ -893,18 +974,23 @@ func runPing(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		if addr != nil {
 			ip = fmt.Sprintf(" (%s)", addr.String())
 		}
-		fmt.Fprintf(stdout, "followit ping  %s%s  protocol: icmp  payload: %d bytes\n",
+		fmt.Fprintf(textOut, "followit ping  %s%s  protocol: icmp  payload: %d bytes\n",
 			cfg.target, ip, payloadSize)
 		headerPrinted = true
 	}
 	cfg.opt.OnResolved = func(addr net.IP) {
-		printHeader(addr)
+		if !jsonMode {
+			printHeader(addr)
+		}
 	}
 	cfg.opt.OnReply = func(reply followit.PingReply) {
+		if jsonMode {
+			return
+		}
 		if !headerPrinted {
 			printHeader(nil)
 		}
-		writePingReply(stdout, reply, payloadSize)
+		writePingReply(textOut, reply, payloadSize)
 	}
 	result, err := followit.Ping(ctx, cfg.target, cfg.opt)
 	if err != nil {
@@ -917,6 +1003,30 @@ func runPing(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	if result == nil {
 		return 1
 	}
+	if jsonMode {
+		var buf bytes.Buffer
+		if err := followit.WritePingJSON(&buf, result, cfg.opt); err != nil {
+			printError(stderr, "", err)
+			return 1
+		}
+		if err := writeReportBytes(stdout, cfg.output, buf.Bytes()); err != nil {
+			printError(stderr, "", err)
+			return 1
+		}
+		if result.Err != nil &&
+			!errors.Is(result.Err, context.Canceled) &&
+			!errors.Is(result.Err, context.DeadlineExceeded) {
+			printError(stderr, cfg.target, result.Err)
+			if errors.Is(result.Err, followit.ErrInvalidArg) {
+				return 2
+			}
+			return 1
+		}
+		if result.Received == 0 {
+			return 1
+		}
+		return 0
+	}
 	if result.Err != nil &&
 		!errors.Is(result.Err, context.Canceled) &&
 		!errors.Is(result.Err, context.DeadlineExceeded) {
@@ -928,7 +1038,13 @@ func runPing(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	}
 	if result.Sent > 0 || headerPrinted {
 		printHeader(result.Addr)
-		writePingSummary(stdout, cfg.target, result)
+		writePingSummary(textOut, cfg.target, result)
+	}
+	if textBuf != nil {
+		if err := writeReportBytes(stdout, cfg.output, textBuf.Bytes()); err != nil {
+			printError(stderr, "", err)
+			return 1
+		}
 	}
 	if result.Received == 0 {
 		return 1
@@ -937,10 +1053,12 @@ func runPing(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 }
 
 type mtrConfig struct {
-	mode     string
-	targets  []string
-	opt      followit.MTROptions
-	showMPLS bool
+	mode       string
+	targets    []string
+	opt        followit.MTROptions
+	jsonOutput bool
+	output     string
+	showMPLS   bool
 }
 
 func parseMTRArgs(args []string, stdin io.Reader, stdout io.Writer) (mtrConfig, bool, error) {
@@ -951,13 +1069,16 @@ func parseMTRArgs(args []string, stdin io.Reader, stdout io.Writer) (mtrConfig, 
 	cycles := 0
 	interval := time.Second
 	rediscoveryThreshold := followit.DefaultRediscoveryThreshold
-	var reportMode, streamMode, tuiMode bool
+	var reportMode, streamMode, tuiMode, jsonOutput bool
+	output := ""
 	registerIntAlias(fs, &cycles, 0, "c", "cycles")
 	registerDurationAlias(fs, &interval, time.Second, "i", "interval")
 	registerIntAlias(fs, &rediscoveryThreshold, followit.DefaultRediscoveryThreshold, "rediscovery-threshold")
 	registerBoolAlias(fs, &reportMode, false, "report")
 	registerBoolAlias(fs, &streamMode, false, "stream")
 	registerBoolAlias(fs, &tuiMode, false, "tui")
+	registerBoolAlias(fs, &jsonOutput, false, "json")
+	registerStringAlias(fs, &output, "", "output")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return cfg, true, nil
@@ -976,6 +1097,12 @@ func parseMTRArgs(args []string, stdin io.Reader, stdout io.Writer) (mtrConfig, 
 	}
 	if tuiMode && (reportMode || streamMode) {
 		return cfg, false, errors.New("--tui cannot be combined with --report or --stream")
+	}
+	if jsonOutput && tuiMode {
+		return cfg, false, errors.New("--json and --tui are mutually exclusive")
+	}
+	if output != "" && tuiMode {
+		return cfg, false, errors.New("--output and --tui are mutually exclusive")
 	}
 	if (tuiMode || streamMode) && len(targets) > 1 {
 		return cfg, false, errors.New("--tui and --stream support a single target only")
@@ -1010,6 +1137,8 @@ func parseMTRArgs(args []string, stdin io.Reader, stdout io.Writer) (mtrConfig, 
 		mode = "tui"
 	case len(targets) > 1:
 		mode = "report"
+	case jsonOutput || output != "":
+		mode = "report"
 	default:
 		if isTTY {
 			mode = "tui"
@@ -1026,6 +1155,8 @@ func parseMTRArgs(args []string, stdin io.Reader, stdout io.Writer) (mtrConfig, 
 	}
 	cfg.mode = mode
 	cfg.targets = targets
+	cfg.jsonOutput = jsonOutput
+	cfg.output = output
 	cfg.showMPLS = cf.showMPLS
 	cfg.opt = followit.MTROptions{
 		Options:              baseOpt,
@@ -1095,22 +1226,40 @@ func runMTR(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 			return 1
 		}
 		failed := false
-		printed := false
-		for i, r := range reports {
-			if r.Err != nil && r.Cycles == 0 {
-				failed = true
-				printError(stderr, cfg.targets[i], r.Err)
-				continue
+		var buf bytes.Buffer
+		if cfg.jsonOutput {
+			if err := followit.WriteMTRJSON(&buf, reports, cfg.opt); err != nil {
+				printError(stderr, "", err)
+				return 1
 			}
-			if printed {
-				fmt.Fprintln(stdout)
+			for i, r := range reports {
+				if r.Err != nil {
+					failed = true
+					printError(stderr, cfg.targets[i], r.Err)
+				}
 			}
-			followit.FormatMTR(stdout, mtrReportForDisplay(r, cfg.showMPLS))
-			printed = true
-			if r.Err != nil {
-				failed = true
-				printError(stderr, cfg.targets[i], r.Err)
+		} else {
+			printed := false
+			for i, r := range reports {
+				if r.Err != nil && r.Cycles == 0 {
+					failed = true
+					printError(stderr, cfg.targets[i], r.Err)
+					continue
+				}
+				if printed {
+					fmt.Fprintln(&buf)
+				}
+				followit.FormatMTR(&buf, mtrReportForDisplay(r, cfg.showMPLS))
+				printed = true
+				if r.Err != nil {
+					failed = true
+					printError(stderr, cfg.targets[i], r.Err)
+				}
 			}
+		}
+		if err := writeReportBytes(stdout, cfg.output, buf.Bytes()); err != nil {
+			printError(stderr, "", err)
+			return 1
 		}
 		if failed {
 			return 1
@@ -1118,19 +1267,42 @@ func runMTR(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		return 0
 
 	case "stream":
+		out, closeOut, openErr := openStreamOutput(stdout, cfg.output)
+		if openErr != nil {
+			printError(stderr, "", openErr)
+			return 1
+		}
+		if cfg.jsonOutput {
+			code := runMTRStreamJSON(ctx, cfg.targets[0], cfg.opt, out, stderr)
+			if closeErr := closeOut(); closeErr != nil {
+				printError(stderr, "", closeErr)
+				if code == 0 {
+					code = 1
+				}
+			}
+			return code
+		}
 		ch, err := followit.MTRStream(ctx, cfg.targets[0], cfg.opt)
 		if err != nil {
+			_ = closeOut()
 			printError(stderr, "", err)
 			if errors.Is(err, followit.ErrInvalidArg) {
 				return 2
 			}
 			return 1
 		}
-		if err := writeMTRStream(stdout, ch, cfg.showMPLS); err != nil {
+		code := 0
+		if err := writeMTRStream(out, ch, cfg.showMPLS); err != nil {
 			printError(stderr, cfg.targets[0], err)
-			return 1
+			code = 1
 		}
-		return 0
+		if closeErr := closeOut(); closeErr != nil {
+			printError(stderr, "", closeErr)
+			if code == 0 {
+				code = 1
+			}
+		}
+		return code
 
 	case "tui":
 		if err := tui.RunWithOutput(ctx, cfg.targets[0], cfg.opt, stdout, cfg.showMPLS); err != nil {
@@ -1144,7 +1316,6 @@ func runMTR(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	}
 	return 2
 }
-
 func runVersion(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		if strings.HasPrefix(args[0], "-") && (args[0] == "-h" || args[0] == "--help" || args[0] == "-help") {
@@ -1169,6 +1340,8 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 		usageTrace(stdout)
 	case "mtr":
 		usageMTR(stdout)
+	case "pmtu":
+		usagePMTU(stdout)
 	case "version":
 		usageVersion(stdout)
 	case "help":

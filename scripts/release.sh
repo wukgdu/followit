@@ -20,7 +20,7 @@ if [[ -z "$version" ]]; then
   fi
 fi
 if [[ -z "$version" ]]; then
-  version=$(sed -n 's/^var Version = "\(.*\)"/\1/p' internal/cli/cli.go | head -n 1)
+  version=$(sed -n 's/^var Version = "\(.*\)"/\1/p' version.go | head -n 1)
 fi
 version="${version#v}"
 if [[ ! "$version" =~ ^[0-9A-Za-z._+-]+$ ]]; then
@@ -88,7 +88,7 @@ for target in "${targets[@]}"; do
   echo "==> building ${goos}/${goarch}"
   CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
     go build -trimpath \
-    -ldflags "-s -w -X github.com/wukgdu/followit/internal/cli.Version=${version}" \
+    -ldflags "-s -w -X github.com/wukgdu/followit.Version=${version}" \
     -o "$stage/$bin" ./cmd/followit
 
   cp "${docs[@]}" "$stage/"

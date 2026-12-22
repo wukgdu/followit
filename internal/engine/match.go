@@ -43,10 +43,10 @@ func (e *Engine) HandleICMPWithTTL(fam Family, data []byte, peer net.IP, ttl int
 				e.handleEchoReply(fam, msg, peer, ttl)
 			case ipv4.ICMPTypeTimeExceeded:
 				if msg.Code == 0 || msg.Code == 1 {
-					e.handleError(fam, msg, peer, ttl, true, msg.Code, data)
+					e.handleError(fam, msg, peer, ttl, true, false, msg.Code, data)
 				}
 			case ipv4.ICMPTypeDestinationUnreachable:
-				e.handleError(fam, msg, peer, ttl, false, msg.Code, data)
+				e.handleError(fam, msg, peer, ttl, false, false, msg.Code, data)
 			}
 		}
 	case FamilyV6:
@@ -57,10 +57,14 @@ func (e *Engine) HandleICMPWithTTL(fam Family, data []byte, peer net.IP, ttl int
 				e.handleEchoReply(fam, msg, peer, ttl)
 			case ipv6.ICMPTypeTimeExceeded:
 				if msg.Code == 0 || msg.Code == 1 {
-					e.handleError(fam, msg, peer, ttl, true, msg.Code, data)
+					e.handleError(fam, msg, peer, ttl, true, false, msg.Code, data)
 				}
 			case ipv6.ICMPTypeDestinationUnreachable:
-				e.handleError(fam, msg, peer, ttl, false, msg.Code, data)
+				e.handleError(fam, msg, peer, ttl, false, false, msg.Code, data)
+			case ipv6.ICMPTypePacketTooBig:
+				if msg.Code == 0 {
+					e.handleError(fam, msg, peer, ttl, false, true, 0, data)
+				}
 			}
 		}
 	}
@@ -95,15 +99,17 @@ func (e *Engine) handleEchoReply(fam Family, msg *icmp.Message, peer net.IP, ttl
 	if int(p.seq) != echo.Seq || !peer.Equal(p.target) {
 		return
 	}
-	_, _ = e.completeLocked(p, OutcomeDestination, peer, ttl, nil, nil)
+	_, _ = e.completeLocked(p, OutcomeDestination, peer, ttl, nil, 0, nil)
 }
 
-func (e *Engine) handleError(fam Family, msg *icmp.Message, peer net.IP, ttl int, timeExceeded bool, code int, rawICMP []byte) {
+func (e *Engine) handleError(fam Family, msg *icmp.Message, peer net.IP, ttl int, timeExceeded, packetTooBig bool, code int, rawICMP []byte) {
 	var raw []byte
 	switch body := msg.Body.(type) {
 	case *icmp.TimeExceeded:
 		raw = body.Data
 	case *icmp.DstUnreach:
+		raw = body.Data
+	case *icmp.PacketTooBig:
 		raw = body.Data
 	default:
 		return
@@ -140,7 +146,20 @@ func (e *Engine) handleError(fam Family, msg *icmp.Message, peer net.IP, ttl int
 	// unrelated ICMP traffic on the raw socket cannot trigger MPLS allocations,
 	// and keep matching/completion atomic with probe timeout unregistration.
 	mpls := ExtractMPLS(rawICMP, fam)
-	_, _ = e.completeLocked(p, outcome, peer, ttl, mpls, nil)
+	nextHopMTU := 0
+	if packetTooBig {
+		if len(rawICMP) >= 8 {
+			mtu := binary.BigEndian.Uint32(rawICMP[4:8])
+			if uint64(mtu) <= uint64(int(^uint(0)>>1)) {
+				nextHopMTU = int(mtu)
+			}
+		}
+	} else if !timeExceeded && fam == FamilyV4 && code == 4 {
+		if len(rawICMP) >= 8 {
+			nextHopMTU = int(binary.BigEndian.Uint16(rawICMP[6:8]))
+		}
+	}
+	_, _ = e.completeLocked(p, outcome, peer, ttl, mpls, nextHopMTU, nil)
 }
 
 func (e *Engine) matchErrorPendingLocked(fam Family, quoted *Quoted) *Pending {

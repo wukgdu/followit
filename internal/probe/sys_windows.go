@@ -13,8 +13,19 @@ import (
 )
 
 func controlTTL(fam engine.Family, ttl int) func(network, address string, c syscall.RawConn) error {
+	return controlProbe(fam, ttl, false)
+}
+
+func controlProbe(fam engine.Family, ttl int, dontFragment bool) func(network, address string, c syscall.RawConn) error {
 	return func(network, address string, c syscall.RawConn) error {
-		return applyTTL(fam, ttl, c)
+		if err := applyTTL(fam, ttl, c); err != nil {
+			return err
+		}
+		if dontFragment {
+			// DF is best-effort; failure degrades without failing the probe.
+			_ = applyDF(fam, c)
+		}
+		return nil
 	}
 }
 
@@ -108,6 +119,10 @@ func applyTTL(fam engine.Family, ttl int, c syscall.RawConn) error {
 
 func isConnRefused(err error) bool {
 	return errors.Is(err, windows.WSAECONNREFUSED) || errors.Is(err, syscall.ECONNREFUSED)
+}
+
+func isLocalEMSGSIZE(err error) bool {
+	return errors.Is(err, windows.WSAEMSGSIZE) || errors.Is(err, syscall.EMSGSIZE)
 }
 
 func isRetryableBindError(err error) bool {

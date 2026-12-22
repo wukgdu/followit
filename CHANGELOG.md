@@ -6,6 +6,31 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Schema-1 JSON export for trace, MTR, ping, and PMTU:
+  `WriteTraceJSON`, `WriteMTRJSON`, `WritePingJSON`, `WritePMTUJSON`, and the
+  stateful `NDJSONEncoder` for trace/MTR/PMTU stream events; CLI `--json`
+  and `--output FILE` support (atomic report files, incremental stream files).
+  JSON always exports MPLS metadata regardless of `--show-mpls`, uses stable
+  empty collections (`[]`/`{}`), typed nullable fields, and deterministic
+  ordering; `--json` forces report mode unless `--stream` is set, while
+  `--json --tui` and ping `--stream` are usage errors.
+- `followit pmtu` with public `PMTU`, `PMTUStream`, `PMTUOptions`,
+  `PMTUResult`, and `PMTUHop` APIs: DF-based binary search for path MTU over
+  UDP or ICMP, optional single-sweep `--per-hop` bottleneck location, local
+  `EMSGSIZE` handling, IPv6 Packet Too Big parsing and minimum-MTU clamping,
+  blackhole-suspected reporting, `--json`/`--output`/`--stream`, and
+  trace-style text output. Engine/probe additions include
+  `Notification.NextHopMTU`, IPv6 PTB handling, fixed-destination-port UDP
+  registration (`usesPortAlloc`), `DontFragment`/DF socket options, and
+  `ProbePayload`.
+- Root package `followit.Version` as the canonical version source; release
+  scripts and GoReleaser inject it via
+  `-X github.com/wukgdu/followit.Version=...`.
+- `Options.ShowMPLS` provenance field (JSON option snapshots only; library MPLS
+  collection remains unconditional).
+
 ### Fixed
 
 - `trace --tui` now uses an ASCII `...` pending-cell marker instead of the

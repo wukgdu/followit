@@ -6,7 +6,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wukgdu/followit/internal/engine"
 	"github.com/wukgdu/followit/internal/mtr"
+	"github.com/wukgdu/followit/internal/probe"
 )
 
 // Protocol selects the probe protocol.
@@ -96,6 +98,7 @@ type Options struct {
 	PayloadSize int           // probe payload bytes, default 56 (range 8..65507 IPv4/auto; 8..65527 IPv6-only)
 	ResolveRDNS bool          // optional reverse DNS; default false (no queries)
 	Source      string        // optional local source IP literal
+	ShowMPLS    bool          // provenance flag recorded in JSON options; JSON always includes MPLS
 }
 
 // MTROptions controls MTR sampling in addition to Options.
@@ -111,12 +114,7 @@ type MTROptions struct {
 }
 
 const (
-	maxQueries       = 100
-	maxPayloadSizeV4 = 65507 // 65535 - IPv4 header(20) - ICMP/UDP header(8)
-	// maxPayloadSizeV6 is the protocol ceiling without extension headers.
-	// IPv6 source fragmentation adds an 8-byte Fragment header, leaving at
-	// most 65519 bytes of payload data; path MTU limits may lower it further.
-	maxPayloadSizeV6 = 65527 // 65535 IPv6 payload length - ICMPv6/UDP header(8)
+	maxQueries = 100
 	// DefaultRediscoveryThreshold is the default number of consecutive MTR
 	// cycles without a destination response before full-range rediscovery.
 	DefaultRediscoveryThreshold = mtr.DefaultRediscoveryThreshold
@@ -125,11 +123,15 @@ const (
 	MaxRediscoveryThreshold = 100
 )
 
-func maxPayloadSizeForIPVersion(v IPVersion) int {
+func familyForIPVersion(v IPVersion) engine.Family {
 	if v == IPv6 {
-		return maxPayloadSizeV6
+		return engine.FamilyV6
 	}
-	return maxPayloadSizeV4
+	return engine.FamilyV4
+}
+
+func maxPayloadSizeForIPVersion(v IPVersion) int {
+	return probe.MaxPayloadForFamily(familyForIPVersion(v))
 }
 
 func normalizeOptions(opt Options, forMTR bool) (Options, error) {

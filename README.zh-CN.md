@@ -4,7 +4,7 @@
 
 > 英文文档 [README.md](README.md) 为主；本文件提供简要中文说明。
 
-**Follow the path — 纯 Go 实现的 traceroute、MTR 与 ping 工具。**
+**Follow the path — 纯 Go 实现的 traceroute、MTR、ping 与 PMTU 工具。**
 
 [![Go 1.26+](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)](go.mod)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -21,9 +21,11 @@
 
 ## 亮点
 
-- **一个二进制搞定 trace、ping 和 MTR**：经典 traceroute 输出、逐跳实时
-  streaming、ICMP/ICMPv6 ping、MTR report/stream，以及 trace 和 MTR 的全屏
-  交互 TUI。
+- **一个二进制搞定 trace、ping、MTR 和 PMTU**：经典 traceroute 输出、逐跳实时
+  streaming、ICMP/ICMPv6 ping、MTR report/stream、路径 MTU 发现，以及 trace
+  和 MTR 的全屏交互 TUI。
+- **结构化 JSON 输出**：trace/MTR/ping/PMTU 支持 schema=1 的 `--json` 报告、
+  `--stream --json` NDJSON 流和 `--output FILE` 输出文件。
 - **纯 Go 实现，不依赖外部命令**：直接走 raw socket，不调用系统
   `ping`/`traceroute`/`tracert`/`mtr`，无 cgo。
 - **ICMP、UDP、TCP 与 IPv4/IPv6 全覆盖**：`-p` 选协议、`-4`/`-6` 指定地址族，
@@ -91,6 +93,14 @@
   `...`、超时 `*`、错误 `!E`。选中跳的 probe 详情显示在表格下方，
   表格视口跟随选中跳滚动，可用 `↑`/`↓`/`j`/`k` 翻页；完成后 TUI 保持打开，
   按 `q`/`Ctrl+C` 退出后保留最终界面。
+- 新增 `followit pmtu [flags] <target>`：通过 DF 探测二分发现路径 MTU（CLI 默认
+  UDP，库零值默认 ICMP），`--per-hop` 单次 TTL 扫描定位瓶颈跳；区分本地
+  `EMSGSIZE`、路由器 Frag Needed/Packet Too Big 与超时黑洞，IPv6 PTB <1280 按
+  1280 处理；支持 `--json`/`--output`/`--stream`，发现 MTU 返回 0，无法确定返回 1。
+- JSON 导出：`WriteTraceJSON`/`WriteMTRJSON`/`WritePingJSON`/`WritePMTUJSON`
+  及有状态 `NDJSONEncoder`；trace/MTR/ping/PMTU 均支持 `--json`/`--output`，
+  report 文件原子替换、stream 文件增量写入；根包 `followit.Version` 作为统一
+  版本来源。
 - 协议：ICMP/ICMPv6、UDP、TCP；IPv4 与 IPv6；多目标、多 TTL 并发（全局
   `Parallel` 限制）以及 `Sequential` 逐跳顺序模式。
 - 精确回包归属：共享 raw ICMP 接收器；ICMP 使用随机 Echo ID + 每 engine 随机
@@ -255,6 +265,7 @@ Azure 虚拟机会阻断入站 ICMP，因此会自动 skip，可在本地或 sel
 sudo followit ping -c 4 www.baidu.com       # ICMP ping，4 次
 sudo followit ping -c 4 -i 1s 8.8.8.8
 sudo followit ping -c 4 --max-in-flight 8 8.8.8.8
+sudo followit ping -c 4 --json 8.8.8.8       # 结束输出一份 JSON 汇总
 sudo followit 8.8.8.8                        # TTY 单目标默认进入 trace TUI
 sudo followit trace --report 8.8.8.8         # 等待全部探测结束后输出 grouped report
 sudo followit trace --report --show-mpls 8.8.8.8 # report + 显示 MPLS 标签栈（默认关闭）
@@ -263,6 +274,10 @@ sudo followit trace -p tcp --port 443 example.com
 sudo followit trace -6 2606:4700:4700::1111
 sudo followit trace --stream www.baidu.com   # 按 TTL 顺序每跳输出一行
 sudo followit trace --tui www.baidu.com      # 显式 TUI（TTY 单目标默认即 TUI）
+sudo followit trace --report --json 8.8.8.8  # JSON 报告（--json 强制 report）
+sudo followit pmtu 8.8.8.8                   # 路径 MTU 发现（CLI 默认 UDP）
+sudo followit pmtu --per-hop 8.8.8.8         # 单次 TTL 扫描定位瓶颈跳
+sudo followit pmtu --stream --json 8.8.8.8   # PMTU 进度 NDJSON
 sudo followit mtr 8.8.8.8                    # TTY 单目标默认进入 TUI
 sudo followit mtr --report -c 10 8.8.8.8 8.8.4.4
 sudo followit mtr --stream -c 5 8.8.8.8
@@ -272,6 +287,11 @@ sudo followit --rdns example.com             # 开启反向 DNS
 trace 模式选择：TTY 上单目标且未显式指定模式时默认进入 TUI；非 TTY、管道、
 文件、CI 和多目标默认使用 `--report` 输出。`--report` / `--stream` / `--tui`
 互斥；`--stream` 只支持单目标，`--tui` 要求 TTY 且单目标，否则退出码 2。
+`--json` 不带 `--stream` 时强制 report，`--output` 同样用于 report 输出；
+`--json --tui`/`--output --tui` 为用法错误。JSON 输出 schema=1，空集合为
+`[]`/`{}`，`--stream --json` 每行一个事件信封并带递增 `seq`；错误仍走 stderr，
+目标级错误保留在 JSON 的 `err` 字段并返回退出码 1。`--json` 始终包含完整
+MPLS（不受 `--show-mpls` 影响）。
 
 所有命令的输出标题统一为 `followit <command>  target (ip)  ...`，字段使用
 小写 `key: value` 并以两个空格分隔，例如

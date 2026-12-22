@@ -1,0 +1,314 @@
+// Package pmtu implements the path-MTU discovery algorithm used by the public
+// PMTU API. It depends only on the internal probe result type and never
+// imports the root followit package.
+package pmtu
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"time"
+
+	"github.com/wukgdu/followit/internal/engine"
+	"github.com/wukgdu/followit/internal/probe"
+)
+
+// EventType identifies a PMTU progress event.
+type EventType int
+
+const (
+	EventProbe EventType = iota
+	EventPhase
+	EventDone
+)
+
+// Event is one internal PMTU progress event.
+type Event struct {
+	Type        EventType
+	Target      string
+	Size        int
+	Kind        string
+	ReportedMTU int
+	Phase       string
+	Result      *Result
+	Err         error
+}
+
+// Hop is one per-hop PMTU observation.
+type Hop struct {
+	TTL  int
+	Addr net.IP
+	MTU  int
+}
+
+// Result is the internal PMTU result.
+type Result struct {
+	Target             string
+	Addr               net.IP
+	Protocol           probe.Kind
+	MTU                int
+	PayloadMTU         int
+	ReportedMTU        int
+	BottleneckTTL      int
+	BottleneckAddr     net.IP
+	Hops               []Hop
+	BlackholeSuspected bool
+	BlackholeTTL       int
+	Started            time.Time
+	Finished           time.Time
+	Err                error
+}
+
+// Config controls one PMTU run.
+type Config struct {
+	Target   string
+	Addr     net.IP
+	Protocol probe.Kind
+	Family   engine.Family
+	Port     int
+	Timeout  time.Duration
+	Retries  int
+	MinSize  int
+	MaxSize  int
+	PerHop   bool
+	FirstHop int
+	MaxHops  int
+	Started  time.Time
+	Probe    func(ctx context.Context, ttl int, payloadSize int) probe.Result
+	OnEvent  func(Event)
+}
+
+type probeOutcome struct {
+	kind        string
+	reportedMTU int
+	result      probe.Result
+}
+
+func notify(cfg *Config, ev Event) {
+	if cfg.OnEvent != nil {
+		cfg.OnEvent(ev)
+	}
+}
+
+func resultKind(res probe.Result) probeOutcome {
+	switch {
+	case res.LocalEMSGSIZE:
+		return probeOutcome{kind: "local_emsgsize", result: res}
+	case res.Outcome == probe.OutcomeDestination:
+		return probeOutcome{kind: "reached", result: res}
+	case res.Outcome == probe.OutcomeUnreachable && res.NextHopMTU > 0:
+		return probeOutcome{kind: "frag_needed", reportedMTU: res.NextHopMTU, result: res}
+	case res.Outcome == probe.OutcomeHop:
+		return probeOutcome{kind: "hop", result: res}
+	case res.Outcome == probe.OutcomeTimeout:
+		return probeOutcome{kind: "timeout", result: res}
+	case res.Outcome == probe.OutcomeUnreachable:
+		return probeOutcome{kind: "unreachable", result: res}
+	default:
+		return probeOutcome{kind: "error", result: res}
+	}
+}
+
+func probeSize(ctx context.Context, cfg *Config, ttl, payloadSize int) (probeOutcome, bool) {
+	attempts := cfg.Retries + 1
+	if attempts < 1 {
+		attempts = 1
+	}
+	var last probeOutcome
+	for attempt := 0; attempt < attempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return probeOutcome{kind: "error", result: probe.Result{Outcome: probe.OutcomeError, Err: err}}, false
+		}
+		res := cfg.Probe(ctx, ttl, payloadSize)
+		out := resultKind(res)
+		notify(cfg, Event{
+			Type:        EventProbe,
+			Target:      cfg.Target,
+			Size:        payloadSize,
+			Kind:        out.kind,
+			ReportedMTU: out.reportedMTU,
+		})
+		last = out
+		if out.kind != "timeout" && out.kind != "error" {
+			return out, true
+		}
+	}
+	return last, true
+}
+
+func effectiveMTU(fam engine.Family, mtu int) int {
+	if fam == engine.FamilyV6 && mtu > 0 && mtu < 1280 {
+		return 1280
+	}
+	return mtu
+}
+
+func clamp(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+// Run executes PMTU discovery.
+func Run(ctx context.Context, cfg Config) Result {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if cfg.Started.IsZero() {
+		cfg.Started = time.Now()
+	}
+	res := Result{
+		Target:   cfg.Target,
+		Addr:     append(net.IP(nil), cfg.Addr...),
+		Protocol: cfg.Protocol,
+		Started:  cfg.Started,
+		Hops:     []Hop{},
+	}
+	finish := func(err error) Result {
+		res.Finished = time.Now()
+		res.Err = err
+		notify(&cfg, Event{Type: EventDone, Target: cfg.Target, Result: &res, Err: err})
+		return res
+	}
+	if cfg.Probe == nil {
+		return finish(errors.New("followit: nil PMTU probe function"))
+	}
+	headers := probe.HeaderSize(cfg.Family, cfg.Protocol)
+	lo := cfg.MinSize
+	hi := cfg.MaxSize
+	if hi < lo {
+		hi = lo
+	}
+
+	// Stage A: reachability with the minimum DF probe at fixed TTL 64.
+	notify(&cfg, Event{Type: EventPhase, Target: cfg.Target, Phase: "reachability"})
+	out, ok := probeSize(ctx, &cfg, 64, lo)
+	if err := ctx.Err(); err != nil {
+		return finish(err)
+	}
+	if !ok || out.kind != "reached" {
+		msg := out.result.Err
+		if msg == nil {
+			msg = fmt.Errorf("PMTU reachability probe failed: %s", out.kind)
+		}
+		return finish(msg)
+	}
+
+	// Stage B: binary search for the largest reachable payload.
+	notify(&cfg, Event{Type: EventPhase, Target: cfg.Target, Phase: "binary_search"})
+	reported := 0
+	blackhole := false
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		out, ok := probeSize(ctx, &cfg, 64, mid)
+		if err := ctx.Err(); err != nil {
+			return finish(err)
+		}
+		if !ok {
+			return finish(out.result.Err)
+		}
+		switch out.kind {
+		case "reached":
+			lo = mid
+		case "frag_needed":
+			mtu := effectiveMTU(cfg.Family, out.reportedMTU)
+			if mtu > reported {
+				reported = mtu
+			}
+			cand := mtu - headers
+			cand = clamp(cand, lo, hi)
+			if cand >= mid {
+				cand = mid - 1
+			}
+			if cand < lo {
+				cand = lo
+			}
+			hi = cand
+		case "local_emsgsize":
+			hi = mid - 1
+			if hi < lo {
+				hi = lo
+			}
+		case "timeout":
+			hi = mid - 1
+			if hi < lo {
+				hi = lo
+			}
+			blackhole = true
+		default:
+			hi = mid - 1
+			if hi < lo {
+				hi = lo
+			}
+		}
+	}
+	res.PayloadMTU = lo
+	res.MTU = lo + headers
+	res.ReportedMTU = reported
+	res.BlackholeSuspected = blackhole
+	res.Finished = time.Now()
+	res.Err = nil
+
+	// Stage C: single TTL sweep with a payload just above the path MTU.
+	if cfg.PerHop {
+		notify(&cfg, Event{Type: EventPhase, Target: cfg.Target, Phase: "per_hop"})
+		big := res.PayloadMTU + 1
+		if big > cfg.MaxSize {
+			big = cfg.MaxSize
+		}
+		if big < lo {
+			big = lo
+		}
+		bottleneckMTU := 0
+		for ttl := cfg.FirstHop; ttl <= cfg.MaxHops; ttl++ {
+			out, ok := probeSize(ctx, &cfg, ttl, big)
+			if err := ctx.Err(); err != nil {
+				res.Err = err
+				break
+			}
+			if !ok {
+				break
+			}
+			hop := Hop{TTL: ttl}
+			switch out.kind {
+			case "frag_needed":
+				mtu := effectiveMTU(cfg.Family, out.reportedMTU)
+				hop.Addr = append(net.IP(nil), out.result.Addr...)
+				hop.MTU = mtu
+				if mtu > 0 && (bottleneckMTU == 0 || mtu < bottleneckMTU) {
+					bottleneckMTU = mtu
+					res.BottleneckTTL = ttl
+					res.BottleneckAddr = cloneIP(out.result.Addr)
+				}
+			case "hop", "reached":
+				hop.Addr = append(net.IP(nil), out.result.Addr...)
+			case "timeout":
+				if res.BlackholeTTL == 0 {
+					res.BlackholeTTL = ttl
+				}
+			}
+			res.Hops = append(res.Hops, hop)
+			if out.kind == "reached" {
+				break
+			}
+		}
+		_ = res.BlackholeTTL
+	}
+	res.Finished = time.Now()
+	notify(&cfg, Event{Type: EventDone, Target: cfg.Target, Result: &res, Err: res.Err})
+	return res
+}
+
+func cloneIP(ip net.IP) net.IP {
+	if ip == nil {
+		return nil
+	}
+	out := make(net.IP, len(ip))
+	copy(out, ip)
+	return out
+}

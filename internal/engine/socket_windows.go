@@ -115,6 +115,10 @@ func (c *windowsRawConn) Close() error {
 	return c.conn.Close()
 }
 
+func (c *windowsRawConn) SetDF(enabled bool) error {
+	return applyWindowsDF(c, enabled)
+}
+
 func (c *windowsRawConn) SetTTL(ttl int) error {
 	if c == nil || c.conn == nil {
 		return errNoSocket

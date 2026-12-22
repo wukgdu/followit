@@ -35,13 +35,15 @@ const (
 
 // Result is the outcome of one probe attempt.
 type Result struct {
-	Outcome Outcome
-	Addr    net.IP
-	RTT     time.Duration
-	TTL     int // received IP TTL / IPv6 Hop Limit when available
-	MPLS    []engine.MPLSStackEntry
-	Err     error
-	Sent    bool // true when the probe was actually put on the wire
+	Outcome       Outcome
+	Addr          net.IP
+	RTT           time.Duration
+	TTL           int // received IP TTL / IPv6 Hop Limit when available
+	MPLS          []engine.MPLSStackEntry
+	NextHopMTU    int // ICMP Frag Needed/PTB reported MTU; 0 if none
+	LocalEMSGSIZE bool
+	Err           error
+	Sent          bool // true when the probe was actually put on the wire
 }
 
 // Engine is the subset of the shared engine used by probes. It is satisfied
@@ -50,6 +52,7 @@ type Result struct {
 type Engine interface {
 	RegisterICMP(target net.IP, fam engine.Family) (*engine.Pending, error)
 	RegisterUDP(target net.IP, fam engine.Family) (*engine.Pending, error)
+	RegisterUDPFixedDstPort(target net.IP, fam engine.Family, dstPort int) (*engine.Pending, error)
 	BindUDPSourcePort(p *engine.Pending, srcPort int) error
 	RegisterTCPBound(target net.IP, fam engine.Family, dstPort, localPort int) (*engine.Pending, error)
 	SendICMP(p *engine.Pending, ttl, payloadSize int) error
@@ -63,12 +66,13 @@ var bindEphemeralFunc = bindEphemeral
 
 // Config configures a Prober.
 type Config struct {
-	Engine      Engine
-	Kind        Kind
-	Timeout     time.Duration
-	PayloadSize int
-	Port        int // destination port for UDP/TCP
-	Source      net.IP
+	Engine       Engine
+	Kind         Kind
+	Timeout      time.Duration
+	PayloadSize  int
+	Port         int // destination port for UDP/TCP
+	Source       net.IP
+	DontFragment bool
 }
 
 // Prober sends and waits for individual probes using a shared Engine.
@@ -77,6 +81,27 @@ type Prober struct {
 }
 
 // New creates a Prober.
+const (
+	MaxPayloadV4 = 65507 // 65535 - IPv4 header(20) - ICMP/UDP header(8)
+	MaxPayloadV6 = 65527 // 65535 IPv6 payload length - ICMPv6/UDP header(8)
+)
+
+func MaxPayloadForFamily(fam engine.Family) int {
+	if fam == engine.FamilyV6 {
+		return MaxPayloadV6
+	}
+	return MaxPayloadV4
+}
+
+// HeaderSize returns the IP + ICMP/UDP header bytes above the probe payload.
+func HeaderSize(fam engine.Family, kind Kind) int {
+	_ = kind
+	if fam == engine.FamilyV6 {
+		return 40 + 8
+	}
+	return 20 + 8
+}
+
 func New(cfg Config) *Prober {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 3 * time.Second
@@ -89,11 +114,25 @@ func New(cfg Config) *Prober {
 
 // Probe performs one probe for target at TTL.
 func (p *Prober) Probe(ctx context.Context, ttl int, target net.IP, fam engine.Family) Result {
+	return p.probeWithPayload(ctx, ttl, target, fam, p.cfg.PayloadSize, false)
+}
+
+// ProbePayload performs one probe with an explicit payload size. For UDP it
+// uses the configured fixed destination port (PMTU path) instead of a
+// dynamically allocated destination port.
+func (p *Prober) ProbePayload(ctx context.Context, ttl int, target net.IP, fam engine.Family, payloadSize int) Result {
+	return p.probeWithPayload(ctx, ttl, target, fam, payloadSize, true)
+}
+
+func (p *Prober) probeWithPayload(ctx context.Context, ttl int, target net.IP, fam engine.Family, payloadSize int, fixedUDPPort bool) Result {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{Outcome: OutcomeError, Err: err}
+	}
+	if payloadSize <= 0 {
+		return Result{Outcome: OutcomeError, Err: errors.New("followit: payload size must be positive")}
 	}
 	target = engine.NormalizeIP(target)
 	if target == nil {
@@ -101,17 +140,35 @@ func (p *Prober) Probe(ctx context.Context, ttl int, target net.IP, fam engine.F
 	}
 	switch p.cfg.Kind {
 	case KindICMP:
-		return p.probeICMP(ctx, ttl, target, fam)
+		if p.cfg.DontFragment {
+			if dfc, ok := p.cfg.Engine.(interface{ SetDF(bool) error }); ok {
+				_ = dfc.SetDF(true)
+			}
+		}
+		return p.probeICMPWithPayload(ctx, ttl, target, fam, payloadSize)
 	case KindUDP:
-		return p.probeUDP(ctx, ttl, target, fam)
+		if fixedUDPPort {
+			return p.probeUDPFixed(ctx, ttl, target, fam, payloadSize)
+		}
+		return p.probeUDPWithPayload(ctx, ttl, target, fam, payloadSize)
 	case KindTCP:
+		if fixedUDPPort {
+			return Result{Outcome: OutcomeError, Err: errors.New("followit: unsupported probe protocol")}
+		}
 		return p.probeTCP(ctx, ttl, target, fam)
 	default:
 		return Result{Outcome: OutcomeError, Err: errors.New("followit: unsupported probe protocol")}
 	}
 }
-
 func (p *Prober) probeICMP(ctx context.Context, ttl int, target net.IP, fam engine.Family) Result {
+	return p.probeICMPWithPayload(ctx, ttl, target, fam, p.cfg.PayloadSize)
+}
+
+func (p *Prober) probeUDP(ctx context.Context, ttl int, target net.IP, fam engine.Family) Result {
+	return p.probeUDPWithPayload(ctx, ttl, target, fam, p.cfg.PayloadSize)
+}
+
+func (p *Prober) probeICMPWithPayload(ctx context.Context, ttl int, target net.IP, fam engine.Family, payloadSize int) Result {
 	pend, err := p.cfg.Engine.RegisterICMP(target, fam)
 	if err != nil {
 		return Result{Outcome: OutcomeError, Err: err}
@@ -120,18 +177,38 @@ func (p *Prober) probeICMP(ctx context.Context, ttl int, target net.IP, fam engi
 		p.cfg.Engine.Unregister(pend)
 		return Result{Outcome: OutcomeError, Err: err}
 	}
-	if err := p.cfg.Engine.SendICMP(pend, ttl, p.cfg.PayloadSize); err != nil {
+	if err := p.cfg.Engine.SendICMP(pend, ttl, payloadSize); err != nil {
 		p.cfg.Engine.Unregister(pend)
-		return Result{Outcome: OutcomeError, Err: err}
+		res := Result{Outcome: OutcomeError, Err: err}
+		if isLocalEMSGSIZE(err) {
+			res.LocalEMSGSIZE = true
+		}
+		return res
 	}
 	return p.waitPending(ctx, pend, true)
 }
 
-func (p *Prober) probeUDP(ctx context.Context, ttl int, target net.IP, fam engine.Family) Result {
+func (p *Prober) probeUDPWithPayload(ctx context.Context, ttl int, target net.IP, fam engine.Family, payloadSize int) Result {
 	pend, err := p.cfg.Engine.RegisterUDP(target, fam)
 	if err != nil {
 		return Result{Outcome: OutcomeError, Err: err}
 	}
+	return p.probeUDPAfterRegister(ctx, ttl, target, fam, payloadSize, pend)
+}
+
+func (p *Prober) probeUDPFixed(ctx context.Context, ttl int, target net.IP, fam engine.Family, payloadSize int) Result {
+	port := p.cfg.Port
+	if port <= 0 {
+		port = 33434
+	}
+	pend, err := p.cfg.Engine.RegisterUDPFixedDstPort(target, fam, port)
+	if err != nil {
+		return Result{Outcome: OutcomeError, Err: err}
+	}
+	return p.probeUDPAfterRegister(ctx, ttl, target, fam, payloadSize, pend)
+}
+
+func (p *Prober) probeUDPAfterRegister(ctx context.Context, ttl int, target net.IP, fam engine.Family, payloadSize int, pend *engine.Pending) Result {
 	if err := ctx.Err(); err != nil {
 		p.cfg.Engine.Unregister(pend)
 		return Result{Outcome: OutcomeError, Err: err}
@@ -142,7 +219,7 @@ func (p *Prober) probeUDP(ctx context.Context, ttl int, target net.IP, fam engin
 	}
 	dialer := &net.Dialer{
 		Timeout: p.cfg.Timeout,
-		Control: controlTTL(fam, ttl),
+		Control: controlProbe(fam, ttl, p.cfg.DontFragment),
 	}
 	if src := p.sourceFor(fam); src != nil {
 		dialer.LocalAddr = &net.UDPAddr{IP: src}
@@ -151,7 +228,11 @@ func (p *Prober) probeUDP(ctx context.Context, ttl int, target net.IP, fam engin
 	conn, err := dialer.DialContext(ctx, network, dst)
 	if err != nil {
 		p.cfg.Engine.Unregister(pend)
-		return Result{Outcome: OutcomeError, Err: err}
+		res := Result{Outcome: OutcomeError, Err: err}
+		if isLocalEMSGSIZE(err) {
+			res.LocalEMSGSIZE = true
+		}
+		return res
 	}
 	// Keep the connected UDP socket open until the probe completes so the OS
 	// does not immediately reuse the bound local source port while this probe
@@ -166,14 +247,18 @@ func (p *Prober) probeUDP(ctx context.Context, ttl int, target net.IP, fam engin
 		p.cfg.Engine.Unregister(pend)
 		return Result{Outcome: OutcomeError, Err: err}
 	}
-	payload := make([]byte, p.cfg.PayloadSize)
-	if p.cfg.PayloadSize < 8 {
-		payload = make([]byte, 8)
+	if payloadSize < 8 {
+		payloadSize = 8
 	}
+	payload := make([]byte, payloadSize)
 	pend.MarkSent(p.cfg.Engine.Now())
 	if _, werr := conn.Write(payload); werr != nil {
 		p.cfg.Engine.Unregister(pend)
-		return Result{Outcome: OutcomeError, Err: werr}
+		res := Result{Outcome: OutcomeError, Err: werr}
+		if isLocalEMSGSIZE(werr) {
+			res.LocalEMSGSIZE = true
+		}
+		return res
 	}
 	return p.waitPending(ctx, pend, true)
 }
@@ -424,7 +509,7 @@ func notificationToResult(n engine.Notification, sent bool) Result {
 	if n.Outcome == engine.OutcomeError {
 		return Result{Outcome: OutcomeError, Err: n.Err, Sent: sent}
 	}
-	res := Result{Sent: sent, Addr: n.Peer, RTT: n.RTT, TTL: n.TTL}
+	res := Result{Sent: sent, Addr: n.Peer, RTT: n.RTT, TTL: n.TTL, NextHopMTU: n.NextHopMTU}
 	if len(n.MPLS) > 0 {
 		res.MPLS = append([]engine.MPLSStackEntry(nil), n.MPLS...)
 	}

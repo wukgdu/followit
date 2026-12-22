@@ -42,6 +42,7 @@ type fakeEngine struct {
 	boundTCPPorts []int
 	bindErr       error
 	bindPorts     []int
+	fixedUDPPorts []int
 	sendHookP     *engine.Pending
 }
 
@@ -64,6 +65,19 @@ func (f *fakeEngine) RegisterICMP(target net.IP, fam engine.Family) (*engine.Pen
 func (f *fakeEngine) RegisterUDP(target net.IP, fam engine.Family) (*engine.Pending, error) {
 	f.mu.Lock()
 	f.registers++
+	err := f.regErr
+	p := f.udpP
+	f.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func (f *fakeEngine) RegisterUDPFixedDstPort(target net.IP, fam engine.Family, dstPort int) (*engine.Pending, error) {
+	f.mu.Lock()
+	f.registers++
+	f.fixedUDPPorts = append(f.fixedUDPPorts, dstPort)
 	err := f.regErr
 	p := f.udpP
 	f.mu.Unlock()
