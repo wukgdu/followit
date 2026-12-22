@@ -787,7 +787,7 @@ make cover                    # coverage summary
 go test -fuzz=FuzzExtractQuoted ./internal/engine -fuzztime=10s
 make test-integration         # Linux loopback + 2-hop netns tests (unshare -rn or root)
 make release                  # cross-build release archives + checksums into dist/
-./scripts/release.sh v0.5.2   # or pass an explicit version
+./scripts/release.sh v0.6.0   # or pass an explicit version
 make goreleaser               # run GoReleaser (release --clean) using .goreleaser.yml
 ```
 
@@ -814,7 +814,7 @@ make goreleaser GORELEASER_FLAGS="--snapshot"
 
 # Full local release from a clean tagged checkout; requires GITHUB_TOKEN in the
 # environment for publishing the GitHub release:
-git tag -a v0.5.2 -m "followit v0.5.2"
+git tag -a v0.6.0 -m "followit v0.6.0"
 make goreleaser
 ```
 
@@ -827,8 +827,8 @@ and then push the version tag:
 ```bash
 git push origin main
 # wait for the CI workflow to succeed for this commit
-git tag -a v0.5.2 -m "followit v0.5.2"
-git push origin v0.5.2
+git tag -a v0.6.0 -m "followit v0.6.0"
+git push origin v0.6.0
 ```
 
 The release job runs GoReleaser v2 with `release --clean` on `ubuntu-latest`,
@@ -838,7 +838,7 @@ with the configured archives and `checksums.txt` using the built-in
 `GITHUB_TOKEN`. Before GoReleaser runs, the job executes
 `scripts/release-notes.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/followit-release-notes.md"`
 to extract the matching version section from `CHANGELOG.md` (for example
-`## [0.5.2]`) and passes it via `--release-notes`, so the GitHub Release body
+`## [0.6.0]`) and passes it via `--release-notes`, so the GitHub Release body
 contains the curated changelog section instead of GoReleaser's default
 commit-based changelog; a missing or empty section fails the release job.
 
@@ -852,7 +852,7 @@ or a local `dist/` bundle is preferred. For a local GoReleaser release with
 the curated changelog body, extract the notes first and pass the flag:
 
 ```bash
-./scripts/release-notes.sh v0.5.2 /tmp/followit-release-notes.md
+./scripts/release-notes.sh v0.6.0 /tmp/followit-release-notes.md
 make goreleaser GORELEASER_FLAGS="--release-notes=/tmp/followit-release-notes.md"
 ```
 

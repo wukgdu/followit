@@ -49,7 +49,7 @@ func TestWriteTraceJSONDeterministicAndSchema(t *testing.T) {
 	if err := writeTraceJSONAt(&buf, results, opt, gen); err != nil {
 		t.Fatal(err)
 	}
-	want := `{"schema":1,"tool":"followit","version":"0.5.2","generated_at":"2026-12-22T01:02:03Z","mode":"trace","options":{"protocol":"udp","ip_version":"ipv4","first_hop":1,"max_hops":5,"queries":2,"timeout_ms":2500,"parallel":8,"port":53,"payload_size":16,"sequential":true,"resolve_rdns":true,"show_mpls":true,"source":"127.0.0.1"},"results":[{"target":"example.com","addr":"192.0.2.1","protocol":"udp","max_hops":5,"queries":2,"hops":[{"ttl":1,"probes":[{"addr":"","hostname":null,"rtt_ms":0,"status":"timeout","ttl":0,"mpls":[],"err":null},{"addr":"192.0.2.2","hostname":"r2.example","rtt_ms":1.5,"status":"hop","ttl":0,"mpls":[{"label":100048,"tc":2,"s":true,"ttl":4}],"err":null}]}],"started":"2026-12-22T00:00:00Z","finished":"2026-12-22T00:00:01Z","err":"target failed"}]}` + "\n"
+	want := `{"schema":1,"tool":"followit","version":"0.6.0","generated_at":"2026-12-22T01:02:03Z","mode":"trace","options":{"protocol":"udp","ip_version":"ipv4","first_hop":1,"max_hops":5,"queries":2,"timeout_ms":2500,"parallel":8,"port":53,"payload_size":16,"sequential":true,"resolve_rdns":true,"show_mpls":true,"source":"127.0.0.1"},"results":[{"target":"example.com","addr":"192.0.2.1","protocol":"udp","max_hops":5,"queries":2,"hops":[{"ttl":1,"probes":[{"addr":"","hostname":null,"rtt_ms":0,"status":"timeout","ttl":0,"mpls":[],"err":null},{"addr":"192.0.2.2","hostname":"r2.example","rtt_ms":1.5,"status":"hop","ttl":0,"mpls":[{"label":100048,"tc":2,"s":true,"ttl":4}],"err":null}]}],"started":"2026-12-22T00:00:00Z","finished":"2026-12-22T00:00:01Z","err":"target failed"}]}` + "\n"
 	if got := buf.String(); got != want {
 		t.Fatalf("trace JSON mismatch:\ngot  %s\nwant %s", got, want)
 	}
@@ -175,7 +175,7 @@ func TestWriteJSONRejectsInvalidOptions(t *testing.T) {
 func TestNDJSONEncoderTraceAndMTR(t *testing.T) {
 	now := func() time.Time { return time.Date(2026, 12, 22, 1, 2, 3, 0, time.UTC) }
 	var buf bytes.Buffer
-	enc := newNDJSONEncoder(&buf, "trace", "0.5.2", now)
+	enc := newNDJSONEncoder(&buf, "trace", "0.6.0", now)
 
 	probe := &Probe{Status: StatusTimeout}
 	if err := enc.EncodeTraceEvent(Event{Type: EventProbe, Target: "example.com", TTL: 1, Query: 0, Probe: probe}); err != nil {
@@ -196,7 +196,7 @@ func TestNDJSONEncoderTraceAndMTR(t *testing.T) {
 		if err := json.Unmarshal([]byte(line), &env); err != nil {
 			t.Fatalf("line %d invalid JSON: %v", i, err)
 		}
-		if env.Schema != 1 || env.Tool != "followit" || env.Version != "0.5.2" ||
+		if env.Schema != 1 || env.Tool != "followit" || env.Version != "0.6.0" ||
 			env.Mode != "trace" || env.Seq != i {
 			t.Fatalf("line %d envelope = %+v", i, env)
 		}
@@ -208,7 +208,7 @@ func TestNDJSONEncoderTraceAndMTR(t *testing.T) {
 	}
 
 	buf.Reset()
-	enc = newNDJSONEncoder(&buf, "mtr", "0.5.2", now)
+	enc = newNDJSONEncoder(&buf, "mtr", "0.6.0", now)
 	if err := enc.EncodeMTRSnapshot(&MTRSnapshot{Target: "example.com", Cycle: 1, Rediscovering: true}); err != nil {
 		t.Fatal(err)
 	}

@@ -133,7 +133,7 @@ func TestVersionAlias(t *testing.T) {
 	if Version != followit.Version {
 		t.Fatalf("cli.Version = %q, followit.Version = %q", Version, followit.Version)
 	}
-	if !strings.HasPrefix(Version, "0.5.") {
+	if !strings.HasPrefix(Version, "0.6.") {
 		t.Fatalf("unexpected version %q", Version)
 	}
 	var stdout, stderr bytes.Buffer
