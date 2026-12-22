@@ -265,7 +265,8 @@ func Run(ctx context.Context, cfg Config) Result {
 			big = lo
 		}
 		bottleneckMTU := 0
-		for ttl := cfg.FirstHop; ttl <= cfg.MaxHops; ttl++ {
+		stopPerHop := false
+		for ttl := cfg.FirstHop; ttl <= cfg.MaxHops && !stopPerHop; ttl++ {
 			out, ok := probeSize(ctx, &cfg, ttl, big)
 			if err := ctx.Err(); err != nil {
 				res.Err = err
@@ -273,6 +274,21 @@ func Run(ctx context.Context, cfg Config) Result {
 			}
 			if !ok {
 				break
+			}
+			// If the oversized probe exceeds the local interface MTU, it never
+			// leaves the host. Fall back to the largest known-good path payload
+			// for this and subsequent hops (this is the path-MTU == local-MTU
+			// case, where there is no smaller bottleneck to discover).
+			if out.kind == "local_emsgsize" && big > res.PayloadMTU {
+				big = res.PayloadMTU
+				out, ok = probeSize(ctx, &cfg, ttl, big)
+				if err := ctx.Err(); err != nil {
+					res.Err = err
+					break
+				}
+				if !ok {
+					break
+				}
 			}
 			hop := Hop{TTL: ttl}
 			switch out.kind {
@@ -291,6 +307,14 @@ func Run(ctx context.Context, cfg Config) Result {
 				if res.BlackholeTTL == 0 {
 					res.BlackholeTTL = ttl
 				}
+			case "local_emsgsize":
+				// The largest known-good payload also failed locally; stop
+				// instead of repeating the same failed probe for every TTL.
+				res.Hops = append(res.Hops, hop)
+				stopPerHop = true
+			}
+			if stopPerHop {
+				continue
 			}
 			res.Hops = append(res.Hops, hop)
 			if out.kind == "reached" {

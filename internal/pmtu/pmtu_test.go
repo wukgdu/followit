@@ -158,3 +158,46 @@ func TestReachabilityFailureAndContextCancel(t *testing.T) {
 		t.Fatalf("canceled result = %+v", res)
 	}
 }
+
+func TestPerHopFallsBackWhenOversizedProbeIsLocalEMSGSIZE(t *testing.T) {
+	const pathPayload = 1472
+	router := net.ParseIP("192.168.110.1").To4()
+	target := net.ParseIP("192.168.1.1").To4()
+	cfg := baseConfig(t, func(ctx context.Context, ttl, payload int) probe.Result {
+		if ttl == 64 {
+			if payload <= pathPayload {
+				return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, Sent: true}
+			}
+			return probe.Result{Outcome: probe.OutcomeError, LocalEMSGSIZE: true}
+		}
+		if payload > pathPayload {
+			return probe.Result{Outcome: probe.OutcomeError, LocalEMSGSIZE: true}
+		}
+		if payload != pathPayload {
+			t.Fatalf("per-hop fallback payload = %d, want %d", payload, pathPayload)
+		}
+		switch ttl {
+		case 1, 2, 3:
+			return probe.Result{Outcome: probe.OutcomeHop, Addr: router, Sent: true}
+		default:
+			return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, Sent: true}
+		}
+	})
+	cfg.PerHop = true
+	cfg.MaxHops = 10
+	res := Run(context.Background(), cfg)
+	if res.Err != nil || res.MTU != 1500 || res.PayloadMTU != pathPayload {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(res.Hops) != 4 {
+		t.Fatalf("hops = %d, want 4: %+v", len(res.Hops), res.Hops)
+	}
+	for i, h := range res.Hops {
+		if h.TTL != i+1 || h.Addr == nil || h.MTU != 0 {
+			t.Fatalf("hop %d = %+v, want known addr and MTU 0", i+1, h)
+		}
+	}
+	if res.BottleneckTTL != 0 || res.BottleneckAddr != nil {
+		t.Fatalf("bottleneck = %+v", res)
+	}
+}
