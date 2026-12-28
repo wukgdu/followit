@@ -8,6 +8,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Trace JSON `probe.ttl` now carries the received IP TTL / IPv6 Hop Limit
+  from the probe result instead of always reporting 0; public `Probe` gained
+  a `TTL` field.
 - Ctrl+C (`context.Canceled`) and `context.DeadlineExceeded` are treated as
   normal termination consistently in trace/MTR report and JSON modes (no
   error stderr, exit status 0), matching stream and ping behavior.

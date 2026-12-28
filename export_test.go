@@ -31,6 +31,7 @@ func TestWriteTraceJSONDeterministicAndSchema(t *testing.T) {
 					Addr:     net.ParseIP("192.0.2.2"),
 					Hostname: "r2.example",
 					RTT:      1500 * time.Microsecond,
+					TTL:      57,
 					Status:   StatusHop,
 					MPLS: []MPLSStackEntry{{
 						Label: 100048, TC: 2, S: true, TTL: 4,
@@ -49,7 +50,7 @@ func TestWriteTraceJSONDeterministicAndSchema(t *testing.T) {
 	if err := writeTraceJSONAt(&buf, results, opt, gen); err != nil {
 		t.Fatal(err)
 	}
-	want := `{"schema":1,"tool":"followit","version":"0.6.0","generated_at":"2026-12-22T01:02:03Z","mode":"trace","options":{"protocol":"udp","ip_version":"ipv4","first_hop":1,"max_hops":5,"queries":2,"timeout_ms":2500,"parallel":8,"port":53,"payload_size":16,"sequential":true,"resolve_rdns":true,"show_mpls":true,"source":"127.0.0.1"},"results":[{"target":"example.com","addr":"192.0.2.1","protocol":"udp","max_hops":5,"queries":2,"hops":[{"ttl":1,"probes":[{"addr":"","hostname":null,"rtt_ms":0,"status":"timeout","ttl":0,"mpls":[],"err":null},{"addr":"192.0.2.2","hostname":"r2.example","rtt_ms":1.5,"status":"hop","ttl":0,"mpls":[{"label":100048,"tc":2,"s":true,"ttl":4}],"err":null}]}],"started":"2026-12-22T00:00:00Z","finished":"2026-12-22T00:00:01Z","err":"target failed"}]}` + "\n"
+	want := `{"schema":1,"tool":"followit","version":"0.6.0","generated_at":"2026-12-22T01:02:03Z","mode":"trace","options":{"protocol":"udp","ip_version":"ipv4","first_hop":1,"max_hops":5,"queries":2,"timeout_ms":2500,"parallel":8,"port":53,"payload_size":16,"sequential":true,"resolve_rdns":true,"show_mpls":true,"source":"127.0.0.1"},"results":[{"target":"example.com","addr":"192.0.2.1","protocol":"udp","max_hops":5,"queries":2,"hops":[{"ttl":1,"probes":[{"addr":"","hostname":null,"rtt_ms":0,"status":"timeout","ttl":0,"mpls":[],"err":null},{"addr":"192.0.2.2","hostname":"r2.example","rtt_ms":1.5,"status":"hop","ttl":57,"mpls":[{"label":100048,"tc":2,"s":true,"ttl":4}],"err":null}]}],"started":"2026-12-22T00:00:00Z","finished":"2026-12-22T00:00:01Z","err":"target failed"}]}` + "\n"
 	if got := buf.String(); got != want {
 		t.Fatalf("trace JSON mismatch:\ngot  %s\nwant %s", got, want)
 	}

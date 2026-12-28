@@ -157,7 +157,7 @@ func TestTraceStatusesAndProbeConversion(t *testing.T) {
 	if p.Status != StatusError || p.Err == nil {
 		t.Fatalf("resultToProbe nil error = %+v", p)
 	}
-	if p := resultToProbe(probe.Result{Outcome: probe.OutcomeDestination, Addr: target, RTT: time.Millisecond}, "h"); p.Hostname != "h" || p.Status != StatusDestination {
+	if p := resultToProbe(probe.Result{Outcome: probe.OutcomeDestination, Addr: target, RTT: time.Millisecond, TTL: 57}, "h"); p.Hostname != "h" || p.Status != StatusDestination || p.TTL != 57 {
 		t.Fatalf("resultToProbe destination = %+v", p)
 	}
 	if StatusTimeout.String() != "timeout" || StatusHop.String() != "hop" || StatusDestination.String() != "destination" ||

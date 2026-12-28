@@ -594,6 +594,7 @@ func convertProbeDTO(p Probe) ProbeDTO {
 		Hostname: hostnamePtr(p.Hostname),
 		RTTMS:    durationMS(p.RTT),
 		Status:   p.Status.String(),
+		TTL:      p.TTL,
 		MPLS:     convertMPLSEntries(p.MPLS),
 		Err:      errorPtr(p.Err),
 	}
