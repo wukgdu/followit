@@ -8,6 +8,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- JSON stream/report schema consistency: trace `probe` events always include
+  `query` (including 0) while other events omit it, MTR stream events omit
+  `err` when nil like trace/PMTU, PMTU options always include `bottleneck`
+  (`true`/`false`), and ping options retain `source`.
 - PMTU binary search now confirms the final known-good payload with an extra
   probe; a timeout during confirmation retries and marks the result
   blackhole-suspected instead of relying on an unchecked value.

@@ -92,7 +92,7 @@ func TestWritePMTUJSONAndNDJSONEvent(t *testing.T) {
 		`"hops":[{"ttl":1,"addr":"192.0.2.1","hostname":"r1.example","mtu":1500},{"ttl":2,"addr":"","hostname":null,"mtu":0}]`,
 		`"blackhole_suspected":true,"blackhole_ttl":3`,
 		`"err":"probe issue"`,
-		`"retries":2,"min_size":8,"max_size":1500,"per_hop":true`,
+		`"retries":2,"min_size":8,"max_size":1500,"per_hop":true,"bottleneck":false`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("PMTU JSON missing %q:\n%s", want, out)

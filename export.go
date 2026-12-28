@@ -191,7 +191,7 @@ type TraceEventDTO struct {
 	Type   string          `json:"type"`
 	Target string          `json:"target,omitempty"`
 	TTL    int             `json:"ttl,omitempty"`
-	Query  int             `json:"query,omitempty"`
+	Query  *int            `json:"query,omitempty"`
 	Addr   string          `json:"addr,omitempty"`
 	Probe  *ProbeDTO       `json:"probe,omitempty"`
 	Hop    *HopDTO         `json:"hop,omitempty"`
@@ -207,7 +207,7 @@ type MTREventDTO struct {
 	Report        *MTRReportDTO `json:"report"`
 	Rediscovering bool          `json:"rediscovering"`
 	Done          bool          `json:"done"`
-	Err           *string       `json:"err"`
+	Err           *string       `json:"err,omitempty"`
 }
 
 // NDJSONEncoder writes one JSON Lines (JSONL / NDJSON) event envelope per line. It is stateful and
@@ -270,7 +270,8 @@ func (e *NDJSONEncoder) EncodeTraceEvent(ev Event) error {
 	case EventProbe:
 		dto.Type = "probe"
 		dto.TTL = ev.TTL
-		dto.Query = ev.Query
+		query := ev.Query
+		dto.Query = &query
 		if ev.Probe != nil {
 			p := convertProbeDTO(*ev.Probe)
 			dto.Probe = &p
@@ -521,6 +522,7 @@ func pingExportOptions(opt PingOptions) ExportOptions {
 		TimeoutMS:   durationMS(opt.Timeout),
 		PayloadSize: opt.PayloadSize,
 		Sequential:  opt.Sequential,
+		Source:      opt.Source,
 		Count:       &count,
 		IntervalMS:  &interval,
 		MaxInFlight: &maxInFlight,
@@ -532,6 +534,7 @@ func pmtuExportOptions(opt PMTUOptions) ExportOptions {
 	minSize := opt.MinSize
 	maxSize := opt.MaxSize
 	perHop := opt.PerHop
+	bottleneck := opt.Bottleneck
 	e := ExportOptions{
 		Protocol:    opt.Protocol.String(),
 		IPVersion:   opt.IPVersion.String(),
@@ -545,10 +548,7 @@ func pmtuExportOptions(opt PMTUOptions) ExportOptions {
 		MinSize:     &minSize,
 		MaxSize:     &maxSize,
 		PerHop:      &perHop,
-	}
-	if opt.Bottleneck {
-		bottleneck := true
-		e.Bottleneck = &bottleneck
+		Bottleneck:  &bottleneck,
 	}
 	return e
 }

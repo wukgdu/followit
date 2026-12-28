@@ -141,7 +141,7 @@ func TestWritePingJSONAndEmptyTraceResults(t *testing.T) {
 		Min: time.Millisecond, Avg: 2 * time.Millisecond, Max: 3 * time.Millisecond,
 		Started: gen, Finished: gen,
 	}
-	opt := PingOptions{IPVersion: IPv4, PayloadSize: 56, Timeout: 3 * time.Second, Interval: time.Second, MaxInFlight: 32}
+	opt := PingOptions{IPVersion: IPv4, PayloadSize: 56, Timeout: 3 * time.Second, Interval: time.Second, MaxInFlight: 32, Source: "127.0.0.1"}
 	if err := writePingJSONAt(&buf, result, opt, gen); err != nil {
 		t.Fatal(err)
 	}
@@ -152,6 +152,7 @@ func TestWritePingJSONAndEmptyTraceResults(t *testing.T) {
 		`"count":0`,
 		`"interval_ms":1000`,
 		`"max_in_flight":32`,
+		`"source":"127.0.0.1"`,
 		`"err":null`,
 	} {
 		if !strings.Contains(out, want) {
@@ -202,9 +203,10 @@ func TestNDJSONEncoderTraceAndMTR(t *testing.T) {
 			t.Fatalf("line %d envelope = %+v", i, env)
 		}
 	}
-	if !strings.Contains(lines[0], `"type":"probe"`) || strings.Contains(lines[0], `"query":0`) ||
+	if !strings.Contains(lines[0], `"type":"probe"`) || !strings.Contains(lines[0], `"query":0`) ||
 		!strings.Contains(lines[1], `"addr":"203.0.113.5"`) ||
-		!strings.Contains(lines[2], `"type":"done"`) {
+		!strings.Contains(lines[2], `"type":"done"`) ||
+		strings.Contains(lines[1], `"query"`) || strings.Contains(lines[2], `"err"`) {
 		t.Fatalf("unexpected trace NDJSON payloads:\n%s", buf.String())
 	}
 
@@ -235,6 +237,15 @@ func TestNDJSONEncoderTraceAndMTR(t *testing.T) {
 		var env StreamEnvelope
 		if err := json.Unmarshal([]byte(line), &env); err != nil || env.Seq != i {
 			t.Fatalf("MTR line %d invalid: %v %s", i, err, line)
+		}
+		var raw struct {
+			Event map[string]json.RawMessage `json:"event"`
+		}
+		if err := json.Unmarshal([]byte(line), &raw); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := raw.Event["err"]; ok {
+			t.Fatalf("MTR line %d emitted nil err: %s", i, line)
 		}
 	}
 }
