@@ -96,7 +96,7 @@
 - 新增 `followit pmtu [flags] <target>`：通过 DF 探测二分发现路径 MTU（CLI 默认
   UDP，库零值默认 ICMP），`--per-hop` 从本地出口接口 MTU（可获取时；阶段 B 也以此为
   初始上界，否则以端到端路径 MTU 为起点）出发按当前已知 PMTU 逐 TTL 探测，MTU 变小时
-  同步更新结果 MTU/payload、调整探测包并重试当前跳；`--bottleneck` 为旧的固定超大包
+  同步更新结果 MTU/payload（逐跳报告只能降低、不会把顶层 MTU 抬高到二分验证值之上；逐跳表中的 `MTU` 显示各跳当前路径 MTU）、调整探测包并重试当前跳；`--bottleneck` 为旧的固定超大包
   瓶颈扫描（两者互斥）；区分本地
   `EMSGSIZE`、路由器 Frag Needed/Packet Too Big 与超时黑洞，IPv6 PTB <1280 按
   1280 处理；支持 `--json`/`--output`/`--stream`，发现 MTU 返回 0，无法确定返回 1。

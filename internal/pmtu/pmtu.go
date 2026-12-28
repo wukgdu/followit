@@ -389,8 +389,12 @@ func Run(ctx context.Context, cfg Config) Result {
 					lowered := false
 					if mtu > headers && mtu < currentMTU {
 						currentMTU = mtu
-						res.MTU = mtu
-						res.PayloadMTU = mtu - headers
+						// Never raise the end-to-end verified result from a
+						// per-hop report; only lowercase the verified value.
+						if mtu < res.MTU {
+							res.MTU = mtu
+							res.PayloadMTU = mtu - headers
+						}
 						lowered = true
 					}
 					retried := false

@@ -367,6 +367,47 @@ func TestPerHopLocalEqualsPathMTUHasNoBottleneck(t *testing.T) {
 	}
 }
 
+func TestPerHopDoesNotRaiseVerifiedMTU(t *testing.T) {
+	router := net.ParseIP("192.0.2.1").To4()
+	target := net.ParseIP("203.0.113.9").To4()
+	cfg := baseConfig(t, func(ctx context.Context, ttl, payload int) probe.Result {
+		if ttl == 64 {
+			if payload <= 1464 {
+				return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, Sent: true}
+			}
+			return probe.Result{Outcome: probe.OutcomeUnreachable, Addr: router, NextHopMTU: 1492, Sent: true}
+		}
+		switch ttl {
+		case 1:
+			if payload != 1472 {
+				t.Fatalf("TTL 1 payload = %d, want 1472", payload)
+			}
+			return probe.Result{Outcome: probe.OutcomeHop, Addr: router, Sent: true}
+		case 2:
+			if payload == 1472 {
+				return probe.Result{Outcome: probe.OutcomeUnreachable, Addr: router, NextHopMTU: 1496, Sent: true}
+			}
+			if payload != 1468 {
+				t.Fatalf("TTL 2 retry payload = %d, want 1468", payload)
+			}
+			return probe.Result{Outcome: probe.OutcomeHop, Addr: router, Sent: true}
+		default:
+			t.Fatalf("unexpected TTL %d after max hops", ttl)
+		}
+		return probe.Result{}
+	})
+	cfg.LocalMTU = 1500
+	cfg.PerHop = true
+	cfg.MaxHops = 2
+	res := Run(context.Background(), cfg)
+	if res.Err != nil || res.MTU != 1492 || res.PayloadMTU != 1464 {
+		t.Fatalf("result = %+v, want verified MTU 1492", res)
+	}
+	if len(res.Hops) != 2 || res.Hops[0].MTU != 1500 || res.Hops[1].MTU != 1496 {
+		t.Fatalf("hops = %+v", res.Hops)
+	}
+}
+
 func TestBottleneckUsesFixedOversizedProbe(t *testing.T) {
 	router1 := net.ParseIP("10.0.0.1").To4()
 	router2 := net.ParseIP("10.0.0.2").To4()

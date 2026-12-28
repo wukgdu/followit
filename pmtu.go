@@ -35,7 +35,7 @@ type PMTUHop struct {
 	TTL      int
 	Addr     net.IP
 	Hostname string
-	MTU      int // per-hop: current path MTU (L3) at this hop; bottleneck: reported link MTU or 0
+	MTU      int // per-hop: current path MTU (L3) at this hop (display only; may reflect local MTU); bottleneck: reported link MTU or 0
 }
 
 // PMTUResult is the result of path-MTU discovery.
@@ -43,7 +43,7 @@ type PMTUResult struct {
 	Target             string
 	Addr               net.IP
 	Protocol           Protocol
-	MTU                int // discovered path MTU (L3, including IP headers), updated by per-hop reports
+	MTU                int // end-to-end verified path MTU (L3); per-hop can only lower it, never raise above the binary-search result
 	PayloadMTU         int // largest payload that reaches the destination
 	ReportedMTU        int // largest MTU reported by a router; 0 if none
 	BottleneckTTL      int // 0 = not located/path beyond destination

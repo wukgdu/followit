@@ -8,6 +8,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The per-hop PMTU walk no longer raises the end-to-end verified result MTU
+  above the binary-search value when a hop reports an intermediate MTU; the
+  verified result can only be lowered, while each hop still records its
+  current path MTU for display.
 - Trace JSON `probe.ttl` now carries the received IP TTL / IPv6 Hop Limit
   from the probe result instead of always reporting 0; public `Probe` gained
   a `TTL` field.

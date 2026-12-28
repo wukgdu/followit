@@ -218,7 +218,9 @@ MTU and payload are updated, the probe size is reduced, and the current TTL is
 retried before continuing. Each hop's `MTU` column shows the current path MTU
 (L3) at that hop, so the table starts at the local interface MTU and steps
 down at bottleneck hops; the bottleneck hop is the one that reported the
-smallest lower MTU. An oversized probe rejected locally (`EMSGSIZE`) falls
+smallest lower MTU. The result's top-level `MTU`/`PayloadMTU` remain the
+end-to-end verified values: per-hop reports can lower them but never raise
+them above the binary-search result. An oversized probe rejected locally (`EMSGSIZE`) falls
 back to the known-good path payload. `--bottleneck` is the legacy fixed
 oversized-probe scan that locates the bottleneck hop without reducing or
 retrying subsequent probes; `--per-hop` and `--bottleneck` are mutually
