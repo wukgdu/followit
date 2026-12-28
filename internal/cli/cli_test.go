@@ -446,6 +446,10 @@ func TestParseTraceArgsAliasesAndDefaults(t *testing.T) {
 	if err != nil || len(cfg.targets) != 1 || cfg.targets[0] != "-x" {
 		t.Fatalf("terminator parse = %+v, %v", cfg, err)
 	}
+	cfg, _, err = parseTraceArgs([]string{"first", "--", "-second"})
+	if err != nil || len(cfg.targets) != 2 || cfg.targets[0] != "first" || cfg.targets[1] != "-second" {
+		t.Fatalf("mid-target terminator parse = %+v, %v", cfg, err)
+	}
 	cfg, _, err = parseTraceArgs([]string{"8.8.8.8", "-"})
 	if err != nil || len(cfg.targets) != 2 || cfg.targets[1] != "-" {
 		t.Fatalf("single dash target = %+v, %v", cfg, err)

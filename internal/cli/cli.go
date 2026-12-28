@@ -319,15 +319,24 @@ func positionalTargets(fs *flag.FlagSet, originalArgs []string) ([]string, error
 		return nil, nil
 	}
 	start := len(originalArgs) - len(pos)
+	// Go's flag package consumes a leading "--" before returning fs.Args(),
+	// while a later "--" remains in pos and must act as a terminator too.
 	terminated := start > 0 && start-1 < len(originalArgs) && originalArgs[start-1] == "--"
-	if !terminated {
-		for _, a := range pos {
-			if strings.HasPrefix(a, "-") && a != "-" {
-				return nil, fmt.Errorf("flags must precede targets (got %q after targets); use -- before a target beginning with '-'", a)
-			}
+	targets := make([]string, 0, len(pos))
+	for _, a := range pos {
+		if !terminated && a == "--" {
+			terminated = true
+			continue
 		}
+		if !terminated && strings.HasPrefix(a, "-") && a != "-" {
+			return nil, fmt.Errorf("flags must precede targets (got %q after targets); use -- before a target beginning with '-'", a)
+		}
+		targets = append(targets, a)
 	}
-	return pos, nil
+	if len(targets) == 0 {
+		return nil, nil
+	}
+	return targets, nil
 }
 
 func buildCommonOptions(cf *commonFlags) (followit.Options, error) {

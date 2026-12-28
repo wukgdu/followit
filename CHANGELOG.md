@@ -8,6 +8,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `--` now terminates flags anywhere in the positional target list, so
+  `followit trace a -- -b` treats `-b` as a target instead of reporting a
+  misleading `"--" after targets` error.
 - Unknown root subcommands (for example `followit pmtuu 8.8.8.8`) are now
   rejected as usage errors instead of being silently treated as trace
   targets; implicit traceroute still accepts flags, IP literals, hostnames
