@@ -105,7 +105,7 @@ func TestWritePMTUJSONAndNDJSONEvent(t *testing.T) {
 
 	now := func() time.Time { return gen }
 	buf.Reset()
-	enc := newNDJSONEncoder(&buf, "pmtu", "0.6.0", now)
+	enc := newNDJSONEncoder(&buf, "pmtu", "0.6.1", now)
 	if err := enc.EncodePMTUEvent(PMTUEvent{Type: PMTUEventPhase, Target: "example.com", Phase: "binary_search"}); err != nil {
 		t.Fatal(err)
 	}

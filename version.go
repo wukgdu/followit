@@ -4,4 +4,4 @@ package followit
 // Release builds override it with:
 //
 //	-ldflags "-X github.com/wukgdu/followit.Version=<version>"
-var Version = "0.6.0"
+var Version = "0.6.1"

@@ -4,7 +4,7 @@
 # Usage:
 #   ./scripts/release.sh [version]
 #
-# version may be "0.6.0" or "v0.6.0"; when omitted, the script tries the exact
+# version may be "0.6.1" or "v0.6.1"; when omitted, the script tries the exact
 # current git tag, then the latest git tag, then the default Version in
 # internal/cli/cli.go.
 set -euo pipefail
