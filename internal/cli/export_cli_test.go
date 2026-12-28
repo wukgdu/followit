@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -89,17 +90,19 @@ func TestOutputHelpers(t *testing.T) {
 	if err != nil || string(got) != "second\n" {
 		t.Fatalf("atomic file = %q, %v", got, err)
 	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0644 {
-		t.Fatalf("new report mode = %v, %v, want 0644", info, err)
-	}
-	if err := os.Chmod(path, 0640); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeReportBytes(nil, path, []byte("third\n")); err != nil {
-		t.Fatal(err)
-	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0640 {
-		t.Fatalf("overwritten report mode = %v, %v, want preserved 0640", info, err)
+	if runtime.GOOS != "windows" {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0644 {
+			t.Fatalf("new report mode = %v, %v, want 0644", info, err)
+		}
+		if err := os.Chmod(path, 0640); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeReportBytes(nil, path, []byte("third\n")); err != nil {
+			t.Fatal(err)
+		}
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0640 {
+			t.Fatalf("overwritten report mode = %v, %v, want preserved 0640", info, err)
+		}
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 || entries[0].Name() != "report.json" {
