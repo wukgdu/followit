@@ -8,6 +8,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- MTR TUI now continues consuming snapshots after a nil snapshot instead of
+  stalling its update loop.
 - `--` now terminates flags anywhere in the positional target list, so
   `followit trace a -- -b` treats `-b` as a target instead of reporting a
   misleading `"--" after targets` error.

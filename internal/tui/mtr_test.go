@@ -232,10 +232,15 @@ func TestModelDoneErrorsAndStreamClosed(t *testing.T) {
 	if !strings.Contains(md.titleLine(), "state: done") || strings.Contains(md.titleLine(), "state: paused") {
 		t.Fatalf("done title changed: %q", md.titleLine())
 	}
-	// Nil snapshot and stream closed are no-ops.
-	m4, _, _, _, _ := newTestModel(false)
-	if nm, c := m4.Update(snapshotMsg{snap: nil}); nm != m4 || c != nil {
-		t.Fatal("nil snapshot should be ignored")
+	// Nil snapshot is ignored but consumption continues with the next snapshot.
+	m4, snaps4, _, _, _ := newTestModel(false)
+	snaps4 <- &followit.MTRSnapshot{Cycle: 4, Report: sampleReport()}
+	nm, c := m4.Update(snapshotMsg{snap: nil})
+	if nm != m4 || c == nil {
+		t.Fatal("nil snapshot should keep waiting for the next snapshot")
+	}
+	if _, ok := c().(snapshotMsg); !ok {
+		t.Fatal("nil snapshot did not schedule the next snapshot")
 	}
 	if nm, c := m4.Update(streamClosedMsg{}); nm != m4 || c != nil {
 		t.Fatal("streamClosedMsg should be ignored")

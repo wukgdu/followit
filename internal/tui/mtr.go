@@ -175,7 +175,9 @@ func (m *model) moveSelection(delta int) {
 
 func (m *model) handleSnapshot(snap *followit.MTRSnapshot) (tea.Model, tea.Cmd) {
 	if snap == nil {
-		return m, nil
+		// Keep consuming the stream after a nil snapshot instead of stalling
+		// the Bubble Tea update loop.
+		return m, waitForSnapshot(m.snaps, m.stop)
 	}
 	if snap.Rediscovering {
 		m.rediscovering = true
