@@ -104,6 +104,30 @@ func TestIPv6MinimumMTUClamp(t *testing.T) {
 	}
 }
 
+func TestBinarySearchConfirmsFinalPayload(t *testing.T) {
+	target := net.ParseIP("203.0.113.9").To4()
+	calls := 0
+	cfg := baseConfig(t, func(ctx context.Context, ttl, payload int) probe.Result {
+		if ttl != 64 || payload != 100 {
+			t.Fatalf("probe TTL=%d payload=%d, want TTL 64 payload 100", ttl, payload)
+		}
+		calls++
+		if calls == 1 {
+			return probe.Result{Outcome: probe.OutcomeDestination, Addr: target, Sent: true}
+		}
+		return probe.Result{Outcome: probe.OutcomeTimeout, Sent: true}
+	})
+	cfg.MinSize = 100
+	cfg.MaxSize = 100
+	res := Run(context.Background(), cfg)
+	if res.Err != nil || res.PayloadMTU != 100 || res.MTU != 128 || !res.BlackholeSuspected {
+		t.Fatalf("result = %+v", res)
+	}
+	if calls != 2 {
+		t.Fatalf("probe calls = %d, want reachability + confirmation", calls)
+	}
+}
+
 func TestBinarySearchUsesLocalMTUUpperBound(t *testing.T) {
 	target := net.ParseIP("203.0.113.9").To4()
 	cfg := baseConfig(t, func(ctx context.Context, ttl, payload int) probe.Result {

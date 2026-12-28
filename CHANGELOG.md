@@ -8,6 +8,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- PMTU binary search now confirms the final known-good payload with an extra
+  probe; a timeout during confirmation retries and marks the result
+  blackhole-suspected instead of relying on an unchecked value.
 - The per-hop PMTU walk no longer raises the end-to-end verified result MTU
   above the binary-search value when a hop reports an intermediate MTU; the
   verified result can only be lowered, while each hop still records its

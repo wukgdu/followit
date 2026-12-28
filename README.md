@@ -206,7 +206,9 @@ always included in JSON regardless of `--show-mpls`.
 
 `followit pmtu [flags] <target>` sends DF probes and binary-searches for the
 largest payload that reaches the destination, reporting the L3 path MTU
-(`MTU = payload + 20/40 IP header + 8 ICMP/UDP header`). The CLI protocol
+(`MTU = payload + 20/40 IP header + 8 ICMP/UDP header`). The final payload is
+confirmed with one extra probe; timeouts are retried and, if still timed out,
+mark the result as blackhole-suspected. The CLI protocol
 defaults to UDP (library zero value defaults to ICMP); supported protocols are
 `udp` and `icmp`. `--per-hop` walks TTLs using the currently known PMTU,
 initialized from the local egress interface MTU when it can be determined

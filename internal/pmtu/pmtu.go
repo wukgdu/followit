@@ -266,6 +266,37 @@ func Run(ctx context.Context, cfg Config) Result {
 			}
 		}
 	}
+	// Confirm the final known-good payload once more. Timeouts during the
+	// search can shrink the upper bound in lossy paths; the confirmation probe
+	// verifies the chosen lo and flags a newly observed timeout as a suspected
+	// blackhole instead of silently trusting an unchecked value.
+	confirm, ok := probeSize(ctx, &cfg, 64, lo)
+	if err := ctx.Err(); err != nil {
+		return finish(err)
+	}
+	if !ok {
+		return finish(confirm.result.Err)
+	}
+	switch confirm.kind {
+	case "reached":
+	case "frag_needed":
+		mtu := effectiveMTU(cfg.Family, confirm.reportedMTU)
+		if mtu > reported {
+			reported = mtu
+		}
+		if mtu > headers {
+			cand := mtu - headers
+			if cand < cfg.MinSize {
+				cand = cfg.MinSize
+			}
+			if cand < lo {
+				lo = cand
+			}
+		}
+	case "timeout":
+		blackhole = true
+	}
+
 	res.PayloadMTU = lo
 	res.MTU = lo + headers
 	res.ReportedMTU = reported
