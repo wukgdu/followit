@@ -197,7 +197,9 @@ forces report mode even on a TTY; `--json --tui` is a usage error. JSON errors
 still go to stderr: target-level errors appear in the document's `err` fields
 with exit code 1, while engine initialization and option/usage errors produce
 no stdout and exit 1/2 respectively. Report files written with `--output` use a
-temporary file plus atomic rename; stream files are written incrementally.
+temporary file plus atomic rename (preserving existing file permissions and
+syncing data before rename); stream files and ping text `--output` are written
+incrementally so long-running pings stay bounded in memory.
 Empty collections are always emitted as `[]`/`{}`; nullable scalars use JSON
 `null`; durations are floating-point milliseconds (`*_ms`). MPLS metadata is
 always included in JSON regardless of `--show-mpls`.

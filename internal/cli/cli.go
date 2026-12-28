@@ -971,6 +971,19 @@ func writePingSummary(w io.Writer, target string, r *followit.PingResult) {
 	}
 }
 
+type trackingWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (t *trackingWriter) Write(p []byte) (int, error) {
+	n, err := t.w.Write(p)
+	if err != nil && t.err == nil {
+		t.err = err
+	}
+	return n, err
+}
+
 func runPing(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cfg, help, err := parsePingArgs(args)
 	if help {
@@ -994,11 +1007,36 @@ func runPing(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		payloadSize = 56
 	}
 	jsonMode := cfg.jsonOutput
-	var textBuf *bytes.Buffer
-	textOut := stdout
-	if !jsonMode && cfg.output != "" && cfg.output != "-" {
-		textBuf = &bytes.Buffer{}
-		textOut = textBuf
+	var textOut io.Writer = stdout
+	var textClose func() error
+	var textTracker *trackingWriter
+	if !jsonMode {
+		w, closeFn, openErr := openStreamOutput(stdout, cfg.output)
+		if openErr != nil {
+			printError(stderr, "", openErr)
+			return 1
+		}
+		textClose = closeFn
+		textTracker = &trackingWriter{w: w}
+		textOut = textTracker
+	}
+	finishText := func(code int) int {
+		if textClose != nil {
+			if err := textClose(); err != nil {
+				printError(stderr, "", err)
+				if code == 0 {
+					code = 1
+				}
+			}
+			textClose = nil
+		}
+		if textTracker != nil && textTracker.err != nil {
+			printError(stderr, "", textTracker.err)
+			if code == 0 {
+				code = 1
+			}
+		}
+		return code
 	}
 	headerPrinted := false
 	printHeader := func(addr net.IP) {
@@ -1030,12 +1068,19 @@ func runPing(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	result, err := followit.Ping(ctx, cfg.target, cfg.opt)
 	if err != nil {
 		printError(stderr, "", err)
+		code := 1
 		if errors.Is(err, followit.ErrInvalidArg) {
-			return 2
+			code = 2
 		}
-		return 1
+		if !jsonMode {
+			return finishText(code)
+		}
+		return code
 	}
 	if result == nil {
+		if !jsonMode {
+			return finishText(1)
+		}
 		return 1
 	}
 	if jsonMode {
@@ -1062,25 +1107,21 @@ func runPing(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	}
 	if isReportableError(result.Err) {
 		printError(stderr, cfg.target, result.Err)
+		code := 1
 		if errors.Is(result.Err, followit.ErrInvalidArg) {
-			return 2
+			code = 2
 		}
-		return 1
+		return finishText(code)
 	}
 	if result.Sent > 0 || headerPrinted {
 		printHeader(result.Addr)
 		writePingSummary(textOut, cfg.target, result)
 	}
-	if textBuf != nil {
-		if err := writeReportBytes(stdout, cfg.output, textBuf.Bytes()); err != nil {
-			printError(stderr, "", err)
-			return 1
-		}
-	}
+	code := 0
 	if result.Received == 0 {
-		return 1
+		code = 1
 	}
-	return 0
+	return finishText(code)
 }
 
 type mtrConfig struct {

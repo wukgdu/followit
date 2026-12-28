@@ -27,6 +27,12 @@ func writeReportBytes(stdout io.Writer, outputPath string, data []byte) error {
 func atomicWriteFile(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	base := filepath.Base(path)
+	mode := os.FileMode(0644)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	f, err := os.CreateTemp(dir, "."+base+".tmp-*")
 	if err != nil {
 		return err
@@ -38,7 +44,15 @@ func atomicWriteFile(path string, data []byte) error {
 			_ = os.Remove(tmp)
 		}
 	}()
+	if err := f.Chmod(mode); err != nil {
+		_ = f.Close()
+		return err
+	}
 	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
 		_ = f.Close()
 		return err
 	}
@@ -49,6 +63,10 @@ func atomicWriteFile(path string, data []byte) error {
 		return err
 	}
 	keep = true
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
 	return nil
 }
 

@@ -102,7 +102,7 @@
   1280 处理；支持 `--json`/`--output`/`--stream`，发现 MTU 返回 0，无法确定返回 1。
 - JSON 导出：`WriteTraceJSON`/`WriteMTRJSON`/`WritePingJSON`/`WritePMTUJSON`
   及有状态 `NDJSONEncoder`（NDJSON/JSONL 流）；trace/MTR/ping/PMTU 均支持 `--json`/`--output`，
-  report 文件原子替换、stream 文件增量写入；根包 `followit.Version` 作为统一
+  report 文件原子替换（保留已有文件权限并在 rename 前 fsync）、stream 文件和 ping 文本 `--output` 增量写入（无限 ping 内存有界）；根包 `followit.Version` 作为统一
   版本来源。
 - 协议：ICMP/ICMPv6、UDP、TCP；IPv4 与 IPv6；多目标、多 TTL 并发（全局
   `Parallel` 限制）以及 `Sequential` 逐跳顺序模式。

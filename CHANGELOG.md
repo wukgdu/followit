@@ -8,6 +8,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Atomic output files preserve existing permissions (new files use 0644),
+  fsync temp data before rename, and best-effort fsync the parent directory;
+  ping text `--output` now streams incrementally instead of buffering all
+  replies in memory, so `-c 0` pings stay bounded.
 - Narrow-terminal TUI rendering now keeps the table header visible instead of
   dropping the table when detail/status lines fill the height, retains the
   header when only one table line fits, and measures/truncates/wraps using
