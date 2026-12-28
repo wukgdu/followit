@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/wukgdu/followit"
@@ -254,7 +253,7 @@ func hostSummary(h followit.HopStats, showHostnames bool, width int) string {
 	if width <= 0 {
 		return primary + suffix
 	}
-	if suffixWidth := utf8.RuneCountInString(suffix); width > suffixWidth {
+	if suffixWidth := displayWidth(suffix); width > suffixWidth {
 		// Shrink the primary label first so the responder count stays visible.
 		return truncateCell(primary, width-suffixWidth) + suffix
 	}
@@ -271,21 +270,11 @@ func hostDetailLabel(h followit.HopStats, ip string, showHostnames bool) string 
 }
 
 func truncateCell(s string, width int) string {
-	if width <= 0 {
-		return s
-	}
-	runes := []rune(s)
-	if len(runes) <= width {
-		return s
-	}
-	if width == 1 {
-		return "…"
-	}
-	return string(runes[:width-1]) + "…"
+	return truncateLine(s, width)
 }
 
 func padRight(s string, width int) string {
-	dots := width - utf8.RuneCountInString(s)
+	dots := width - displayWidth(s)
 	if dots < 0 {
 		dots = 0
 	}

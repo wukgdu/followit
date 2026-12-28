@@ -526,8 +526,8 @@ func TestWindowTableLinesBounds(t *testing.T) {
 	if got := windowTableLines(body, 0, 99); strings.Join(got, ",") != strings.Join(body, ",") {
 		t.Fatalf("unconstrained viewport = %v", got)
 	}
-	if got := windowTableLines(body, 3, 1); len(got) != 1 || got[0] != "r2" {
-		t.Fatalf("single-line viewport = %v", got)
+	if got := windowTableLines(body, 3, 1); len(got) != 1 || got[0] != "HEADER" {
+		t.Fatalf("single-line viewport should keep header = %v", got)
 	}
 	if got := windowTableLines(body, 3, 2); len(got) != 2 || got[0] != "HEADER" || got[1] != "r2" {
 		t.Fatalf("header+selected viewport = %v", got)
@@ -540,6 +540,48 @@ func TestWindowTableLinesBounds(t *testing.T) {
 	}
 	if got := windowTableLines(body, 999, 3); len(got) != 3 || got[0] != "HEADER" || got[1] != "r2" || got[2] != "r3" {
 		t.Fatalf("out-of-range selection viewport = %v", got)
+	}
+}
+
+func TestNarrowViewAndDisplayWidth(t *testing.T) {
+	if got := displayWidth("你好a"); got != 5 {
+		t.Fatalf("displayWidth(你好a) = %d, want 5", got)
+	}
+	if got := displayWidth("e\u0301"); got != 1 {
+		t.Fatalf("combining mark width = %d, want 1", got)
+	}
+	if got := truncateLine("你好世界", 5); got != "你好…" || displayWidth(got) != 5 {
+		t.Fatalf("wide truncate = %q width=%d", got, displayWidth(got))
+	}
+	wrapped := wrapWords("你好世界", 4, "")
+	if len(wrapped) != 2 || wrapped[0] != "你好" || wrapped[1] != "世界" {
+		t.Fatalf("wide wrap = %q", wrapped)
+	}
+	for _, line := range wrapped {
+		if displayWidth(line) > 4 {
+			t.Fatalf("wrapped line exceeds width: %q", line)
+		}
+	}
+	lines := fitViewLines("TITLE", "FOOTER", []string{"HDR", "r1", "r2"}, []string{"d1", "d2", "d3"}, []string{"s1"}, 2, 4)
+	if len(lines) != 4 || lines[0] != "TITLE" || lines[1] != "HDR" || lines[3] != "FOOTER" {
+		t.Fatalf("height 4 no room for detail should preserve table header: %q", lines)
+	}
+	lines = fitViewLines("TITLE", "FOOTER", []string{"HDR", "r1"}, []string{"d1", "d2"}, nil, 2, 3)
+	if len(lines) != 3 || lines[1] != "HDR" {
+		t.Fatalf("height 3 should keep table header: %q", lines)
+	}
+	if got := hostSummary(followit.HopStats{Hosts: []string{"192.0.2.1"}}, false, 8); displayWidth(got) > 8 {
+		t.Fatalf("host summary display width exceeds 8: %q", got)
+	}
+	m, _, _, _, _ := newTestModel(true)
+	r := sampleReport()
+	r.Hops[0].Hostnames["192.0.2.1"] = "中文路由器示例.example"
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 20})
+	m.Update(snapshotMsg{snap: &followit.MTRSnapshot{Cycle: 1, Report: r}})
+	for _, line := range strings.Split(m.viewString(), "\n") {
+		if displayWidth(line) > 60 {
+			t.Fatalf("wide view line exceeds display width 60 (width=%d): %q", displayWidth(line), line)
+		}
 	}
 }
 

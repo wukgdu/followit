@@ -8,6 +8,11 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Narrow-terminal TUI rendering now keeps the table header visible instead of
+  dropping the table when detail/status lines fill the height, retains the
+  header when only one table line fits, and measures/truncates/wraps using
+  terminal display width (wide CJK/emoji and combining runes) instead of rune
+  count.
 - MTR TUI now continues consuming snapshots after a nil snapshot instead of
   stalling its update loop.
 - `--` now terminates flags anywhere in the positional target list, so
