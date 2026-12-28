@@ -18,7 +18,8 @@ type PMTUOptions struct {
 	IPVersion   IPVersion     // default IPAny
 	Port        int           // UDP destination port, default 33434; ignored for ICMP
 	Timeout     time.Duration // per-probe timeout, default 2s
-	Retries     int           // retries per size, default 2 (maximum 10)
+	Retries     int           // retries per size, 0..10; 0 defaults to 2 unless RetriesSet is true
+	RetriesSet  bool          // use Retries verbatim, allowing an explicit 0 retries
 	MinSize     int           // minimum payload, default 8 (>= 8)
 	MaxSize     int           // maximum payload, 0 = protocol ceiling for the address family
 	PerHop      bool          // walk TTLs from local/current PMTU, adjusting on MTU changes
@@ -102,7 +103,7 @@ func normalizePMTUOptions(opt PMTUOptions) (PMTUOptions, error) {
 	if opt.Retries < 0 || opt.Retries > 10 {
 		return opt, fmt.Errorf("%w: retries must be between 0 and 10", ErrInvalidArg)
 	}
-	if opt.Retries == 0 {
+	if opt.Retries == 0 && !opt.RetriesSet {
 		opt.Retries = 2
 	}
 	if opt.MinSize < 0 || (opt.MinSize > 0 && opt.MinSize < 8) {

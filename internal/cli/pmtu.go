@@ -174,6 +174,7 @@ func parsePMTUArgs(args []string) (pmtuConfig, bool, error) {
 		Port:        port,
 		Timeout:     timeout,
 		Retries:     retries,
+		RetriesSet:  true,
 		MinSize:     minSize,
 		MaxSize:     maxSize,
 		PerHop:      perHop,

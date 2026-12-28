@@ -33,6 +33,10 @@ func TestNormalizePMTUOptions(t *testing.T) {
 	if err != nil || !bottleneck.Bottleneck || bottleneck.PerHop {
 		t.Fatalf("bottleneck option = %+v, %v", bottleneck, err)
 	}
+	zeroRetries, err := normalizePMTUOptions(PMTUOptions{Retries: 0, RetriesSet: true})
+	if err != nil || zeroRetries.Retries != 0 || !zeroRetries.RetriesSet {
+		t.Fatalf("explicit zero retries = %+v, %v", zeroRetries, err)
+	}
 	for _, c := range []PMTUOptions{
 		{Protocol: ProtocolTCP},
 		{Protocol: Protocol(99)},

@@ -38,6 +38,10 @@ func TestParsePMTUArgsDefaultsAndFlags(t *testing.T) {
 		cfg.output != "out.ndjson" {
 		t.Fatalf("explicit cfg = %+v", cfg)
 	}
+	cfg, _, err = parsePMTUArgs([]string{"--retries", "0", "example.com"})
+	if err != nil || cfg.opt.Retries != 0 || !cfg.opt.RetriesSet {
+		t.Fatalf("zero retries cfg = %+v err=%v", cfg, err)
+	}
 	cfg, _, err = parsePMTUArgs([]string{"--bottleneck", "example.com"})
 	if err != nil || !cfg.opt.Bottleneck || cfg.opt.PerHop {
 		t.Fatalf("bottleneck cfg = %+v err=%v", cfg, err)

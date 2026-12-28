@@ -6,6 +6,12 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `pmtu --retries 0` is no longer silently rewritten to 2 in the library;
+  `PMTUOptions.RetriesSet` allows explicit zero retries while preserving the
+  zero-value default of 2, and the CLI always sets it.
+
 ### Changed
 
 - `pmtu --per-hop` now walks TTLs using the currently known PMTU, initialized
