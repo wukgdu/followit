@@ -136,6 +136,23 @@ func TestRunMetaCommands(t *testing.T) {
 	}
 }
 
+func TestCancellationDoesNotFailReportModes(t *testing.T) {
+	for _, err := range []error{nil, context.Canceled, context.DeadlineExceeded} {
+		if isReportableError(err) {
+			t.Fatalf("isReportableError(%v) = true, want false", err)
+		}
+	}
+	if !isReportableError(errors.New("boom")) {
+		t.Fatal("real error should be reportable")
+	}
+	if got := pmtuExitCode(&followit.PMTUResult{MTU: 1492, Err: context.Canceled}); got != 0 {
+		t.Fatalf("canceled PMTU result exit code = %d, want 0", got)
+	}
+	if got := pmtuExitCode(&followit.PMTUResult{MTU: 1492, Err: errors.New("boom")}); got != 1 {
+		t.Fatalf("failed PMTU result exit code = %d, want 1", got)
+	}
+}
+
 func TestParsePingArgsAliasesAndDefaults(t *testing.T) {
 	cfg, help, err := parsePingArgs([]string{"8.8.8.8"})
 	if help || err != nil {

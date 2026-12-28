@@ -250,7 +250,7 @@ func pmtuExitCode(r *followit.PMTUResult) int {
 	if r == nil {
 		return 1
 	}
-	if r.Err != nil {
+	if isReportableError(r.Err) {
 		return 1
 	}
 	if r.MTU <= 0 {
@@ -308,8 +308,7 @@ func runPMTUStream(ctx context.Context, cfg pmtuConfig, stdout, stderr io.Writer
 		printError(stderr, "", encodeErr)
 		return 1
 	}
-	if final != nil && final.Err != nil &&
-		!errors.Is(final.Err, context.Canceled) && !errors.Is(final.Err, context.DeadlineExceeded) {
+	if final != nil && isReportableError(final.Err) {
 		printError(stderr, cfg.target, final.Err)
 	}
 	return pmtuExitCode(final)
@@ -351,7 +350,7 @@ func runPMTU(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		printError(stderr, "", err)
 		return 1
 	}
-	if result.Err != nil && !errors.Is(result.Err, context.Canceled) && !errors.Is(result.Err, context.DeadlineExceeded) {
+	if isReportableError(result.Err) {
 		printError(stderr, cfg.target, result.Err)
 	}
 	return pmtuExitCode(result)

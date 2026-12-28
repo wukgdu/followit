@@ -8,6 +8,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Ctrl+C (`context.Canceled`) and `context.DeadlineExceeded` are treated as
+  normal termination consistently in trace/MTR report and JSON modes (no
+  error stderr, exit status 0), matching stream and ping behavior.
 - `pmtu --retries 0` is no longer silently rewritten to 2 in the library;
   `PMTUOptions.RetriesSet` allows explicit zero retries while preserving the
   zero-value default of 2, and the CLI always sets it.

@@ -28,8 +28,7 @@ func runTraceStreamJSON(ctx context.Context, target string, opt followit.Options
 			printError(stderr, "", err)
 			return 1
 		}
-		if ev.Type == followit.EventTargetDone && ev.Err != nil &&
-			!errors.Is(ev.Err, context.Canceled) && !errors.Is(ev.Err, context.DeadlineExceeded) {
+		if ev.Type == followit.EventTargetDone && isReportableError(ev.Err) {
 			failed = true
 			printError(stderr, target, ev.Err)
 		}
@@ -60,8 +59,7 @@ func runMTRStreamJSON(ctx context.Context, target string, opt followit.MTROption
 			printError(stderr, "", err)
 			return 1
 		}
-		if snap != nil && snap.Done && snap.Err != nil &&
-			!errors.Is(snap.Err, context.Canceled) && !errors.Is(snap.Err, context.DeadlineExceeded) {
+		if snap != nil && snap.Done && isReportableError(snap.Err) {
 			streamErr = snap.Err
 		}
 	}

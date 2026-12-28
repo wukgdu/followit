@@ -258,6 +258,14 @@ func usageVersion(w io.Writer) {
 	fmt.Fprintln(w, "Usage: followit version")
 }
 
+func isContextCancellation(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func isReportableError(err error) bool {
+	return err != nil && !isContextCancellation(err)
+}
+
 func printError(w io.Writer, target string, err error) {
 	msg := strings.TrimPrefix(err.Error(), "followit: ")
 	if target == "" {
@@ -567,9 +575,7 @@ func (o *traceStreamOutput) handle(ev followit.Event) error {
 		}
 		o.printer.handle(ev)
 	case followit.EventTargetDone:
-		if ev.Err != nil &&
-			!errors.Is(ev.Err, context.Canceled) &&
-			!errors.Is(ev.Err, context.DeadlineExceeded) {
+		if isReportableError(ev.Err) {
 			return ev.Err
 		}
 	}
@@ -678,7 +684,7 @@ func runTrace(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 			return 1
 		}
 		for i, r := range results {
-			if r.Err != nil {
+			if isReportableError(r.Err) {
 				failed = true
 				printError(stderr, cfg.targets[i], r.Err)
 			}
@@ -686,7 +692,7 @@ func runTrace(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	} else {
 		printed := false
 		for i, r := range results {
-			if r.Err != nil && len(r.Hops) == 0 {
+			if isReportableError(r.Err) && len(r.Hops) == 0 {
 				failed = true
 				printError(stderr, cfg.targets[i], r.Err)
 				continue
@@ -696,7 +702,7 @@ func runTrace(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 			}
 			followit.FormatTrace(&buf, traceResultForDisplay(r, cfg.showMPLS))
 			printed = true
-			if r.Err != nil {
+			if isReportableError(r.Err) {
 				failed = true
 				printError(stderr, cfg.targets[i], r.Err)
 			}
@@ -1014,9 +1020,7 @@ func runPing(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 			printError(stderr, "", err)
 			return 1
 		}
-		if result.Err != nil &&
-			!errors.Is(result.Err, context.Canceled) &&
-			!errors.Is(result.Err, context.DeadlineExceeded) {
+		if isReportableError(result.Err) {
 			printError(stderr, cfg.target, result.Err)
 			if errors.Is(result.Err, followit.ErrInvalidArg) {
 				return 2
@@ -1028,9 +1032,7 @@ func runPing(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		}
 		return 0
 	}
-	if result.Err != nil &&
-		!errors.Is(result.Err, context.Canceled) &&
-		!errors.Is(result.Err, context.DeadlineExceeded) {
+	if isReportableError(result.Err) {
 		printError(stderr, cfg.target, result.Err)
 		if errors.Is(result.Err, followit.ErrInvalidArg) {
 			return 2
@@ -1198,9 +1200,7 @@ func writeMTRStream(stdout io.Writer, ch <-chan *followit.MTRSnapshot, showMPLS 
 				lastPrintedCycle = snap.Cycle
 			}
 		}
-		if snap.Done && snap.Err != nil &&
-			!errors.Is(snap.Err, context.Canceled) &&
-			!errors.Is(snap.Err, context.DeadlineExceeded) {
+		if snap.Done && isReportableError(snap.Err) {
 			return snap.Err
 		}
 	}
@@ -1234,7 +1234,7 @@ func runMTR(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 				return 1
 			}
 			for i, r := range reports {
-				if r.Err != nil {
+				if isReportableError(r.Err) {
 					failed = true
 					printError(stderr, cfg.targets[i], r.Err)
 				}
@@ -1242,7 +1242,7 @@ func runMTR(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		} else {
 			printed := false
 			for i, r := range reports {
-				if r.Err != nil && r.Cycles == 0 {
+				if isReportableError(r.Err) && r.Cycles == 0 {
 					failed = true
 					printError(stderr, cfg.targets[i], r.Err)
 					continue
@@ -1252,7 +1252,7 @@ func runMTR(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 				}
 				followit.FormatMTR(&buf, mtrReportForDisplay(r, cfg.showMPLS))
 				printed = true
-				if r.Err != nil {
+				if isReportableError(r.Err) {
 					failed = true
 					printError(stderr, cfg.targets[i], r.Err)
 				}
