@@ -8,6 +8,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Unknown root subcommands (for example `followit pmtuu 8.8.8.8`) are now
+  rejected as usage errors instead of being silently treated as trace
+  targets; implicit traceroute still accepts flags, IP literals, hostnames
+  containing `.`/`:`, and `localhost`.
 - JSON stream/report schema consistency: trace `probe` events always include
   `query` (including 0) while other events omit it, MTR stream events omit
   `err` when nil like trace/PMTU, PMTU options always include `bottleneck`

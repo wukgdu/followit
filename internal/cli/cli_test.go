@@ -33,6 +33,7 @@ func TestRunMetaCommands(t *testing.T) {
 		{"help version", []string{"help", "version"}, 0, []string{"followit version"}, nil},
 		{"help help", []string{"help", "help"}, 0, []string{"Usage:"}, nil},
 		{"help unknown", []string{"help", "bogus"}, 2, nil, []string{"unknown command"}},
+		{"unknown subcommand", []string{"pmtuu", "8.8.8.8"}, 2, nil, []string{"unknown command"}},
 		{"ping help", []string{"ping", "-h"}, 0, []string{"followit ping", "-c, --count", "--interval"}, nil},
 		{"trace help", []string{"trace", "-h"}, 0, []string{"Usage:", "-m, --max-hops", "Trace flags:", "--stream", "--tui"}, nil},
 		{"default trace help", []string{"--help"}, 0, []string{"followit trace", "--rdns"}, nil},

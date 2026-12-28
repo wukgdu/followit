@@ -59,8 +59,27 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	case "help":
 		return runHelp(args[1:], stdout, stderr)
 	default:
+		if !looksLikeImplicitTraceTarget(args[0]) {
+			return usageError(stderr, fmt.Errorf("unknown command %q", args[0]), usageGeneral)
+		}
 		return runTrace(ctx, args, stdin, stdout, stderr)
 	}
+}
+
+func looksLikeImplicitTraceTarget(arg string) bool {
+	if arg == "" {
+		return false
+	}
+	if strings.HasPrefix(arg, "-") {
+		return true
+	}
+	if net.ParseIP(arg) != nil {
+		return true
+	}
+	if strings.ContainsAny(arg, ".:") {
+		return true
+	}
+	return strings.EqualFold(arg, "localhost")
 }
 
 type commonFlags struct {
